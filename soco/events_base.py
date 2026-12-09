@@ -37,6 +37,11 @@ _REDACT_PATTERN = "(<({tags})>).*?(</\\2>)".format(tags="|".join(REDACTED_VARIAB
 _REDACT_RE_STR = re.compile(_REDACT_PATTERN, re.DOTALL)
 _REDACT_RE_BYTES = re.compile(_REDACT_PATTERN.encode("ascii"), re.DOTALL)
 
+# Matches the start of DIDL-Lite metadata. Some UPnP controllers send metadata
+# with a leading BOM, whitespace or XML declaration, which Sonos then returns
+# unchanged in events. See https://github.com/SoCo/SoCo/issues/1043
+_DIDL_START_RE = re.compile(r"[\s\ufeff]*(?:<\?xml[^>]*\?>\s*)?<DIDL-Lite")
+
 
 def redact_event_content(content):
     """Redact the values of credential-bearing variables in a raw event body.
@@ -128,7 +133,7 @@ def parse_event_xml(xml_event):
                         value = last_change_var.text
                     # If DIDL metadata is returned, convert it to a music
                     # library data structure
-                    if value is not None and value.startswith("<DIDL-Lite"):
+                    if value is not None and _DIDL_START_RE.match(value):
                         # Wrap any parsing exception in a SoCoFault, so the
                         # user can handle it
                         try:
