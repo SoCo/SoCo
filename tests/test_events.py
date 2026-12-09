@@ -2,11 +2,12 @@
 
 import logging
 from unittest import mock
+from xml.sax.saxutils import escape, quoteattr
 
 import pytest
 
 from soco import config
-from soco.data_structures import DidlAudioLineIn
+from soco.data_structures import DidlAudioBroadcast, DidlAudioLineIn
 from soco.events import EventNotifyHandler
 from soco.events_base import (
     Event,
@@ -159,6 +160,64 @@ def test_event_parsing_null_value():
     # AttributeError: 'NoneType' has no attribute 'startswith'
     result = parse_event_xml(event_xml)
     assert result["current_track_uri"] is None
+
+
+_BROADCAST_DIDL = (
+    '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" '
+    'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+    'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
+    '<item id="0" parentID="0" restricted="1"><dc:title>Zone 1</dc:title>'
+    "<upnp:class>object.item.audioItem.audioBroadcast</upnp:class>"
+    '<res protocolInfo="http-get:*:audio/mpeg:*">'
+    "http://192.0.2.10:7090/streams/1/current.mp3</res>"
+    "</item></DIDL-Lite>"
+)
+
+
+def _metadata_event(metadata):
+    """Build an AVTransport event carrying metadata in a LastChange variable."""
+    last_change = (
+        '<Event xmlns="urn:schemas-upnp-org:metadata-1-0/AVT/">'
+        '<InstanceID val="0">'
+        f"<EnqueuedTransportURIMetaData val={quoteattr(metadata)}/>"
+        "</InstanceID></Event>"
+    )
+    return (
+        '<e:propertyset xmlns:e="urn:schemas-upnp-org:event-1-0">'
+        "<e:property><LastChange>"
+        + escape(last_change)
+        + "</LastChange></e:property></e:propertyset>"
+    )
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "",
+        '<?xml version="1.0"?>',
+        '<?xml version="1.0" encoding="utf-8"?>',
+        '<?xml version="1.0"?>\n  ',
+        "  \n",
+        '﻿<?xml version="1.0"?>',
+    ],
+)
+def test_event_parsing_didl_with_xml_declaration(prefix):
+    """DIDL metadata preceded by an XML declaration, whitespace or a BOM is
+    still parsed into a DIDL object (issue #1043).
+    """
+    result = parse_event_xml(_metadata_event(prefix + _BROADCAST_DIDL))
+    metadata = result["enqueued_transport_uri_meta_data"]
+    assert isinstance(metadata, DidlAudioBroadcast)
+    assert metadata.title == "Zone 1"
+
+
+def test_event_parsing_non_didl_after_xml_declaration_is_str():
+    """An XML declaration followed by something other than DIDL-Lite is left
+    as a string.
+    """
+    value = '<?xml version="1.0"?><Other/>'
+    result = parse_event_xml(_metadata_event(value))
+    assert result["enqueued_transport_uri_meta_data"] == value
 
 
 def _zgt_service():
