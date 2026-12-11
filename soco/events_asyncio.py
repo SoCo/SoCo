@@ -566,15 +566,14 @@ class Subscription(SubscriptionBase):
         """
         try:
             unsub = super().unsubscribe()
-            if unsub is None:
-                return
-            await unsub
+            if unsub is not None:
+                await unsub
         except Exception as exc:  # pylint: disable=broad-except
             self._cancel_subscription(exc)
             if strict:
                 raise
             self._log_exception(exc)
-            return self
+        return self
 
     def _auto_renew_start(self, interval):
         """Starts the auto_renew loop."""
