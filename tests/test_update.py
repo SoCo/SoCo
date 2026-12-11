@@ -345,6 +345,34 @@ def test_monitor_update_connect_timeout(create_connection, sleep, monotonic):
     assert create_connection.call_count == 2
 
 
+@mock.patch("soco.update.time.monotonic")
+@mock.patch("soco.update.time.sleep")
+@mock.patch("soco.update.socket.create_connection")
+def test_monitor_update_unsupported_speaker(create_connection, sleep, monotonic):
+    # Speakers without progress support, such as S1 speakers, refuse every
+    # connection to the progress port, before and during the update
+    clock = [0.0]
+
+    def advance(seconds):
+        clock[0] += seconds
+
+    monotonic.side_effect = lambda: clock[0]
+    sleep.side_effect = advance
+    create_connection.side_effect = ConnectionRefusedError
+    progress = []
+    with pytest.raises(OSError):
+        for item in update.monitor_update("192.168.1.10", connect_timeout=10):
+            progress.append(item)
+    assert not progress
+    # Retried every 0.5 s until connect_timeout, then gave up
+    assert create_connection.call_count == 21
+    assert clock[0] == pytest.approx(10)
+    status = update.UpdateStatus(
+        "57.23-83121", "57.23-83122", "http://update.example.com/", 1
+    )
+    assert not status.supports_progress
+
+
 @pytest.mark.parametrize("hardware_version", [None, "", "1.33", "1.x.1.8-1.9"])
 def test_parse_hardware_version_unexpected(hardware_version):
     assert update.parse_hardware_version(hardware_version) is None
