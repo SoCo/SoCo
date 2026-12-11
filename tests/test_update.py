@@ -151,6 +151,72 @@ def test_manifest_target(manifest, model, submodel, current, expected):
     assert manifest.target(model, submodel, current) == expected
 
 
+# Trimmed from a production manifest, whose base_url is relative
+MANIFEST_URL_RELATIVE = (
+    "http://update.example.com/firmware/Prod/90.0-77070-v17.2.3-RC-6/update.upm"
+)
+MANIFEST_RELATIVE = b"""<?xml version="1.0"?>
+<update_manifest version="1.1"
+                 default_version="90.0-77070"
+                 base_url="^90.0-77070"
+                 swgen="2">
+  <update_list>
+    <image model="20" fromver_max="34.7-33245" version="34.16-37101">http://update.example.com/firmware/Prod/34.16-37101-v7.1-MS-1/^34.16-37101</image>
+    <image model="22" fromver_max="57.5-87009" version="57.5-87010">^57.5-87010</image>
+  </update_list>
+</update_manifest>
+"""
+
+
+@pytest.mark.parametrize(
+    "model, current, expected",
+    [
+        # The relative base_url is resolved against the manifest URL
+        (
+            38,
+            "86.8-78270",
+            (
+                "90.0-77070",
+                "http://update.example.com/firmware/Prod/"
+                "90.0-77070-v17.2.3-RC-6/^90.0-77070",
+            ),
+        ),
+        # Relative image URLs are resolved too
+        (
+            22,
+            "57.1-80000",
+            (
+                "57.5-87010",
+                "http://update.example.com/firmware/Prod/"
+                "90.0-77070-v17.2.3-RC-6/^57.5-87010",
+            ),
+        ),
+        # Absolute image URLs are kept
+        (
+            20,
+            "34.0-30000",
+            (
+                "34.16-37101",
+                "http://update.example.com/firmware/Prod/"
+                "34.16-37101-v7.1-MS-1/^34.16-37101",
+            ),
+        ),
+    ],
+)
+def test_manifest_target_relative_urls(model, current, expected):
+    manifest = update.UpdateManifest.from_xml(MANIFEST_RELATIVE, MANIFEST_URL_RELATIVE)
+    assert manifest.target(model, 1, current) == expected
+
+
+@mock.patch("soco.update.requests")
+def test_manifest_fetch_resolves_relative_urls(requests):
+    requests.get.return_value.content = MANIFEST_RELATIVE
+    manifest = update.UpdateManifest.fetch(MANIFEST_URL_RELATIVE, timeout=5)
+    assert manifest.base_url == (
+        "http://update.example.com/firmware/Prod/90.0-77070-v17.2.3-RC-6/^90.0-77070"
+    )
+
+
 def _progress_lines(*lines):
     return io.StringIO("".join(line + "\n" for line in lines))
 

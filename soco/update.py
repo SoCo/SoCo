@@ -15,6 +15,7 @@ import logging
 import socket
 import time
 from collections import namedtuple
+from urllib.parse import urljoin
 
 import requests
 
@@ -196,22 +197,33 @@ class UpdateManifest:
         self.images = images
 
     @classmethod
-    def from_xml(cls, xml):
+    def from_xml(cls, xml, url=None):
         """Parse a manifest.
+
+        Some manifests give relative URLs, such as a ``base_url`` of
+        ``^90.0-77070``. These are resolved against ``url``, so the speaker
+        is always given an absolute URL.
 
         Args:
             xml (bytes): The manifest XML.
+            url (str): The URL the manifest was downloaded from.
 
         Returns:
             UpdateManifest: The parsed manifest.
         """
+
+        def resolve(value):
+            if value and url:
+                return urljoin(url, value)
+            return value
+
         root = XML.fromstring(xml)
         images = []
         for image in root.iter("image"):
             attrs = dict(image.attrib)
-            attrs["url"] = (image.text or "").strip()
+            attrs["url"] = resolve((image.text or "").strip())
             images.append(attrs)
-        return cls(root.get("default_version"), root.get("base_url"), images)
+        return cls(root.get("default_version"), resolve(root.get("base_url")), images)
 
     @classmethod
     def fetch(cls, url, timeout=None):
@@ -226,7 +238,7 @@ class UpdateManifest:
         """
         response = requests.get(url, timeout=timeout)
         response.raise_for_status()
-        return cls.from_xml(response.content)
+        return cls.from_xml(response.content, url)
 
     def target(self, model, submodel, current_version):
         """Find the version and URL the manifest targets for a speaker.
