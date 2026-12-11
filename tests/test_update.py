@@ -283,6 +283,28 @@ def test_check_for_update(core_requests, update_requests):
     assert status.supports_progress
 
 
+@mock.patch("soco.update.requests")
+def test_check_for_update_cached_only(update_requests):
+    speaker = SoCo("192.168.1.15")
+    speaker.zoneGroupTopology = mock.Mock()
+    speaker.zoneGroupTopology.CheckForUpdate.return_value = {"UpdateItem": UPDATE_ITEM}
+    update_requests.get.return_value.content = MANIFEST
+    with mock.patch.object(
+        SoCo,
+        "get_speaker_info",
+        return_value={
+            "hardware_version": "1.33.1.8-1.9",
+            "software_version": "97.1-80312",
+        },
+    ):
+        status = speaker.check_for_update(cached_only=True)
+    speaker.zoneGroupTopology.CheckForUpdate.assert_called_once_with(
+        [("UpdateType", "Software"), ("CachedOnly", "1"), ("Version", "")],
+        timeout=20.0,
+    )
+    assert status.latest_version == "97.2-81220"
+
+
 def test_begin_software_update():
     speaker = SoCo("192.168.1.12")
     speaker.zoneGroupTopology = mock.Mock()

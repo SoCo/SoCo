@@ -2875,7 +2875,7 @@ class SoCo(_SocoSingletonBase):
         else:
             return None
 
-    def check_for_update(self, timeout=None):
+    def check_for_update(self, timeout=None, cached_only=False):
         """Check whether a software update is available for this speaker.
 
         The speaker asks the update server for the household's update
@@ -2885,6 +2885,10 @@ class SoCo(_SocoSingletonBase):
             timeout: How long to wait for the speaker and the manifest
                 download, in seconds. Defaults to
                 :data:`~soco.config.REQUEST_TIMEOUT`.
+            cached_only (bool): If `True`, the speaker reports the update
+                manifest it already knows about instead of asking the update
+                server for the latest one. The manifest itself is still
+                downloaded from its URL. Defaults to `False`.
 
         Returns:
             ~soco.update.UpdateStatus: The installed and latest versions, or
@@ -2901,7 +2905,7 @@ class SoCo(_SocoSingletonBase):
         response = self.zoneGroupTopology.CheckForUpdate(
             [
                 ("UpdateType", "Software"),
-                ("CachedOnly", "0"),
+                ("CachedOnly", "1" if cached_only else "0"),
                 ("Version", ""),
             ],
             timeout=timeout,
