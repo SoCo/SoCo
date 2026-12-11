@@ -2892,6 +2892,9 @@ class SoCo(_SocoSingletonBase):
 
         Raises:
             SoCoException: If the speaker's hardware version can't be parsed.
+            ~soco.update.UnsupportedModelError: If the update manifest has no
+                target for the speaker's model. A subclass of
+                :class:`~soco.exceptions.SoCoException`.
         """
         if timeout is None:
             timeout = config.REQUEST_TIMEOUT
@@ -2914,7 +2917,10 @@ class SoCo(_SocoSingletonBase):
             )
         model, submodel = hardware
         manifest = update.UpdateManifest.fetch(item.manifest_url, timeout=timeout)
-        version, url = manifest.target(model, submodel, info["software_version"])
+        target = manifest.target(model, submodel, info["software_version"])
+        if target is None:
+            raise update.UnsupportedModelError(model, submodel, item.manifest_url)
+        version, url = target
         return update.UpdateStatus(
             info["software_version"], version, url, item.software_generation
         )

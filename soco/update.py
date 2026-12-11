@@ -119,6 +119,25 @@ class SoftwareUpdateError(SoCoException):
         self.detail = detail
 
 
+class UnsupportedModelError(SoCoException):
+    """Raised when a speaker's update manifest has no target for its model.
+
+    The manifest has no image entry for the model, and its supported models
+    for its software generation don't include it. This doesn't go away on
+    retry: it needs the household to get a newer manifest.
+    """
+
+    def __init__(self, model, submodel, manifest_url=None):
+        super().__init__(
+            "The update manifest doesn't support model {}.{}{}".format(
+                model, submodel, ": {}".format(manifest_url) if manifest_url else ""
+            )
+        )
+        self.model = model
+        self.submodel = submodel
+        self.manifest_url = manifest_url
+
+
 def parse_version(version):
     """Convert a Sonos software version string to a comparable tuple.
 
@@ -184,17 +203,22 @@ def parse_update_item(update_item):
 class UpdateManifest:
     """A Sonos update manifest (``update.upm``)."""
 
-    def __init__(self, default_version, base_url, images):
+    def __init__(self, default_version, base_url, images, supported_models=None):
         """
         Args:
             default_version (str): The version for models with no image entry.
             base_url (str): The URL for models with no image entry.
             images (list): The manifest's image entries as dicts of their
                 attributes, with the image URL under ``url``.
+            supported_models (set): The ``(model, submodel)`` tuples the
+                manifest supports for its own software generation, with a
+                submodel of `None` for every submodel of a model, or `None`
+                if the manifest doesn't list them.
         """
         self.default_version = default_version
         self.base_url = base_url
         self.images = images
+        self.supported_models = supported_models
 
     @classmethod
     def from_xml(cls, xml, url=None):
@@ -223,7 +247,12 @@ class UpdateManifest:
             attrs = dict(image.attrib)
             attrs["url"] = resolve((image.text or "").strip())
             images.append(attrs)
-        return cls(root.get("default_version"), resolve(root.get("base_url")), images)
+        return cls(
+            root.get("default_version"),
+            resolve(root.get("base_url")),
+            images,
+            _parse_supported_models(root),
+        )
 
     @classmethod
     def fetch(cls, url, timeout=None):
@@ -246,7 +275,9 @@ class UpdateManifest:
         The last image entry for the model whose ``fromver`` range includes
         the current version wins, and an
         entry whose submodel range matches beats one with no submodel range.
-        Models with no matching entry get the manifest's default version.
+        Models with no matching entry get the manifest's default version, if
+        the manifest's supported models for its software generation include
+        them.
 
         Args:
             model (int): The speaker's model, from
@@ -255,9 +286,20 @@ class UpdateManifest:
             current_version (str): The speaker's software version.
 
         Returns:
-            tuple: ``(version, url)``.
+            tuple: ``(version, url)``, or `None` if the manifest has no
+            matching entry for the model and doesn't support it.
         """
-        version, url = self.default_version, self.base_url
+        if (
+            self.supported_models is None
+            or {
+                (model, submodel),
+                (model, None),
+            }
+            & self.supported_models
+        ):
+            version, url = self.default_version, self.base_url
+        else:
+            version, url = None, None
         current = parse_version(current_version)
         submodel_matched = False
         for image in self.images:
@@ -284,7 +326,35 @@ class UpdateManifest:
             elif submodel_matched:
                 continue
             version, url = image.get("version"), image["url"] or self.base_url
+        if version is None:
+            return None
         return version, url
+
+
+def _parse_supported_models(root):
+    """Get the supported models for a manifest's own software generation.
+
+    A ``model_list`` holds entries like ``17`` (every submodel of model 17)
+    and ``17.3`` (submodel 3 only).
+
+    Returns:
+        set: ``(model, submodel)`` tuples, with a submodel of `None` for
+        every submodel, or `None` if the manifest has no list for its
+        software generation.
+    """
+    swgen = root.get("swgen")
+    for model_list in root.iter("model_list"):
+        if swgen is None or model_list.get("swgen") != swgen:
+            continue
+        models = set()
+        for entry in (model_list.text or "").split(","):
+            model, _, submodel = entry.strip().partition(".")
+            try:
+                models.add((int(model), int(submodel) if submodel else None))
+            except ValueError:
+                _LOG.debug("Ignoring supported model entry %r", entry)
+        return models
+    return None
 
 
 def monitor_update(ip_address, timeout=60, connect_timeout=300):

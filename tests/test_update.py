@@ -395,3 +395,105 @@ def test_monitor_update_retries_connect_errors(create_connection, sleep, error):
     progress = list(update.monitor_update("192.168.1.10"))
     assert progress == [update.UpdateProgress("DOWNLOAD", 5)]
     assert create_connection.call_count == 2
+
+
+# Trimmed from a production S2 manifest, which lists its supported models
+# for both software generations
+MANIFEST_SUPPORTED = b"""<?xml version="1.0"?>
+<update_manifest version="1.1"
+                 default_version="96.0-78270"
+                 base_url="http://update.example.com/96.0/^96.0-78270"
+                 swgen="2">
+  <supported_models>
+    <model_list swgen="2">8,9,17.3,17.5,20,38</model_list>
+    <model_list swgen="1">1.3,1.16,8,9,17,20</model_list>
+  </supported_models>
+  <update_list>
+    <image model="1" fromver_max="34.7-33245" version="34.16-37101">http://update.example.com/34.16/^34.16-37101</image>
+    <image model="8" fromver_min="57.19-46310" fromver_max="57.99-99999" version="86.8-78270">http://update.example.com/86.8/^86.8-78270</image>
+  </update_list>
+</update_manifest>
+"""
+
+
+@pytest.mark.parametrize(
+    "model, submodel, current, expected",
+    [
+        # Supported for the manifest's generation: the default version
+        (
+            38,
+            1,
+            "95.0-77000",
+            ("96.0-78270", "http://update.example.com/96.0/^96.0-78270"),
+        ),
+        (
+            17,
+            3,
+            "95.0-77000",
+            ("96.0-78270", "http://update.example.com/96.0/^96.0-78270"),
+        ),
+        # Only listed for S1: no target
+        (1, 3, "57.23-83121", None),
+        # Not listed for this submodel: no target
+        (17, 4, "95.0-77000", None),
+        # Not listed at all: no target
+        (99, 1, "95.0-77000", None),
+        # An explicit image entry wins, even for a model that's only listed
+        # for S1
+        (
+            1,
+            3,
+            "34.0-30000",
+            ("34.16-37101", "http://update.example.com/34.16/^34.16-37101"),
+        ),
+        # An explicit image entry moves a listed model off S1
+        (
+            8,
+            1,
+            "57.23-83121",
+            ("86.8-78270", "http://update.example.com/86.8/^86.8-78270"),
+        ),
+    ],
+)
+def test_manifest_target_supported_models(model, submodel, current, expected):
+    manifest = update.UpdateManifest.from_xml(MANIFEST_SUPPORTED)
+    assert manifest.target(model, submodel, current) == expected
+
+
+def test_manifest_supported_models_parsed():
+    manifest = update.UpdateManifest.from_xml(MANIFEST_SUPPORTED)
+    assert manifest.supported_models == {
+        (8, None),
+        (9, None),
+        (17, 3),
+        (17, 5),
+        (20, None),
+        (38, None),
+    }
+
+
+def test_manifest_without_supported_models(manifest):
+    # Manifests that don't list supported models don't restrict the default
+    assert manifest.supported_models is None
+
+
+@mock.patch("soco.update.requests")
+def test_check_for_update_unsupported_model(update_requests):
+    speaker = SoCo("192.168.1.14")
+    speaker.zoneGroupTopology = mock.Mock()
+    speaker.zoneGroupTopology.CheckForUpdate.return_value = {"UpdateItem": UPDATE_ITEM}
+    update_requests.get.return_value.content = MANIFEST_SUPPORTED
+    with mock.patch.object(
+        SoCo,
+        "get_speaker_info",
+        return_value={
+            "hardware_version": "1.1.3.8-1.9",
+            "software_version": "57.23-83121",
+        },
+    ):
+        with pytest.raises(update.UnsupportedModelError, match="model 1.3") as excinfo:
+            speaker.check_for_update()
+    assert isinstance(excinfo.value, SoCoException)
+    assert excinfo.value.model == 1
+    assert excinfo.value.submodel == 3
+    assert excinfo.value.manifest_url == "http://update.example.com/update.upm"
