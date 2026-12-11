@@ -4,14 +4,27 @@
 # Disable while we have Python 2.x compatability
 # pylint: disable=useless-object-inheritance
 
-"""This module contains all the data structures for music service plugins."""
+"""This module contains all the data structures for music service plugins.
+
+.. deprecated:: 0.34
+
+   This module is obsolete and will be removed in a future version. Use
+   :py:mod:`soco.music_services.data_structures` instead.
+"""
 
 # This needs to be integrated with Music Library data structures
 
+import warnings
 
 from .exceptions import DIDLMetadataError
 from .utils import camel_to_underscore
 from .xml import NAMESPACES, XML, ns_tag
+
+warnings.warn(
+    "The soco.ms_data_structures module is deprecated and will be removed in a "
+    "future version. Use soco.music_services.data_structures instead.",
+    stacklevel=2,
+)
 
 
 def get_ms_item(xml, service, parent_id):
