@@ -1,4 +1,4 @@
-# Disable while we have Python 2.x compatability
+# Disable while we have Python 2.x compatibility
 # pylint: disable=useless-object-inheritance,import-outside-toplevel
 
 """This class contains utility functions used internally by SoCo."""
