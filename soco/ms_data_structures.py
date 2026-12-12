@@ -1,9 +1,6 @@
 # pylint: disable = star-args, unsupported-membership-test
 # pylint: disable = not-an-iterable
 
-# Disable while we have Python 2.x compatability
-# pylint: disable=useless-object-inheritance
-
 """This module contains all the data structures for music service plugins.
 
 .. deprecated:: 0.34

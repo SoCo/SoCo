@@ -112,8 +112,8 @@ class _ArgsSingleton(type):
 
     For example:
 
-    >>> class ArgsSingletonBase(object):
-    ...     __metaclass__ = _ArgsSingleton
+    >>> class ArgsSingletonBase(metaclass=_ArgsSingleton):
+    ...     pass
     ...
     >>> class First(ArgsSingletonBase):
     ...     _class_group = "greeting"
@@ -149,15 +149,8 @@ class _ArgsSingleton(type):
         return cls._instances[key][instance_key]
 
 
-class _SocoSingletonBase(  # pylint: disable=no-init
-    _ArgsSingleton("ArgsSingletonMeta", (object,), {})
-):
-    """The base class for the SoCo class.
-
-    Uses a Python 2 and 3 compatible method of declaring a metaclass. See, eg,
-    here: http://www.artima.com/weblogs/viewpost.jsp?thread=236234 and
-    here: http://mikewatkins.ca/2008/11/29/python-2-and-3-metaclasses/
-    """
+class _SocoSingletonBase(metaclass=_ArgsSingleton):
+    """The base class for the SoCo class."""
 
 
 def only_on_master(function):

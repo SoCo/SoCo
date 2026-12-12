@@ -1,5 +1,4 @@
-# Disable while we have Python 2.x compatability
-# pylint: disable=useless-object-inheritance,no-else-continue
+# pylint: disable=no-else-continue
 
 """This module contains classes relating to Third Party music services."""
 
