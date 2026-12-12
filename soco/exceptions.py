@@ -1,6 +1,3 @@
-# Disable while we have Python 2.x compatability
-# pylint: disable=useless-object-inheritance
-
 """Exceptions that are used by SoCo."""
 
 

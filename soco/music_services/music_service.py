@@ -536,10 +536,8 @@ class MusicService:
         # ...
         # </ Services>
 
-        # Ideally, the search path should be './/Service' to find Service
-        # elements at any level, but Python 2.6 breaks with this if Service
-        # is a child of the current element. Since 'Service' works here, we use
-        # that instead
+        # Service elements are direct children of the root, so a plain
+        # 'Service' search path is sufficient
         services = root.findall("Service")
         for service in services:
             result_value = service.attrib.copy()

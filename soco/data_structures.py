@@ -1,7 +1,6 @@
 # pylint: disable=star-args, fixme, import-outside-toplevel
 
-# Disable while we have Python 2.x compatability
-# pylint: disable=useless-object-inheritance,bad-mcs-classmethod-argument
+# pylint: disable=bad-mcs-classmethod-argument
 
 """
 This module contains classes for handling DIDL-Lite metadata.
