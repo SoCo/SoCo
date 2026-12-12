@@ -4,23 +4,32 @@
 
 import importlib
 import sys
+import warnings
 from xml.sax.saxutils import escape
 
 import pytest
 
 import soco
 from soco.exceptions import DIDLMetadataError
-from soco.ms_data_structures import (
-    MSAlbum,
-    MSAlbumList,
-    MSArtist,
-    MSArtistTracklist,
-    MSCollection,
-    MSFavorites,
-    MSPlaylist,
-    MSTrack,
-)
 from soco.xml import XML
+
+# The deprecation warning on import is tested explicitly below
+with warnings.catch_warnings():
+    warnings.filterwarnings(
+        "ignore",
+        message="The soco.ms_data_structures module is deprecated",
+        category=UserWarning,
+    )
+    from soco.ms_data_structures import (
+        MSAlbum,
+        MSAlbumList,
+        MSArtist,
+        MSArtistTracklist,
+        MSCollection,
+        MSFavorites,
+        MSPlaylist,
+        MSTrack,
+    )
 
 ##############################################################################
 # Example XML and the content dict to compare with for MS items              #
