@@ -2,22 +2,34 @@
 
 """Unit tests for the music service data structures."""
 
+import importlib
+import sys
+import warnings
 from xml.sax.saxutils import escape
 
 import pytest
 
+import soco
 from soco.exceptions import DIDLMetadataError
-from soco.ms_data_structures import (
-    MSAlbum,
-    MSAlbumList,
-    MSArtist,
-    MSArtistTracklist,
-    MSCollection,
-    MSFavorites,
-    MSPlaylist,
-    MSTrack,
-)
 from soco.xml import XML
+
+# The deprecation warning on import is tested explicitly below
+with warnings.catch_warnings():
+    warnings.filterwarnings(
+        "ignore",
+        message="The soco.ms_data_structures module is deprecated",
+        category=UserWarning,
+    )
+    from soco.ms_data_structures import (
+        MSAlbum,
+        MSAlbumList,
+        MSArtist,
+        MSArtistTracklist,
+        MSCollection,
+        MSFavorites,
+        MSPlaylist,
+        MSTrack,
+    )
 
 ##############################################################################
 # Example XML and the content dict to compare with for MS items              #
@@ -348,3 +360,13 @@ def test_ms_playlist_search(helpers):
     getter_attributes_test(
         "uri", item_from_xml, item_from_dict, MS_PLAYLIST_SEARCH_DICT["uri"]
     )
+
+
+def test_deprecation_warning_on_import(monkeypatch):
+    """Test that importing the module issues a deprecation warning."""
+    # Import a fresh copy of the module, and restore the original module (in
+    # sys.modules and on the soco package) after the test
+    monkeypatch.delitem(sys.modules, "soco.ms_data_structures")
+    monkeypatch.setattr(soco, "ms_data_structures", soco.ms_data_structures)
+    with pytest.warns(UserWarning, match="soco.music_services.data_structures"):
+        importlib.import_module("soco.ms_data_structures")

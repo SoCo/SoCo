@@ -4,25 +4,35 @@
 
 import locale
 import socket
+import warnings
 
 import requests
 
 from ..exceptions import SoCoUPnPException, UnknownXMLStructure
-from ..ms_data_structures import (
-    MSAlbum,
-    MSAlbumList,
-    MSArtist,
-    MSArtistTracklist,
-    MSCollection,
-    MSFavorites,
-    MSPlaylist,
-    MSTrack,
-    get_ms_item,
-)
 from ..services import MusicServices
 from ..utils import really_utf8
 from ..xml import XML
 from .__init__ import SoCoPlugin
+
+# This plugin still depends on the deprecated ms_data_structures module, so
+# don't show its deprecation warning to users of the plugin
+with warnings.catch_warnings():
+    warnings.filterwarnings(
+        "ignore",
+        message="The soco.ms_data_structures module is deprecated",
+        category=UserWarning,
+    )
+    from ..ms_data_structures import (
+        MSAlbum,
+        MSAlbumList,
+        MSArtist,
+        MSArtistTracklist,
+        MSCollection,
+        MSFavorites,
+        MSPlaylist,
+        MSTrack,
+        get_ms_item,
+    )
 
 __all__ = ["Wimp"]
 
