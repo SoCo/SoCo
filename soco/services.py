@@ -1,8 +1,5 @@
 # pylint: disable=fixme, invalid-name
 
-# Disable while we have Python 2.x compatability
-# pylint: disable=useless-object-inheritance
-
 """Classes representing Sonos UPnP services.
 
 >>> import soco
@@ -52,10 +49,6 @@ from .xml import XML, illegal_xml_re
 # care of all of the necessary encoding (on sending) and decoding (on
 # receiving) for us, provided that we specify the correct encoding headers
 # (which, hopefully, we do).
-# But since ElementTree seems to prefer being fed bytes to unicode, at least
-# for Python 2.x, we have to encode strings specifically before using it. see
-# http://bugs.python.org/issue11033 TODO: Keep an eye on this when it comes to
-# Python 3 compatibility
 
 
 log = logging.getLogger(__name__)  # pylint: disable=C0103

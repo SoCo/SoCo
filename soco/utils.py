@@ -1,5 +1,4 @@
-# Disable while we have Python 2.x compatability
-# pylint: disable=useless-object-inheritance,import-outside-toplevel
+# pylint: disable=import-outside-toplevel
 
 """This class contains utility functions used internally by SoCo."""
 
@@ -42,18 +41,15 @@ def really_unicode(in_string):
 def really_utf8(in_string):
     """Encode a string with utf-8. Really.
 
-     First decode ``in_string`` via `really_unicode` to ensure it can
-     successfully be encoded as utf-8. This is required since just calling
-     encode on a string will often cause Python 2 to perform a coerced strict
-     auto-decode as ascii first and will result in a `UnicodeDecodeError` being
-     raised. After `really_unicode` returns a safe unicode string, encode as
-     utf-8 and return the utf-8 encoded string.
+     First decode ``in_string`` via `really_unicode`, so that `bytes` in any
+     of the encodings it accepts are handled, then encode as utf-8 and return
+     the utf-8 encoded bytes.
 
     Args:
          in_string (str): The string to convert.
 
      Returns:
-         str: utf-encoded data.
+         bytes: utf-8 encoded data.
     """
     return really_unicode(in_string).encode("utf-8")
 

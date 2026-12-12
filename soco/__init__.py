@@ -1,12 +1,5 @@
 """SoCo (Sonos Controller) is a simple library to control Sonos speakers."""
 
-# There is no need for all strings here to be unicode, and Py2 cannot import
-# modules with unicode names so do not use from __future__ import
-# unicode_literals
-# https://github.com/SoCo/SoCo/issues/98
-#
-
-
 import logging
 
 from .core import SoCo, soco_reset
