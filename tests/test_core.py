@@ -1439,6 +1439,52 @@ class TestAVTransport:
         result = moco.get_sleep_timer()
         assert result is None
 
+    @staticmethod
+    def _set_sonos_playlist_browse(moco, total_matches, update_id):
+        moco.contentDirectory.reset_mock()
+        moco.contentDirectory.Browse.return_value = {
+            "Result": "",
+            "NumberReturned": "1",
+            "TotalMatches": str(total_matches),
+            "UpdateID": str(update_id),
+        }
+
+    def test_reorder_sonos_playlist(self, moco):
+        moco.avTransport.reset_mock()
+        self._set_sonos_playlist_browse(moco, total_matches=3, update_id=5)
+        moco.avTransport.ReorderTracksInSavedQueue.return_value = {
+            "QueueLengthChange": "0",
+            "NewQueueLength": "3",
+            "NewUpdateID": "6",
+        }
+        result = moco.move_in_sonos_playlist("SQ:1", 0, 1, update_id=5)
+        moco.avTransport.ReorderTracksInSavedQueue.assert_called_once_with(
+            [
+                ("InstanceID", 0),
+                ("ObjectID", "SQ:1"),
+                ("UpdateID", 5),
+                ("TrackList", 0),
+                ("NewPositionList", 1),
+            ]
+        )
+        assert result == {"change": 0, "update_id": 6, "length": 3}
+
+    def test_reorder_sonos_playlist_noop(self, moco):
+        moco.avTransport.reset_mock()
+        self._set_sonos_playlist_browse(moco, total_matches=3, update_id=5)
+        result = moco.move_in_sonos_playlist("SQ:1", 1, 1)
+        moco.avTransport.ReorderTracksInSavedQueue.assert_not_called()
+        assert result == {"change": 0, "update_id": 5, "length": 3}
+
+    def test_reorder_sonos_playlist_noop_with_update_id(self, moco):
+        moco.avTransport.reset_mock()
+        self._set_sonos_playlist_browse(moco, total_matches=3, update_id=5)
+        result = moco.reorder_sonos_playlist(
+            "SQ:1", tracks="0,1", new_pos="0,1", update_id=7
+        )
+        moco.avTransport.ReorderTracksInSavedQueue.assert_not_called()
+        assert result == {"change": 0, "update_id": 5, "length": 3}
+
 
 class TestContentDirectory:
     def test_remove_sonos_playlist_success(self, moco):
