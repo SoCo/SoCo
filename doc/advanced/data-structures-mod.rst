@@ -14,7 +14,7 @@ track and an album may both have artist and title metadata. It is therefore
 possible and useful to derive a hierarchy of items, and to implement them as a
 class hierarchy. The hierarchy which Sonos has adopted is represented by the
 `DIDL Lite xml schema <http://www.upnp.org/schemas/av/didl-lite-v2.xsd>`_ (DIDL
-stands for 'Digital Item Description Language'. For more details, see the `UPnP
+stands for 'Digital Item Description Language'). For more details, see the `UPnP
 specifications (PDF)
 <http://www.upnp.org/specs/av/UPnP-av-ContentDirectory-v1-Service.pdf>`_.
 

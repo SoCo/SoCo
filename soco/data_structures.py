@@ -5,7 +5,7 @@
 """
 This module contains classes for handling DIDL-Lite metadata.
 
-`DIDL`_ is the Digital Item Declaration Language , an XML schema which is
+`DIDL`_ is the Digital Item Declaration Language, an XML schema which is
 part of MPEG21. `DIDL-Lite`_ is a cut-down version of the schema which is part
 of the UPnP ContentDirectory specification. It is the XML schema used by Sonos
 for carrying metadata representing many items such as tracks, playlists,
@@ -15,8 +15,8 @@ helpful.
 
 .. _DIDL: http://xml.coverpages.org/mpeg21-didl.html
 .. _DIDL-Lite: http://www.upnp.org/schemas/av/didl-lite-v2.xsd
-.. _document for v2 [pdf]: _http://upnp.org/specs/av/UPnP
-     -av-ContentDirectory-v2-Service
+.. _document for v2 [pdf]: http://upnp.org/specs/av/UPnP
+     -av-ContentDirectory-v2-Service.pdf
 
 """
 
@@ -467,7 +467,7 @@ class DidlObject(metaclass=DidlMetaClass):
             item_id (str): the ID for the item.
             restricted (bool): whether the item can be modified. Default `True`
             resources (list, optional): a list of resources for this object.
-            Default `None`.
+                Default `None`.
             desc (str): A DIDL descriptor, default
                 ``'RINCON_AssociatedZPUDN'``. This is not the same as
                 "description". It is used for identifying the relevant
@@ -490,8 +490,8 @@ class DidlObject(metaclass=DidlMetaClass):
 
             dict - A dict used to translate between instance attribute
             names and XML tags/namespaces. It also serves to define the
-            allowed tags/attributes for this instance. Each key an attribute
-            name and each key is a ``(namespace, tag)`` tuple.
+            allowed tags/attributes for this instance. Each key is an attribute
+            name and each value is a ``(namespace, tag)`` tuple.
 
         """
         # All didl objects *must* have a title, a parent_id and an item_id
@@ -541,7 +541,7 @@ class DidlObject(metaclass=DidlMetaClass):
         <container> element, and must be properly namespaced.
 
         Args:
-            xml (~xml.etree.ElementTree.Element): An
+            element (~xml.etree.ElementTree.Element): An
                 :class:`~xml.etree.ElementTree.Element` object.
         """
         # We used to check here that we have the right sort of element,
@@ -590,7 +590,7 @@ class DidlObject(metaclass=DidlMetaClass):
         restricted = element.get("restricted", None)
         restricted = restricted not in [0, "false", "False"]
 
-        # Similarily, all elements should have a title tag, but Spotify Direct
+        # Similarly, all elements should have a title tag, but Spotify Direct
         # does not comply
         title_elt = element.find(ns_tag("dc", "title"))
         if title_elt is None or not title_elt.text:
@@ -601,8 +601,8 @@ class DidlObject(metaclass=DidlMetaClass):
         # Deal with any resource elements
         resources = []
         for res_elt in element.findall(ns_tag("", "res")):
-            # Not all Favorits have resources, so in case the "res"
-            # tage has no attributes, just skip it
+            # Not all Favorites have resources, so in case the "res"
+            # tag has no attributes, just skip it
             if cls is DidlFavorite and not res_elt.attrib:
                 continue
             resources.append(DidlResource.from_element(res_elt))
@@ -668,7 +668,7 @@ class DidlObject(metaclass=DidlMetaClass):
         """Compare with another ``playable_item``.
 
         Returns:
-            (bool): `True` if any items is unequal, else `False`.
+            (bool): `True` if any items are unequal, else `False`.
         """
         if not isinstance(playable_item, DidlObject):
             return True
@@ -708,11 +708,11 @@ class DidlObject(metaclass=DidlMetaClass):
         """Return the dict representation of the instance.
 
         Args:
-             remove_nones (bool, optional): Optionally remove dictionary
-                 elements when their value is `None`.
+            remove_nones (bool, optional): Optionally remove dictionary
+                elements when their value is `None`.
 
-         Returns:
-             dict: a dict representation of the `DidlObject`.
+        Returns:
+            dict: a dict representation of the `DidlObject`.
         """
         content = {}
         # Get the value of each attribute listed in _translation, and add it
@@ -769,7 +769,7 @@ class DidlObject(metaclass=DidlMetaClass):
         for resource in self.resources:
             elt.append(resource.to_element())
 
-        # Add the rest of the metadata attributes (i.e all those listed in
+        # Add the rest of the metadata attributes (i.e. all those listed in
         # _translation) as sub-elements of the item element.
         for key, value in self._translation.items():
             if hasattr(self, key):
@@ -823,7 +823,7 @@ class DidlObject(metaclass=DidlMetaClass):
                 self.resources[resource_nr].protocol_info = protocol_info
         except IndexError:
             if protocol_info is None:
-                # create default protcol info
+                # create default protocol info
                 protocol_info = uri[: uri.index(":")] + ":*:*:*"
             self.resources.append(DidlResource(uri, protocol_info))
 
@@ -836,7 +836,7 @@ class DidlObject(metaclass=DidlMetaClass):
 class DidlItem(DidlObject):
     """A basic content directory item."""
 
-    # The spec allows for an option 'refID' attribute, but we do not handle it
+    # The spec allows for an optional 'refID' attribute, but we do not handle it
 
     # the DIDL Lite class for this object.
     item_class = "object.item"
@@ -1088,7 +1088,7 @@ class DidlMusicAlbumFavorite(DidlMusicAlbum):
 
     # the DIDL Lite class for this object.
     item_class = "object.container.album.musicAlbum.sonos-favorite"
-    # Despite the fact that the item derives from object.container, it's
+    # Despite the fact that the item derives from object.container, its
     # XML does not include a <container> tag, but an <item> tag. This seems
     # to be an error by Sonos.
     tag = "item"
@@ -1252,7 +1252,7 @@ class ListOfMusicInfoItems(list):
     Instances of this class are returned from queries into the music library
     or to music services. The attributes :attr:`~total_matches` and
     :attr:`~number_returned` are used to ascertain whether paging is required
-    in order to retrive all elements of the query. :attr:`~total_matches` is
+    in order to retrieve all elements of the query. :attr:`~total_matches` is
     the total number of results to the query and :attr:`~number_returned` is
     the number of results actually returned. If the two differ, paging is
     required. Paging is typically performed with the ``start`` and

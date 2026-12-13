@@ -99,7 +99,7 @@ class EventParseException(SoCoException):
     """Raised when a parsing exception occurs during event handling.
 
     Attributes:
-        tag (str): The tag for which the exception occured
+        tag (str): The tag for which the exception occurred
         metadata (str): The metadata which failed to parse
         __cause__ (Exception): The original exception
     """
@@ -107,7 +107,7 @@ class EventParseException(SoCoException):
     def __init__(self, tag, metadata, cause):
         """
         Args:
-            tag (str): The tag for which the exception occured
+            tag (str): The tag for which the exception occurred
             metadata (str): The metadata which failed to parse
             cause (Exception): The original exception
         """

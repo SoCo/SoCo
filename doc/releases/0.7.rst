@@ -7,7 +7,7 @@ New Features
 * All information about queue and music library items, like e.g. the
   title and album of a track, are now included in data structure classes
   instead of dictionaries (the classes are available in the
-  :ref:`data_structure_mod` sub-module ). This advantages of this
+  :ref:`data_structure_mod` sub-module ). The advantages of this
   approach are:
 
   * The type of the item is identifiable by its class name
@@ -23,7 +23,7 @@ New Features
   (`#46 <https://github.com/SoCo/SoCo/pull/46>`_).
 
 * The commandline interface has been split into a separate project `socos
-  <https://github.com/SoCo/socos>`_. It provides an command line interface on
+  <https://github.com/SoCo/socos>`_. It provides a command line interface on
   top of the SoCo library, and allows users to control their Sonos speakers
   from scripts and from an interactive shell.
 
@@ -34,7 +34,7 @@ New Features
 
 * The new ``soco.discover()`` method provides an easier interface for
   discovering speakers in your network. ``SonosDiscovery`` has been deprecated
-  in favour of it (see Backwards Compatability below).
+  in favour of it (see Backwards Compatibility below).
 
 * SoCo instances are now singletons per IP address. For any given IP address, there is only one SoCo instance.
 
@@ -44,7 +44,7 @@ New Features
   <https://github.com/SoCo/SoCo/pull/48>`_).
 
 
-Backwards Compatability
+Backwards Compatibility
 =======================
 
 .. warning:: Please read the section below carefully when upgrading to SoCo

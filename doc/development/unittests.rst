@@ -60,7 +60,7 @@ for the *SoCo* class execute the following command:
 
 where the IP address should be replaced with the IP address of the
 Sonos® unit you want to use for the unit tests (NOTE! At present the
-unit tests for the *SoCo* module requires your Sonos® unit to be playing
+unit tests for the *SoCo* module require your Sonos® unit to be playing
 local network music library tracks from the queue and have at least
 two such tracks in the queue). You can get a list of all the units in
 your network and their IP addresses by running:
@@ -120,11 +120,11 @@ Name of method under test   Name of test case class
 
 .. _section_add_unit_test:
 
-Add an unit test to an existing unit test module
+Add a unit test to an existing unit test module
 ================================================
 
 To add a unit test case to an existing unit test module ``Foo`` first check
-with the following command which methods that does not yet have unit tests:
+with the following command which methods do not yet have unit tests:
 
 .. code-block:: sh
 
@@ -140,7 +140,7 @@ classes in the `reference documentation
 <http://docs.python.org/2/library/unittest.html>`_ and there is a good
 introduction to unit testing in `Mark Pilgrim's "Dive into Python"
 <http://www.diveintopython.net/unit_testing/index.html>`_ (though the
-aspects of test driven development, that it describes, is not a
+aspects of test driven development, that it describes, are not a
 requirement for *SoCo* development).
 
 Special unit test design consideration for *SoCo*
@@ -149,12 +149,12 @@ Special unit test design consideration for *SoCo*
 *SoCo* is developed purely by volunteers in their spare time. This
 leads to some special consideration during unit test design.
 
-First of, volunteers will usually not have extra Sonos® units
+First off, volunteers will usually not have extra Sonos® units
 dedicated for testing. For this reason the unit tests should be developed
 in such a way that they can be run on units in use and with people
-around, so e.g it should be avoided settings the volume to max.
+around, so e.g. it should be avoided setting the volume to max.
 
-Second, being developed in peoples spare time, the development is
+Second, being developed in people's spare time, the development is
 likely a recreational activity, that might just be accompanied by
 music from the same unit that should be tested. For this reason, that
 unit should be left in the same state after test as it was
@@ -176,7 +176,7 @@ To add unit tests for the methods in a new class follow the steps below:
 
 Then it is necessary to make the unit test execution framework aware of
 your unit test module. Do this by making the following additions to
-the file ``execute_unittests.py``.:
+the file ``execute_unittests.py``:
 
 1. Import the class under test and the unit test module in the
    beginning of the file
@@ -213,7 +213,7 @@ The ``init`` function
 
 Normally unit tests should be self-contained and therefore they should
 have all the data they will need built in. However, that does not
-apply to *SoCo*, because the IP's of the Sonos® units will be required
+apply to *SoCo*, because the IPs of the Sonos® units will be required
 and there is no way to know them in advance. Therefore, the execution
 script will call the function ``init`` in the unit test modules, if it
 exists, with a set of predefined arguments that can then be used for
@@ -222,4 +222,4 @@ unit test initialization. Note that the function is to be named
 function is called with one argument, which is the dictionary defined
 under the key ``arguments`` in the unit test modules definition. Please
 regard this as an exception to the general unit test best practices
-guidelines and use it only if there are no other option.
+guidelines and use it only if there is no other option.

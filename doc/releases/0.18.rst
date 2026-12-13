@@ -51,7 +51,7 @@ New Features and Improvements
     :meth:`~events.Subscription.subscribe` or
     :meth:`~events.Subscription.renew`, cancel the subscription,
     unless the Exception was a SoCoException on
-    :meth:`~event.Subscription.subscribe`. For example, if an Exception occurs
+    :meth:`~events.Subscription.subscribe`. For example, if an Exception occurs
     because the network went down, the subscription will be canceled.
 
   * Use a threading lock with :meth:`~events.Subscription.subscribe`,
@@ -68,4 +68,4 @@ New Features and Improvements
   <https://github.com/SoCo/SoCo/pull/639>`_.
 
 * Remove logging of UPnP failures (Pull request `#640
-  <https://github.com/SoCo/SoCo/pull/640>`_
+  <https://github.com/SoCo/SoCo/pull/640>`_)

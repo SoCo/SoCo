@@ -1,4 +1,4 @@
-"""This module is for parsing and conversion functions that needs
+"""This module is for parsing and conversion functions that need
 objects from both music library and music service data structures
 
 """
@@ -22,7 +22,7 @@ def from_didl_string(string):
 
     Args:
         string (str): A unicode string containing an XML representation of one
-            or more DIDL-Lite items (in the form  ``'<DIDL-Lite ...>
+            or more DIDL-Lite items (in the form ``'<DIDL-Lite ...>
             ...</DIDL-Lite>'``)
 
     Returns:

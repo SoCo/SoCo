@@ -10,7 +10,7 @@ Creating a Plugin
 -----------------
 
 To write a plugin, simply extend the class ``soco.plugins.SoCoPlugin``.  The
-``__init__`` method of the plugin should accept an ``SoCo`` instance as the
+``__init__`` method of the plugin should accept a ``SoCo`` instance as the
 first positional argument, which it should pass to its ``super`` constructor.
 
 The class ``soco.plugins.example.ExamplePlugin`` contains an example plugin

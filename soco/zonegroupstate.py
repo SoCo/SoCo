@@ -1,6 +1,7 @@
 """Provides handling for ZoneGroupState information.
 
 ZoneGroupState XML payloads are received from both:
+
 * zoneGroupTopology.GetZoneGroupState()['ZoneGroupState']
 * zoneGroupTopology subscription event callbacks
 
@@ -287,7 +288,7 @@ class ZoneGroupState:
                 asyncio.set_event_loop(None)
                 loop.close()
             # From Python 3.7, we can just use the single statement:
-            # asyncio.run(ZoneGroupState.update_zgs_events_asyncio(speaker))
+            # asyncio.run(ZoneGroupState.update_zgs_by_event_asyncio(speaker))
 
         elif config.EVENTS_MODULE.__name__ == "soco.events_twisted":
             # Future: Insert code here to handle the 'events_twisted' case

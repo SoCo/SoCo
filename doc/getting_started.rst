@@ -18,7 +18,7 @@ or :ref:`manually <installation_manually>`.
 From PyPI with pip
 ^^^^^^^^^^^^^^^^^^
 
-The easiest way to install *SoCo*, is to install it from `PyPI
+The easiest way to install *SoCo* is to install it from `PyPI
 <https://pypi.python.org/pypi>`_ with the program `pip
 <https://pip.pypa.io/en/stable/>`_. This can be done with the command:
 
@@ -49,7 +49,7 @@ Have a look inside the ``requirements.txt`` file. You will need to install the
 dependencies listed in that file yourself. See the documentation for the
 individual dependencies for installation instructions.
 
-After the requirements are in place, the package can be install with the
+After the requirements are in place, the package can be installed with the
 command:
 
 .. code-block:: sh
@@ -112,4 +112,4 @@ You can use those SoCo instances to inspect and interact with your speakers.
     >>> speaker.play()
 
 
-See for :class:`soco.SoCo` for all methods that are available for a speaker.
+See :class:`soco.SoCo` for all methods that are available for a speaker.

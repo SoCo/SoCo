@@ -278,7 +278,6 @@ class SoCo(_SocoSingletonBase):
         soundbar_audio_input_format
         supports_fixed_volume
         fixed_volume
-        soundbar_audio_input_format
         soundbar_audio_input_format_code
         trueplay
         status_light
@@ -886,12 +885,12 @@ class SoCo(_SocoSingletonBase):
            If you have information on these please add to this doc string.
 
         .. note:: A change in Sonos® (as of at least version 6.4.2)
-           means that the devices no longer accepts ordinary ``http:``
+           means that the devices no longer accept ordinary ``http:``
            and ``https:`` URIs for radio stations. This method has the
-           option to replaces these prefixes with the one that Sonos®
+           option to replace these prefixes with the one that Sonos®
            expects: ``x-rincon-mp3radio:`` by using the
            "force_radio=True" parameter.  A few streams may fail if
-           not forced to to Radio format.
+           not forced to Radio format.
 
         """
         if mime_type and force_radio:
@@ -1579,7 +1578,7 @@ class SoCo(_SocoSingletonBase):
     def speech_enhance_enabled(self, speech_mode):
         """Switch on/off the Ultra soundbar speech enhancement.
 
-        :param speech_mode: Enable or disable dialog mode
+        :param speech_mode: Enable or disable speech enhancement
         :type speech_mode: bool
         :raises NotSupportedException: If the device does not support
         speech enhancement.
@@ -1648,7 +1647,7 @@ class SoCo(_SocoSingletonBase):
 
         Devices that do not support Trueplay, or which do not have
         a current Trueplay calibration, will return `None` on getting
-        the property, and  raise a `NotSupportedException` when
+        the property, and raise a `NotSupportedException` when
         setting the property.
 
         Can only be set on visible devices. Attempting to set on non-visible
@@ -1662,7 +1661,7 @@ class SoCo(_SocoSingletonBase):
 
     @trueplay.setter
     def trueplay(self, trueplay):
-        """Toggle the device's TruePlay setting. Only available to
+        """Toggle the device's Trueplay setting. Only available to
         Sonos speakers, not the Connect, Amp, etc., and only available to
         speakers that have a current Trueplay calibration.
 
@@ -1774,7 +1773,7 @@ class SoCo(_SocoSingletonBase):
 
     @property
     def zone_group_state(self):
-        """Return the assocated ZoneGroupState instance."""
+        """Return the associated ZoneGroupState instance."""
         zgs = self.zone_group_states.get(self.household_id)
         if not zgs:
             zgs = self.zone_group_states[self.household_id] = ZoneGroupState()
@@ -1820,7 +1819,7 @@ class SoCo(_SocoSingletonBase):
         return self.zone_group_state.get_visible_zones(self)
 
     def partymode(self):
-        """Put all the speakers in the network in the same group, a.k.a Party
+        """Put all the speakers in the network in the same group, a.k.a. Party
         Mode.
 
         This blog shows the initial research responsible for this:
@@ -1853,7 +1852,7 @@ class SoCo(_SocoSingletonBase):
         """Remove this speaker from a group.
 
         Seems to work ok even if you remove what was previously the group
-        master from it's own group. If the speaker was not in a group also
+        master from its own group. If the speaker was not in a group also
         returns ok.
         Args:
             kwargs: additional arguments such as timeout.
@@ -2080,7 +2079,7 @@ class SoCo(_SocoSingletonBase):
         """Enable or disable the device's control buttons.
 
         Args:
-            bool: True to enable the buttons, False to disable.
+            enabled (bool): True to enable the buttons, False to disable.
 
         Raises:
             SoCoNotVisibleException: If the speaker is not visible.
@@ -2414,8 +2413,8 @@ class SoCo(_SocoSingletonBase):
         for tag in ["NumberReturned", "TotalMatches", "UpdateID"]:
             metadata[camel_to_underscore(tag)] = int(response[tag])
 
-        # I'm not sure this necessary (any more). Even with an empty queue,
-        # there is still a result object. This shoud be investigated.
+        # I'm not sure this is necessary (any more). Even with an empty queue,
+        # there is still a result object. This should be investigated.
         if not result:
             # pylint: disable=star-args
             return Queue(queue, **metadata)
@@ -2531,7 +2530,7 @@ class SoCo(_SocoSingletonBase):
         """Add a sequence of items to the queue.
 
         Args:
-            items (list): A sequence of items to the be added to the queue
+            items (list): A sequence of items to be added to the queue
             container (DidlObject, optional): A container object which
                 includes the items.
         """
@@ -2871,7 +2870,7 @@ class SoCo(_SocoSingletonBase):
                 or the item_id (str).
 
         Returns:
-            bool: True if succesful, False otherwise
+            bool: True if successful, False otherwise
 
         Raises:
             SoCoUPnPException: If sonos_playlist does not point to a valid
@@ -2928,7 +2927,7 @@ class SoCo(_SocoSingletonBase):
         """
         # Note: A value of None for sleep_time_seconds is valid, and needs to
         # be preserved distinctly separate from 0. 0 means go to sleep now,
-        # which will immediately start the sound tappering, and could be a
+        # which will immediately start the sound tapering, and could be a
         # useful feature, while None means cancel the current timer
         try:
             if sleep_time_seconds is None:
@@ -3042,7 +3041,7 @@ class SoCo(_SocoSingletonBase):
 
     @only_on_master
     def reorder_sonos_playlist(self, sonos_playlist, tracks, new_pos, update_id=0):
-        """Reorder and/or Remove tracks in a Sonos playlist.
+        """Reorder and/or remove tracks in a Sonos playlist.
 
         The underlying call is quite complex as it can both move a track
         within the list or delete a track from the playlist.  All of this
@@ -3053,7 +3052,7 @@ class SoCo(_SocoSingletonBase):
         list operation must anticipate the new state of the playlist.
 
         If a comma formatted string to tracks is specified, then use
-        a similiar string to specify new_pos. Those operations should be
+        a similar string to specify new_pos. Those operations should be
         ordered from the end of the list to the beginning
 
         See the helper methods
@@ -3095,7 +3094,7 @@ class SoCo(_SocoSingletonBase):
                 (:py:class:`~.soco.data_structures.DidlPlaylistContainer`): The
                 Sonos playlist object or the item_id (str) of the Sonos
                 playlist.
-            tracks: (list): list of track indices(int) to reorder. May also be
+            tracks (list): list of track indices(int) to reorder. May also be
                 a list of int like things. i.e. ``['0', '1',]`` OR it may be a
                 str of comma separated int like things. ``"0,1"``.  Tracks are
                 **0**-based. Meaning the first track is track 0, just like
@@ -3251,7 +3250,7 @@ class SoCo(_SocoSingletonBase):
                 (:py:class:`~.soco.data_structures.DidlPlaylistContainer`):
                 Sonos playlist object or the item_id (str) of the Sonos
                 playlist.
-            track (int): *0**-based position of the track to move. The first
+            track (int): **0**-based position of the track to remove. The first
                 track is track 0, just like indexing into a Python list.
             update_id (int): Optional update counter for the object. If left
                 at the default of 0, it will be looked up.

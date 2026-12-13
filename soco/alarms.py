@@ -13,7 +13,7 @@ log = logging.getLogger(__name__)
 TIME_FORMAT = "%H:%M:%S"
 RECURRENCE_KEYWORD_EQUIVALENT = {
     "DAILY": "ON_0123456",
-    "ONCE": "ON_",  # Never reoccurs
+    "ONCE": "ON_",  # Never recurs
     "WEEKDAYS": "ON_12345",
     "WEEKENDS": "ON_06",
 }
@@ -22,7 +22,7 @@ RECURRENCE_KEYWORD_EQUIVALENT = {
 def is_valid_recurrence(text):
     """Check that ``text`` is a valid recurrence string.
 
-    A valid recurrence string is  ``DAILY``, ``ONCE``, ``WEEKDAYS``,
+    A valid recurrence string is ``DAILY``, ``ONCE``, ``WEEKDAYS``,
     ``WEEKENDS`` or of the form ``ON_DDDDDD`` where ``D`` is a number from 0-6
     representing a day of the week (Sunday is 0), e.g. ``ON_034`` meaning
     Sunday, Wednesday and Thursday
@@ -98,7 +98,7 @@ class Alarms(_SocoSingletonBase):
         >>> for alarm in alarms:
         ...     alarm.remove()
         ...
-        >>> a.alarms
+        >>> alarms.alarms
         {}
     """
 
@@ -143,7 +143,7 @@ class Alarms(_SocoSingletonBase):
         )
 
     def __iter__(self):
-        """Return an interator for all alarms."""
+        """Return an iterator for all alarms."""
         yield from list(self.alarms.values())
 
     def __len__(self):
@@ -365,11 +365,11 @@ class Alarm:
                 Wednesday and Thursday. Defaults to ``DAILY``.
             enabled (bool, optional): `True` if alarm is enabled, `False`
                 otherwise. Defaults to `True`.
-            program_uri(str, optional): The uri to play. If `None`, the
+            program_uri (str, optional): The uri to play. If `None`, the
                 built-in Sonos chime sound will be used. Defaults to `None`.
             program_metadata (str, optional): The metadata associated with
                 'program_uri'. Defaults to ''.
-            play_mode(str, optional): The play mode for the alarm. Can be one
+            play_mode (str, optional): The play mode for the alarm. Can be one
                 of ``NORMAL``, ``SHUFFLE_NOREPEAT``, ``SHUFFLE``,
                 ``REPEAT_ALL``, ``REPEAT_ONE``, ``SHUFFLE_REPEAT_ONE``.
                 Defaults to ``NORMAL``.
@@ -424,7 +424,7 @@ class Alarm:
 
     @play_mode.setter
     def play_mode(self, play_mode):
-        """See `playmode`."""
+        """See `play_mode`."""
         play_mode = play_mode.upper()
         if play_mode not in PLAY_MODES:
             raise KeyError("'%s' is not a valid play mode" % play_mode)
@@ -525,7 +525,7 @@ class Alarm:
         and can be saved back to Sonos again if desired.
 
         Returns:
-            bool: If the removal was sucessful.
+            bool: If the removal was successful.
         """
         alarms = self._owning_alarms()
         result = self.zone.alarmClock.DestroyAlarm([("ID", self.alarm_id)])
@@ -583,7 +583,7 @@ class Alarm:
         )
 
         # For the purpose of finding the next alarm a "once" trigger that has
-        # yet to trigger is everyday (the next possible day)
+        # yet to trigger is every day (the next possible day)
         if recurrence_on_str == RECURRENCE_KEYWORD_EQUIVALENT["ONCE"]:
             recurrence_on_str = RECURRENCE_KEYWORD_EQUIVALENT["DAILY"]
 

@@ -262,7 +262,7 @@ def test_create_music_service():
 
 
 def test_tunein():
-    """TuneIn is handles specially by MusicServices."""
+    """TuneIn is handled specially by MusicServices."""
     tunein = MusicService("TuneIn")
     assert tunein
     assert tunein.service_id == "254"

@@ -53,7 +53,7 @@ class TestDiscover:
         # SoCo should be created with the IP address received
         config.SOCO_CLASS.assert_called_with(IP_ADDR)
 
-        # Now test include_visible parameter. include_invisible=True should
+        # Now test include_invisible parameter. include_invisible=True should
         # result in calling SoCo.all_zones etc
         # Reset gethostbyname, to always return the same value
         monkeypatch.setattr("socket.gethostbyname", Mock(return_value="192.168.1.15"))

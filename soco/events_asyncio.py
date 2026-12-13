@@ -420,9 +420,8 @@ class Subscription(SubscriptionBase):
         Args:
             service (Service): The SoCo `Service` to which the subscription
                  should be made.
-            event_queue (:class:`~queue.Queue`): A queue on which received
-                events will be put. If not specified, a queue will be
-                created and used.
+            callback (function, optional): A function to be called whenever
+                an `Event` is received.
 
         """
         super().__init__(service, None)

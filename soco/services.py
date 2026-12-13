@@ -153,7 +153,7 @@ class Service:
         # http://upnp.org/specs/arch/UPnP-arch-DeviceArchitecture-v1.1.pdf
         # This list may not be complete, but should be good enough to be going
         # on with.  Error codes between 700-799 are defined for particular
-        # services, and may be overriden in subclasses. Error codes >800
+        # services, and may be overridden in subclasses. Error codes >800
         # are generally SONOS specific. NB It may well be that SONOS does not
         # use some of these error codes.
 
@@ -191,7 +191,7 @@ class Service:
         Args:
             action (str): The name of the unknown method.
         Returns:
-            callable: The callable to be invoked. .
+            callable: The callable to be invoked.
         """
 
         # Define a function to be invoked as the method, which calls
@@ -204,7 +204,7 @@ class Service:
         # probably don't need this, but it doesn't harm
         _dispatcher.__name__ = action
 
-        # _dispatcher is now an unbound menthod, but we need a bound method.
+        # _dispatcher is now an unbound method, but we need a bound method.
         # This turns an unbound method into a bound method (i.e. one that
         # takes self - an instance of the class - as the first parameter)
         # pylint: disable=no-member
@@ -234,7 +234,7 @@ class Service:
             >>> device = SoCo('192.168.1.101')
             >>> s = Service(device)
             >>> print(s.wrap_arguments([('InstanceID', 0), ('Speed', 1)]))
-            <InstanceID>0</InstanceID><Speed>1</Speed>'
+            <InstanceID>0</InstanceID><Speed>1</Speed>
         """
         if args is None:
             args = []
@@ -284,7 +284,7 @@ class Service:
         #   </s:Body>
         # </s:Envelope>
 
-        # Get all tags in order. Elementree (in python 2.x) seems to prefer to
+        # Get all tags in order. ElementTree (in python 2.x) seems to prefer to
         # be fed bytes, rather than unicode
         xml_response = xml_response.encode("utf-8")
         try:
@@ -300,7 +300,7 @@ class Service:
         # Get the first child of the <Body> tag which will be
         # <{actionNameResponse}> (depends on what actionName is). Turn the
         # children of this into a {tagname, content} dict. XML unescaping
-        # is carried out for us by elementree.
+        # is carried out for us by ElementTree.
         action_response = tree.find("{http://schemas.xmlsoap.org/soap/envelope/}Body")[
             0
         ]
@@ -421,7 +421,7 @@ class Service:
 
         # Note that although we set the charset to utf-8 here, in fact the
         # body is still unicode. It will only be converted to bytes when it
-        # is set over the network
+        # is sent over the network
         return (headers, body)
 
     def send_command(self, action, args=None, cache=None, cache_timeout=None, **kwargs):
@@ -449,7 +449,7 @@ class Service:
             kwargs: Relevant arguments for the command.
 
         Returns:
-             dict: a dict of ``{argument_name, value}`` items.
+             dict: a dict of ``{argument_name: value}`` items.
 
         Raises:
             AttributeError: If this service does not support the action.
@@ -517,7 +517,7 @@ class Service:
         return None
 
     def handle_upnp_error(self, xml_error):
-        """Disect a UPnP error, and raise an appropriate exception.
+        """Dissect a UPnP error, and raise an appropriate exception.
 
         Args:
             xml_error (str):  a unicode string containing the body of the
@@ -662,7 +662,7 @@ class Service:
                        )
                    ],
                    out_args=[
-                       Argument(name='CurrentMute, ...)
+                       Argument(name='CurrentMute', ...)
                    ]
                )
                Action(...)
@@ -760,7 +760,7 @@ class Service:
         return self._event_vars
 
     def iter_event_vars(self):
-        """Yield the services eventable variables.
+        """Yield the service's eventable variables.
 
         Yields:
             `tuple`: a tuple of (variable name, data type).
@@ -773,7 +773,7 @@ class Service:
         # parse the state variables to get the relevant variable types
         statevars = tree.findall(f"{ns}stateVariable")
         for state in statevars:
-            # We are only interested if 'sendEvents' is 'yes', i.e this
+            # We are only interested if 'sendEvents' is 'yes', i.e. this
             # is an eventable variable
             if state.attrib["sendEvents"] == "yes":
                 name = state.findtext(f"{ns}name")

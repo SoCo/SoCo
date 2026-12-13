@@ -52,13 +52,13 @@ Bugfixes
   (`#555 <https://github.com/SoCo/SoCo/pull/555>`_)
 
 
-Backwards Compatability
+Backwards Compatibility
 =======================
 
 * Dropped support for Python 3.3 #527
   (`#527 <https://github.com/SoCo/SoCo/pull/527>`_)
 
 * Removed the deprecated methods which were moved in 0.12 from ``core.py`` to
-  ``music_library.py`` and move the assoctiated tests
+  ``music_library.py`` and move the associated tests
   (`#542 <https://github.com/SoCo/SoCo/pull/542>`_)
 

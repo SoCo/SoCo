@@ -44,7 +44,7 @@ def test_items(klass, didl_xml_string, data):
         assert getattr(item, key) == value
 
 
-# FIXME For the tests below that doesn't have a dedicated JSON data file, the
+# FIXME For the tests below that don't have a dedicated JSON data file, the
 # XML used is faked, created by just editing the didl_class in a copy of the
 # XML of the class it is derived from and therefore also compared to the same
 # data as the class it is derived from. It should be replaced with data
@@ -106,7 +106,7 @@ KNOWN_VENDOR_EXTENDED_CLASSES = (
     ),
 )
 
-# There doesn't exist any tests of this kind yet for:
+# There don't exist any tests of this kind yet for:
 # "object.item.audioItem.audioBroadcast.sonos-favorite"
 # "DidlAudioBroadcastFavorite",
 #

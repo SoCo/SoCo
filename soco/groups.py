@@ -41,7 +41,7 @@ class ZoneGroup:
     For convenience, ZoneGroup is also a container::
 
         >>> for player in device.group:
-        ...   print player.player_name
+        ...   print(player.player_name)
         Living Room
         Kitchen
 
@@ -63,7 +63,7 @@ class ZoneGroup:
         >>> device.group.set_relative_volume(-10)
         15
         >>> device.group.mute
-        >>> False
+        False
         >>> device.group.mute = True
         >>> device.group.mute
         True

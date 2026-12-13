@@ -30,7 +30,7 @@ New Features and Improvements
 * Add support for line in from other speakers (`#460
   <https://github.com/SoCo/SoCo/pull/460>`_)
 
-* Enhance ``add_to_queue()`` to with optional position argument (`#471
+* Enhance ``add_to_queue()`` with optional position argument (`#471
   <https://github.com/SoCo/SoCo/pull/471>`_)
 
 * Added ``by_name`` function to discovery to be able to get a device by
@@ -88,7 +88,7 @@ Bugfixes
   <https://github.com/SoCo/SoCo/pull/443>`_)
 
 * Fixes an exception being raised on Windows with ``discover``. The error was
-  caused by ``socket.getsockname`` raising an exception on Windows with and
+  caused by ``socket.getsockname`` raising an exception on Windows with an
   unconnected unbound socket. Fixed by now simply logging the sockets. (`#445
   <https://github.com/SoCo/SoCo/issues/445>`_)
 
@@ -97,7 +97,7 @@ Bugfixes
   <https://github.com/SoCo/SoCo/issues/519>`_)
 
 * Prevent error when queue started from Alexa and using snapshot. Currently
-  there is no was to restart a cloud queue from SoCo, this PR just prevents
+  there is no way to restart a cloud queue from SoCo, this PR just prevents
   Snapshot causing an error. (`#530 <https://github.com/SoCo/SoCo/pull/530>`_,
   `#521 <https://github.com/SoCo/SoCo/issues/521>`_)
 
@@ -107,7 +107,7 @@ Bugfixes
 * Fixed log level (`#534 <https://github.com/SoCo/SoCo/pull/534>`_)
 
 
-Backwards Compatability
+Backwards Compatibility
 =======================
 
 * Dropped support for Python 2.6 (`#325

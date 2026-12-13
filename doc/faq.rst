@@ -10,8 +10,8 @@ This page contains answers to a few commonly asked questions.
 Why can't I play a URI from music service X with the :meth:`~soco.core.SoCo.play_uri` method?
 ---------------------------------------------------------------------------------------------
 
-The :meth:`~soco.core.SoCo.play_uri` method is only for playing URI's
-with un-restricted access such as podcasts, certain radion stations or
+The :meth:`~soco.core.SoCo.play_uri` method is only for playing URIs
+with un-restricted access such as podcasts, certain radio stations or
 sound clips on webpages. In short, the
 :meth:`~soco.core.SoCo.play_uri` method is for anything that will play
 as a sound file in your browser without authentication.
@@ -40,8 +40,8 @@ two options:
    them as URIs. The `play local files
    <https://github.com/SoCo/SoCo/blob/master/examples/play_local_files/play_local_files.py>`_ example shows one way in which this can be accomplished.
 
- .. warning:: Note that this example is meant as a convenient way get
-       started, but that no security precautions has been taken to
+ .. warning:: Note that this example is meant as a convenient way to get
+       started, but that no security precautions have been taken to
        e.g. prevent serving other files out into the local
        network. Take appropriate actions if this is a concern.
 
@@ -53,7 +53,7 @@ an announcement or doorbell sound and then back to what was playing previously.
 Documentation of the Snapshot :mod:`~soco.snapshot` module.
 
 SoCo provides a snapshot module that captures the current state of a player and
-then when requested re-instates that state. Examples of it's use are:
+then when requested re-instates that state. Examples of its use are:
 
  * `basic snap example  <https://github.com/SoCo/SoCo/blob/master/examples/snapshot/basic_snap.py>`_
  * `multi zone example  <https://github.com/SoCo/SoCo/blob/master/examples/snapshot/multi_zone_snap.py>`_

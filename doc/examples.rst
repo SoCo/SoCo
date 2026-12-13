@@ -3,10 +3,10 @@
 Examples
 ========
 
-This page contains collection of small examples to show of the features of
+This page contains a collection of small examples to show off the features of
 *SoCo* and hopefully get you well started with the library.
 
-All examples are shown as if entered in the Python interpreter (as apposed to
+All examples are shown as if entered in the Python interpreter (as opposed to
 executed from a file) because that makes it easy to incorporate output in the
 code listings.
 
@@ -217,7 +217,7 @@ Getting the queue is done with the :meth:`~soco.core.SoCo.get_queue` method::
 
 The returned :class:`~soco.data_structures.Queue` object is a sequence
 of items from the queue, meaning that it can be iterated over and its
-length aquired with :func:`len`::
+length acquired with :func:`len`::
 
   >>> len(queue)
   9

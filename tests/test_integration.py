@@ -101,7 +101,7 @@ class TestVolume:
         wait()
 
     def test_get_and_set(self, soco):
-        """Test if the set functionlity works when given valid arguments."""
+        """Test if the set functionality works when given valid arguments."""
         old = soco.volume
         assert old in self.valid_values
         if old == self.valid_values[0]:
@@ -150,7 +150,7 @@ class TestBass:
         wait()
 
     def test_get_and_set(self, soco):
-        """Test if the set functionlity works when given valid arguments."""
+        """Test if the set functionality works when given valid arguments."""
         assert soco.bass in self.valid_values
         # Values on the boundaries of the valid equivalence partition
         for value in [self.valid_values[0], self.valid_values[-1]]:
@@ -188,7 +188,7 @@ class TestTreble:
         wait()
 
     def test_get_and_set(self, soco):
-        """Test if the set functionlity works when given valid arguments."""
+        """Test if the set functionality works when given valid arguments."""
         assert soco.treble in self.valid_values
         # Values on the boundaries of the valid equivalence partition
         for value in [self.valid_values[0], self.valid_values[-1]]:
@@ -390,7 +390,7 @@ class TestGetQueue:
     )
 
     def test_get(self, soco):
-        """Test is return value is a list of DidlMusicTracks and if each of
+        """Test if return value is a list of DidlMusicTracks and if each of
         the objects contain the attributes: album, creator, resources,
         album_art_uri and title.
         """
@@ -942,7 +942,7 @@ class TestReorderSonosPlaylist:
 
 
 class TestMusicLibrary:
-    """The the music library methods"""
+    """Test the music library methods"""
 
     search_types = list(MusicLibrary.SEARCH_TRANSLATION.keys())
     specific_search_methods = (

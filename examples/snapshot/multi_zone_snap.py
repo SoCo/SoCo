@@ -1,16 +1,16 @@
 """Sample script to demonstrate use of SoCo snapshot on multiple zones
 
 To use this script just run it - no configuration required.
-It shows it's capabilities better if you have something playing.
+It shows its capabilities better if you have something playing.
 
 This is useful for scenarios such as when you want to switch to radio,
 an announcement or doorbell sound and then back to what was playing previously.
 
 This script has a play_alert function that will:
- - take a snapshot of the current status of all sonos players (whats playing,
+ - take a snapshot of the current status of all sonos players (what's playing,
    volume etc.)
  - play an alert_uri file on each group coordinator
- - re-instate the sonos players to it's previous state
+ - re-instate the sonos players to their previous state
 
 This script does not group or un-group any Sonos players. Group management is
 a separate subject. For alerts grouping causes delays, so is avoided here.
@@ -31,7 +31,7 @@ def play_alert(zones, alert_uri, alert_volume=20, alert_duration=0, fade_back=Fa
     Args:
         zones (set): a set of SoCo objects
         alert_uri (str): uri that Sonos can play as an alert
-        alert_volume (int): volume level for playing alert (0 tp 100)
+        alert_volume (int): volume level for playing alert (0 to 100)
         alert_duration (int): length of alert (if zero then length of track)
         fade_back (bool): on reinstating the zones fade up the sound?
     """
@@ -47,7 +47,7 @@ def play_alert(zones, alert_uri, alert_volume=20, alert_duration=0, fade_back=Fa
         # Each Sonos group has one coordinator only these can play, pause, etc.
         if zone.is_coordinator:
             if not zone.is_playing_tv:  # can't pause TV - so don't try!
-                # pause music for each coordinators if playing
+                # pause music for each coordinator if playing
                 trans_state = zone.get_current_transport_info()
                 if trans_state["current_transport_state"] == "PLAYING":
                     zone.pause()

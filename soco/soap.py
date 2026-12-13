@@ -82,7 +82,7 @@ class SoapFault(SoCoException):
 #       </Header elements go here>
 #   </s:Header>
 #   <s:Body>
-#       <ns:MethodName xmlns:ns="MethodNamespace>"
+#       <ns:MethodName xmlns:ns="MethodNamespace">
 #           <param1>value</param1>
 #           ...
 #           <param_n>value</param_n>
@@ -115,13 +115,13 @@ class SoapMessage:
             method (str): The name of the method to call.
             parameters (list): A list of (name, value) tuples containing
                 the parameters to pass to the method. Default `None`.
-            http_headers (dict): A dict in the form ``{'Header': 'Value,..}``
+            http_headers (dict): A dict in the form ``{'Header': 'Value', ..}``
                 containing http headers to use for the http request.
                 ``Content-type`` and ``SOAPACTION`` headers will be created
                 automatically, so do not include them here. Use this, for
                 example, to set a user-agent.
             soap_action (str): The value of the ``SOAPACTION`` header.
-                Default 'None`.
+                Default `None`.
             soap_header (str): A string representation of the XML to be
                 used for the SOAP Header. Default `None`.
             namespace (str): The namespace URI to use for the method and
@@ -146,7 +146,7 @@ class SoapMessage:
         Add the ``SOAPACTION`` header to the others.
 
         Args:
-            http_headers (dict): A dict in the form ``{'Header': 'Value,..}``
+            http_headers (dict): A dict in the form ``{'Header': 'Value', ..}``
                 containing http headers to use for the http request.
             soap_action (str): The value of the ``SOAPACTION`` header.
 
@@ -262,7 +262,7 @@ class SoapMessage:
         """Call the SOAP method on the server.
 
         Returns:
-            str: the decapusulated SOAP response from the server,
+            str: the decapsulated SOAP response from the server,
             still encoded as utf-8.
 
         Raises:
@@ -273,7 +273,7 @@ class SoapMessage:
         """
 
         headers, data = self.prepare()
-        # Here could potentially go a Accept-Language header. See e.g. here for a
+        # Here could potentially go an Accept-Language header. See e.g. here for a
         # description of how to do that for a music service:
         # https://developer.sonos.com/build/content-service-get-started/
         # soap-requests-and-responses/

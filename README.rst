@@ -32,7 +32,7 @@ Use pip:
 ``pip install soco``
 
 
-SoCo depends on a number of Python packages. If you use pip to install Soco,
+SoCo depends on a number of Python packages. If you use pip to install SoCo,
 the dependencies will be installed automatically for you. If not, you can inspect
 the requirements in the `requirements.txt <https://github.com/SoCo/SoCo/blob/master/requirements.txt>`_
 file.
@@ -192,7 +192,7 @@ Related Projects
 ----------------
 
 **Socos** is a command line tool for controlling Sonos devices. It is developed
-in conjunction with Soco, but in a `separate repository <https://github.com/SoCo/socos>`_.
+in conjunction with SoCo, but in a `separate repository <https://github.com/SoCo/socos>`_.
 
 **SoCo-CLI** (`soco-cli <https://github.com/avantrec/soco-cli>`_) is a powerful and
 fully-featured command line tool suitable for use in scripts, scheduled tasks, etc. It

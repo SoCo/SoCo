@@ -265,7 +265,7 @@ def common_tests(class_, xml_, dict_, parent_id, helpers):
     assert item_from_dict.to_dict == dict_
 
     # MusicServiceItem.didl_metadata
-    # NOTE! These tests is reliant on the attributes being put in the same
+    # NOTE! These tests are reliant on the attributes being put in the same
     # order by ElementTree and so it might fail if that changes
     if item_from_xml.can_play:
         dict_encoded = {}
@@ -338,7 +338,7 @@ def test_ms_album_search(helpers):
 
 
 def test_ms_artist_search(helpers):
-    """Test the MSAlbum item when instantiated from a search."""
+    """Test the MSArtist item when instantiated from a search."""
     common_tests(
         MSArtist,
         MS_ARTIST_SEARCH_XML,
@@ -349,7 +349,7 @@ def test_ms_artist_search(helpers):
 
 
 def test_ms_playlist_search(helpers):
-    """Test the MSAlbum item when instantiated from a search."""
+    """Test the MSAlbumList item when instantiated from a search."""
     item_from_xml, item_from_dict = common_tests(
         MSAlbumList,
         MS_PLAYLIST_SEARCH_XML,

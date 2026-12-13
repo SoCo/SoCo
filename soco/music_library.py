@@ -54,7 +54,7 @@ class MusicLibrary:
         """Ensure an Album Art URI is an absolute URI.
 
         Args:
-             url (str): the album art URI.
+            url (str): the album art URI.
 
         Returns:
             str: An absolute URI.
@@ -168,7 +168,7 @@ class MusicLibrary:
 
     def get_favorite_radio_shows(self, *args, **kwargs):
         """Convenience method for `get_music_library_information`
-        with ``search_type='radio_stations'``. For details of other arguments,
+        with ``search_type='radio_shows'``. For details of other arguments,
         see `that method
         <#soco.music_library.MusicLibrary.get_music_library_information>`_.
         """
@@ -192,7 +192,7 @@ class MusicLibrary:
         in a few different ways:
 
         The ``search_term`` argument performs a fuzzy search on that string in
-        the results, so e.g calling::
+        the results, so e.g. calling::
 
             get_music_library_information('artists', search_term='Metallica')
 
@@ -200,8 +200,8 @@ class MusicLibrary:
         artists.
 
         Using the ``subcategories`` argument, will jump directly into that
-        subcategory of the search and return results from there. So. e.g
-        knowing that among the artist is one called 'Metallica', calling::
+        subcategory of the search and return results from there. So e.g.
+        knowing that among the artists is one called 'Metallica', calling::
 
             get_music_library_information('artists',
                                           subcategories=['Metallica'])
@@ -253,7 +253,7 @@ class MusicLibrary:
                 a string that will be used to perform a fuzzy search among the
                 search results. If used in combination with subcategories,
                 the fuzzy search will be performed in the subcategory.
-            subcategories (str, optional):
+            subcategories (list, optional):
                 A list of strings that indicate one or more subcategories to
                 dive into.
             complete_result (bool): if `True`, will disable
@@ -266,10 +266,10 @@ class MusicLibrary:
 
 
         Returns:
-             `SearchResult`: an instance of `SearchResult`.
+            `SearchResult`: an instance of `SearchResult`.
 
         Note:
-            * The maximum numer of results may be restricted by the unit,
+            * The maximum number of results may be restricted by the unit,
               presumably due to transfer size consideration, so check the
               returned number against that requested.
 
@@ -278,7 +278,7 @@ class MusicLibrary:
               are not the Sonos playlists.
 
         Raises:
-             `SoCoException` upon errors.
+            `SoCoException` upon errors.
         """
         search = self.SEARCH_TRANSLATION[search_type]
 
@@ -321,7 +321,7 @@ class MusicLibrary:
                 # Append the item to the list
                 item_list.append(item)
 
-            # If we are not after the complete results, the stop after 1
+            # If we are not after the complete results, then stop after 1
             # iteration
             if not complete_result:
                 break
@@ -426,14 +426,14 @@ class MusicLibrary:
             `SearchResult`: a `SearchResult` instance.
 
         Note:
-            The maximum numer of results may be restricted by the unit,
+            The maximum number of results may be restricted by the unit,
             presumably due to transfer size consideration, so check the
             returned number against that requested.
         """
         search = self.SEARCH_TRANSLATION[search_type]
 
         # Check if the string ID already has the type, if so we do not want to
-        # add one also Imported playlist have a full path to them, so they do
+        # add one also. Imported playlists have a full path to them, so they do
         # not require the A:PLAYLISTS part first
         if idstring.startswith(search) or (search_type == "playlists"):
             search = ""
@@ -468,7 +468,7 @@ class MusicLibrary:
 
         Args:
             search (str): The ID to search.
-            start (int): The index of the forst item to return.
+            start (int): The index of the first item to return.
             max_items (int): The maximum number of items to return.
 
         Returns:
