@@ -294,7 +294,7 @@ class Alarms(_SocoSingletonBase):
                 alarms from. This argument filters by alarms on or after this
                 exact time. Since alarms do not store timezone information,
                 the output timezone will match this input argument. Defaults
-                to `datetime.now()`.
+                to :meth:`datetime.datetime.now`.
             include_disabled (bool, optional): If `True` then disabled alarms
                 will be included in searching for the next alarm. Defaults to
                 `False`.
@@ -305,7 +305,7 @@ class Alarms(_SocoSingletonBase):
             datetime: The next alarm trigger datetime or None if disabled
 
         Note:
-            Alarms in `alarms_skipped` (whose speaker was not registered at
+            Alarms in ``alarms_skipped`` (whose speaker was not registered at
             the time of the last `update()`) are not considered.
         """
         if from_datetime is None:
@@ -472,7 +472,7 @@ class Alarm:
             ~soco.exceptions.SoCoUPnPException: if the alarm cannot be created
                 because there is already an alarm for this room at the specified
                 time.
-            SoCoException: if `zone` is `None` (alarm was loaded for a speaker
+            SoCoException: if ``zone`` is `None` (alarm was loaded for a speaker
                 that was not yet registered). Call `Alarms.update_skipped()`
                 with the zone once it is available before saving.
         """
@@ -564,7 +564,7 @@ class Alarm:
                 alarms from. This argument filters by alarms on or after this
                 exact time. Since alarms do not store timezone information,
                 the output timezone will match this input argument. Defaults
-                to `datetime.now()`.
+                to :meth:`datetime.datetime.now`.
             include_disabled (bool, optional): If `True` then the next datetime
                 will be computed even if the alarm is disabled. Defaults to
                 `False`.

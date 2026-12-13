@@ -31,26 +31,31 @@ FLAG_PROGRESS_MONITORED = 0x40
 
 PROGRESS_PORT = 4444
 
-UpdateItem = namedtuple(
-    "UpdateItem",
-    [
-        "version",
-        "update_url",
-        "manifest_url",
-        "manifest_revision",
-        "software_generation",
-    ],
-)
-UpdateItem.__doc__ = """The household update offered by a speaker.
 
-Attributes:
-    version (str): The household's target software version.
-    update_url (str): The base URL for the household's target version.
-    manifest_url (str): The URL of the update manifest.
-    manifest_revision (str): The revision of the update manifest.
-    software_generation (int): The speaker's software generation, 1 for S1
-        and 2 for S2, or `None` if the speaker doesn't report it.
-"""
+class UpdateItem(
+    namedtuple(
+        "UpdateItem",
+        [
+            "version",
+            "update_url",
+            "manifest_url",
+            "manifest_revision",
+            "software_generation",
+        ],
+    )
+):
+    """The household update offered by a speaker.
+
+    Attributes:
+        version (str): The household's target software version.
+        update_url (str): The base URL for the household's target version.
+        manifest_url (str): The URL of the update manifest.
+        manifest_revision (str): The revision of the update manifest.
+        software_generation (int): The speaker's software generation, 1 for S1
+            and 2 for S2, or `None` if the speaker doesn't report it.
+    """
+
+    __slots__ = ()
 
 
 class UpdateStatus(
@@ -95,14 +100,16 @@ class UpdateStatus(
         return latest > installed
 
 
-UpdateProgress = namedtuple("UpdateProgress", ["phase", "percent"])
-UpdateProgress.__doc__ = """Progress reported by a speaker during an update.
+class UpdateProgress(namedtuple("UpdateProgress", ["phase", "percent"])):
+    """Progress reported by a speaker during an update.
 
-Attributes:
-    phase (str): The update phase, ``DOWNLOAD``, ``FLASHWRITE`` or
-        ``REBOOT``.
-    percent (int): Overall progress of the update, from 0 to 100.
-"""
+    Attributes:
+        phase (str): The update phase, ``DOWNLOAD``, ``FLASHWRITE`` or
+            ``REBOOT``.
+        percent (int): Overall progress of the update, from 0 to 100.
+    """
+
+    __slots__ = ()
 
 
 class SoftwareUpdateError(SoCoException):

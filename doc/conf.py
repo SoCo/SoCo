@@ -15,9 +15,16 @@
 import datetime
 import os
 import sys
+import warnings
 
 sys.path.insert(0, os.path.abspath(".."))
 import soco  # noqa: E402
+
+# The deprecated soco.ms_data_structures module is still documented, so don't
+# report its deprecation warning when autodoc imports it.
+warnings.filterwarnings(
+    "ignore", message="The soco.ms_data_structures module is deprecated"
+)
 
 # If extensions (or modules to document with autodoc) are in another directory,
 # add these directories to sys.path here. If the directory is relative to the
