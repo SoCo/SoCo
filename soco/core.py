@@ -3142,9 +3142,11 @@ class SoCo(_SocoSingletonBase):
             position_list = [str(x) if x is not None else "" for x in new_pos]
         # track_list = ','.join(track_list)
         # position_list = ','.join(position_list)
+        length = None
         if update_id == 0:  # retrieve the update id for the object
-            response, _ = self.music_library._music_lib_search(object_id, 0, 1)
-            update_id = response["UpdateID"]
+            _, metadata = self.music_library._music_lib_search(object_id, 0, 1)
+            update_id = metadata["update_id"]
+            length = metadata["total_matches"]
         change = 0
 
         for track, position in zip(track_list, position_list):
@@ -3161,7 +3163,12 @@ class SoCo(_SocoSingletonBase):
             )
             change += int(response["QueueLengthChange"])
             update_id = int(response["NewUpdateID"])
-        length = int(response["NewQueueLength"])
+            length = int(response["NewQueueLength"])
+        if length is None:
+            # Every requested move was a no-op, so the playlist is unchanged
+            _, metadata = self.music_library._music_lib_search(object_id, 0, 1)
+            update_id = metadata["update_id"]
+            length = metadata["total_matches"]
         response = {"change": change, "update_id": update_id, "length": length}
         return response
 
