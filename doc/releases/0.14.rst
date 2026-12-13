@@ -26,7 +26,7 @@ New Features and Improvements
   <https://github.com/SoCo/SoCo/pull/546>`_)
 
 * Further documentation updates (`#540
-  <https://github.com/SoCo/SoCo/pull/#540>`_,
+  <https://github.com/SoCo/SoCo/pull/540>`_,
   `#569 <https://github.com/SoCo/SoCo/pull/569>`_)
 
 

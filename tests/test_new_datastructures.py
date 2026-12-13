@@ -14,7 +14,7 @@ def assert_xml_equal(left, right, explain=None):
     between elements
 
     Args
-         left (Element): an Elementtree.Element to compare
+         left (Element): an ElementTree.Element to compare
          right (Element): an Element to compare it with
 
     Raises

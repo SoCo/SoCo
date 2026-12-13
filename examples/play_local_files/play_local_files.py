@@ -106,7 +106,7 @@ def parse_args():
 
     parser.add_argument("zone", help="The name of the zone to play from")
     parser.add_argument(
-        "--port", default=8000, help="The local machine port to run the webser on"
+        "--port", default=8000, help="The local machine port to run the webserver on"
     )
     parser.add_argument(
         "--ip",
@@ -146,7 +146,7 @@ def main():
     if not zone.is_coordinator:
         print(
             "The zone '{}' is not a group master, and therefore cannot "
-            "play music. Please use '{}' in stead".format(
+            "play music. Please use '{}' instead".format(
                 args.zone, zone.group.coordinator.player_name
             )
         )

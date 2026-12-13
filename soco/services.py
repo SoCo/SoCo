@@ -607,7 +607,7 @@ class Service:
             :class:`~soco.events.Subscription`: an instance of
             :class:`~soco.events.Subscription`, representing the new
             subscription. If config.EVENTS_MODULE has
-            been set to refer to :py:mod:`events_twisted`, a deferred will
+            been set to refer to :py:mod:`soco.events_twisted`, a deferred will
             be returned with the Subscription as its result and
             deferred.subscription will be set to refer to the Subscription.
 

@@ -198,8 +198,6 @@ class SoapMessage:
             tag = "<{name}>{value}</{name}>".format(
                 name=name, value=escape("%s" % value, {'"': "&quot;"})
             )
-            # % converts to unicode because we are using unicode literals.
-            # Avoids use of 'unicode' function which does not exist in python 3
             tags.append(tag)
 
         wrapped_params = "".join(tags)

@@ -277,7 +277,7 @@ class ZoneGroupState:
 
         elif config.EVENTS_MODULE.__name__ == "soco.events_asyncio":
             _LOG.debug("Updating ZGS using 'events_asyncio' module")
-            # Explicit asyncio event loop control required for Python 3.6
+            # Run on a dedicated event loop, closed and detached afterwards
             loop = asyncio.new_event_loop()
             try:
                 asyncio.set_event_loop(loop)
@@ -287,8 +287,6 @@ class ZoneGroupState:
             finally:
                 asyncio.set_event_loop(None)
                 loop.close()
-            # From Python 3.7, we can just use the single statement:
-            # asyncio.run(ZoneGroupState.update_zgs_by_event_asyncio(speaker))
 
         elif config.EVENTS_MODULE.__name__ == "soco.events_twisted":
             # Future: Insert code here to handle the 'events_twisted' case

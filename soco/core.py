@@ -1828,8 +1828,6 @@ class SoCo(_SocoSingletonBase):
         The trick seems to be (only tested on a two-speaker setup) to tell each
         speaker which to join. There's probably a bit more to it if multiple
         groups have been defined.
-        Args:
-            kwargs: additional arguments such as timeout.
         """
         # Tell every other visible zone to join this one
         # pylint: disable = expression-not-assigned
@@ -1854,6 +1852,7 @@ class SoCo(_SocoSingletonBase):
         Seems to work ok even if you remove what was previously the group
         master from its own group. If the speaker was not in a group also
         returns ok.
+
         Args:
             kwargs: additional arguments such as timeout.
         """
@@ -1989,7 +1988,7 @@ class SoCo(_SocoSingletonBase):
         """Determine a music source from a URI.
 
         Arguments:
-            uri (str) : The URI representing the music source
+            uri (str): The URI representing the music source
 
         Returns:
             str: The current source of music.
@@ -2275,7 +2274,7 @@ class SoCo(_SocoSingletonBase):
         """Get information about the Sonos speaker.
 
         Arguments:
-            refresh(bool): Refresh the speaker info cache.
+            refresh (bool): Refresh the speaker info cache.
             timeout: How long to wait for the server to send
                 data before giving up, as a float, or a
                 ``(connect timeout, read timeout)`` tuple
@@ -2343,7 +2342,7 @@ class SoCo(_SocoSingletonBase):
             *   current_transport_state (``PLAYING``, ``TRANSITIONING``,
                 ``PAUSED_PLAYBACK``, ``STOPPED``)
             *   current_transport_status (OK, ?)
-            *   current_speed(1, ?)
+            *   current_transport_speed (1, ?)
 
         This allows us to know if speaker is playing or not. Don't know other
         states of CurrentTransportStatus and CurrentSpeed.
@@ -2753,7 +2752,7 @@ class SoCo(_SocoSingletonBase):
 
         Args:
             favorite_type (str): Specify either `RADIO_STATIONS` or
-                `RADIO_SHOWS`.
+                `RADIO_SHOWS`. Any other value returns Sonos favorites.
             start (int): Which number to start the retrieval from. Used for
                 paging.
             max_items (int): The total number of results to return.

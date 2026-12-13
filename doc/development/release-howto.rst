@@ -1,78 +1,84 @@
 Release Procedures
 ==================
 
-This document describes the necessary steps for creating a new release of SoCo.
+This document describes how a new release of SoCo is made. Releases are made
+with the ``dev_tools/release.py`` script, which takes a maintainer through a
+release from the version bump to the GitHub release. It runs the routine steps
+itself and asks before anything that can't be undone (pushes, tags, the PyPI
+upload, the GitHub release). Full details, including requirements,
+troubleshooting and how to resume an interrupted release, are in
+`dev_tools/README.md
+<https://github.com/SoCo/SoCo/blob/master/dev_tools/README.md>`_.
+
+Version numbers follow `semantic versioning <https://semver.org/>`_. Tag names
+are prefixed with ``v``.
 
 
-Preparations
+Kinds of release
+----------------
+
+* **Main release** (``X.Y.0``), made from ``master``. This also creates the
+  ``vX.Y.fixes`` branch and starts the next development version
+  (``X.Y+1.0-dev``) on ``master``.
+
+* **Fix release** (``X.Y.N``), made from the ``vX.Y.fixes`` branch, with fixes
+  cherry-picked from ``master``.
+
+
+Requirements
 ------------
 
-* Verify the version number stated in the release ticket (according to
-  `semantic versioning <http://semver.org/>`_). Tag names should be prefixed
-  with ``v``.
+* Push access to ``SoCo/SoCo``, with your clone's ``origin`` pointing at it.
 
-* Create the release notes RST document in ``doc/releases`` by copying
-  contents from the release notes issue. Texts can be rewritten for
-  legibility.
+* The `GitHub CLI <https://cli.github.com/>`_ (``gh``), installed and logged in.
 
-* Verify that all tests pass locally and on all supported versions of
-  Python via Travis-CI (the status is visible on the project frontpage
-  on GitHub).
+* ``build`` and ``twine``, from ``pip install -r requirements-dev.txt``.
+
+* PyPI upload rights for ``soco``, with credentials configured as twine
+  expects. The script never handles credentials itself.
 
 
-Create and Publish
-------------------
+Making a release
+----------------
 
-* Update the version number in ``__init__.py`` (see `example
-  <https://github.com/SoCo/SoCo/commit/d35171213eabbc4>`_) and commit.
+Before releasing, check that continuous integration passes. CI runs on GitHub
+Actions (see ``.github/workflows/``) for every push and pull request to
+``master`` and the ``vX.Y.fixes`` branches, on all supported versions of
+Python.
 
-* (**If any changes other than the version number were made** in
-  preparation for the release, push the release commit to GitHub
-  before proceeding, to ensure that all the continuous integration
-  passes. The automatic deployment to PyPI mentioned below, will not
-  work if continuous integration fails.)
-
-* Tag the current commit, eg
+Run the script from the repository root. Start with ``--dry-run``, which runs
+the pre-flight checks and lists the steps that would be run, without changing
+anything:
 
 .. code-block:: bash
 
-    git tag -a v0.7 -m 'release version 0.7'
+    python dev_tools/release.py main X.Y.0 --dry-run
+    python dev_tools/release.py main X.Y.0
 
-* Push the tag. This will create a new release on GitHub, and will
-  automatically deploy the new version to PyPI (see `#593
-  <https://github.com/SoCo/SoCo/pull/593>`_)
+    python dev_tools/release.py fix X.Y.N --dry-run
+    python dev_tools/release.py fix X.Y.N
 
-.. code-block:: bash
+For a **main release**, the script:
 
-    git push --tags
+1. Adds the release notes, ``doc/releases/X.Y.0.rst``, lists them in
+   ``doc/releases/index.rst``, sets ``__version__`` to ``X.Y.0`` and commits
+   these as ``Release vX.Y.0``. The generated notes are short and point to the
+   GitHub release; to write your own notes instead, create the file before
+   running the script (an existing file is never overwritten).
+2. Pushes ``master``.
+3. Tags the release commit as ``vX.Y.0`` and pushes the tag.
+4. Builds the sdist and wheel from a clean checkout of the tag.
+5. Uploads them to PyPI with twine.
+6. Creates the GitHub release with auto-generated notes.
+7. Creates the ``vX.Y.fixes`` branch from the tag and pushes it.
+8. Sets ``__version__`` on ``master`` to ``X.Y+1.0-dev``, commits and pushes.
 
-* Update the `GitHub release <https://github.com/SoCo/SoCo/releases/new>`_
-  using the release notes from the documentation. The release notes can be
-  abbreviated if a link to the documentation is provided.
+For a **fix release**, the script lists the commits on ``master`` that have no
+equivalent on the fixes branch and waits while you cherry-pick the fixes you
+want. It then sets ``__version__`` to ``X.Y.N``, commits it as
+``Bump version to vX.Y.N``, pushes the fixes branch, and tags, builds, uploads
+and creates the GitHub release as in main release steps 3–6.
 
-
-Wrap-Up
--------
-
-* Close the milestone and issues for the release.
-
-* Update the version number in ``__init__.py`` with an added "+" to
-  indicate development status (see `example
-  <https://github.com/SoCo/SoCo/commit/2bf8caf7736772920bafd1
-  81d8b844269d95be17>`__).
-
-* Share the news!
-
-
-Preparation for next release
-----------------------------
-
-* Define the next version number and expected release date (3 months after the
-  current release date, as per `#524
-  <https://github.com/SoCo/SoCo/issues/524>`_).
-
-* Create the milestone and set the release date.
-
-* Create an issue for the upcoming release (tagged as `Release
-  <https://github.com/SoCo/SoCo/issues?q=is%3Aissue+is%3Aopen+label%3ARelease>`_),
-  and one for the corresponding release notes.
+If the script stops for any reason, fix the cause and run the same command
+again: each step checks the real state of the repository, GitHub and PyPI, and
+skips itself if it is already done.

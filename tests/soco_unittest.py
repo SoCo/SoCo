@@ -5,12 +5,12 @@ the SoCo class.
 
 PLEASE TAKE NOTE: All of these unit tests are designed to run on a sonos
 system without interfering with normal service. This means that they will not
-raise the volume or leave the player in another state than it started in. They
-have been made this way, since sonos is developed by volunteers, that in all
-likelihood does not have a dedicated test system, so the tests must be able to
-run on an ordinary system without annoying the neighbors and it should return
-to its original state because those same developers will likely want to listen
-to music while coding, without having it interrupted at every unit test.
+raise the volume, and will leave the player in the same state as it started in.
+They have been made this way since SoCo is developed by volunteers who in all
+likelihood do not have a dedicated test system, so the tests must be able to
+run on an ordinary system without annoying the neighbors, and the system should
+return to its original state because those same developers will likely want to
+listen to music while coding, without having it interrupted at every unit test.
 PLEASE RESPECT THIS.
 """
 

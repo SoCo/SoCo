@@ -51,7 +51,7 @@ New Features and Improvements
   ``remove_from_sonos_playlist``, ``get_sonos_playlist_by_attr``
   (`#352 <https://github.com/SoCo/SoCo/pull/352>`_,
   `#348 <https://github.com/SoCo/SoCo/issues/348>`_,
-  `#353 <https://github.com/SoCo/SoCo/pull/351>`_) and
+  `#353 <https://github.com/SoCo/SoCo/issues/353>`_) and
   ``remove_sonos_playlist`` (`#341 <https://github.com/SoCo/SoCo/issues/341>`_,
   `#345 <https://github.com/SoCo/SoCo/pull/345>`_)
 
@@ -139,7 +139,7 @@ Backwards Compatibility
 * Made a hard deprecation of the Spotify plugin since the API it relied on has
   been deprecated and it therefore no longer worked
   (`#401 <https://github.com/SoCo/SoCo/issues/401>`_,
-  `#423 <https://github.com/SoCo/SoCo/issues/401>`_)
+  `#423 <https://github.com/SoCo/SoCo/pull/423>`_)
 
 * Dropped pylint checks for Python 2.6
   (`#363 <https://github.com/SoCo/SoCo/issues/363>`_)
