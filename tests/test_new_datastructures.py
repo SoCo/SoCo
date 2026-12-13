@@ -242,7 +242,7 @@ class TestDidlObject:
             "desc": "dummy",
         }
         assert data_structures.DidlObject.from_dict(the_dict) == didl_object
-        # adding in an attibute not in _translation should make no difference
+        # adding in an attribute not in _translation should make no difference
         the_dict["creator"] = "another_creator"
         assert data_structures.DidlObject.from_dict(the_dict) != didl_object
         # round trip
@@ -323,7 +323,7 @@ class TestDidlObject:
             "desc": "RINCON_AssociatedZPUDN",
         }
         assert didl_object.to_dict() == the_dict
-        # adding in an attibute not in _translation should make no difference
+        # adding in an attribute not in _translation should make no difference
         didl_object.other = "other"
         assert didl_object.to_dict() == the_dict
         # but changing on the other should

@@ -10,7 +10,7 @@ Warning:
     not restart.
 
 Warning:
-    This class is designed to be created used and destroyed. It is not
+    This class is designed to be created, used and destroyed. It is not
     designed to be reused or long lived. The init sets up defaults for
     one use.
 """
@@ -96,10 +96,10 @@ class Snapshot:
         self.media_uri = media_info["CurrentURI"]
         # Extract source from media uri - below some media URI value examples:
         #  'x-rincon-queue:RINCON_000E5859E49601400#0'
-        #       - playing a local queue always #0 for local queue)
+        #       - playing a local queue (always #0 for local queue)
         #
         #  'x-rincon-queue:RINCON_000E5859E49601400#6'
-        #       - playing a cloud queue where #x changes with each queue)
+        #       - playing a cloud queue (where #x changes with each queue)
         #
         #  -'x-rincon:RINCON_000E5859E49601400'
         #       - a slave player pointing to coordinator player
@@ -154,7 +154,7 @@ class Snapshot:
             if transport_info is not None:
                 self.transport_state = transport_info["current_transport_state"]
 
-        # Save of the current queue if we need to
+        # Save the current queue if we need to
         self._save_queue()
 
         # return if device is a coordinator (helps usage)
@@ -177,7 +177,7 @@ class Snapshot:
             self._restore_volume(fade)
 
         # Now everything is set, see if we need to be playing, stopped
-        # or paused ( only for coordinators)
+        # or paused (only for coordinators)
         if self.is_coordinator:
             if self.transport_state == "PLAYING":
                 self.device.play()
@@ -241,9 +241,9 @@ class Snapshot:
         self.device.mute = self.mute
 
         # Can only change volume on device with fixed volume set to False
-        # otherwise get uPnP error, so check first. Before issuing a network
+        # otherwise get UPnP error, so check first. Before issuing a network
         # command to check, fixed volume always has volume set to 100.
-        # So only checked fixed volume if volume is 100.
+        # So only check fixed volume if volume is 100.
         if self.volume == 100:
             fixed_vol = self.device.fixed_volume
         else:
@@ -273,7 +273,7 @@ class Snapshot:
             total = 0
             num_return = batch_size
 
-            # Need to get all the tracks in batches, but Only get the next
+            # Need to get all the tracks in batches, but only get the next
             # batch if all the items requested were in the last batch
             while num_return == batch_size:
                 queue_items = self.device.get_queue(total, batch_size)

@@ -454,10 +454,10 @@ class MusicService:
         self.version = data["Version"]
         self.container_type = data["ContainerType"]
         self.service_id = data["Id"]
-        # Auth_type can be 'Anonymous', 'UserId, 'DeviceLink' and 'AppLink'
+        # Auth_type can be 'Anonymous', 'UserId', 'DeviceLink' and 'AppLink'
         self.auth_type = data["Auth"]
         self.presentation_map_uri = data.get("PresentationMapUri")
-        # Certain music services doesn't have a PresentationMapUri element, but
+        # Certain music services don't have a PresentationMapUri element, but
         # deliver it instead through a manifest. Get the URI for it to prepare
         # for parsing.
         self.manifest_uri = data.get("ManifestUri")
@@ -534,7 +534,7 @@ class MusicService:
         #         </Presentation>
         #     </Service>
         # ...
-        # </ Services>
+        # </Services>
 
         # Service elements are direct children of the root, so a plain
         # 'Service' search path is sufficient
@@ -551,7 +551,7 @@ class MusicService:
             presentation_element = service.find(".//PresentationMap")
             if presentation_element is not None:
                 result_value["PresentationMapUri"] = presentation_element.get("Uri")
-                # FIXME these strings seems to have definitions of
+                # FIXME these strings seem to have definitions of
                 # custom search categories, check whether it is
                 # implemented
                 # FIXME is this right, or are we getting the same element twice?
@@ -614,7 +614,7 @@ class MusicService:
         'tracks', 'playlists', 'genres', 'stations', 'tags'. Not all are
         available for each music service
         """
-        # TuneIn does not have a pmap. Its search keys are is search:station,
+        # TuneIn does not have a pmap. Its search keys are search:station,
         # search:show, search:host
 
         # Presentation maps can also define custom categories. See eg
@@ -637,7 +637,7 @@ class MusicService:
             }
             return self._search_prefix_map
 
-        # Certain music services delivers the presentation map not in an
+        # Certain music services deliver the presentation map not in an
         # information field of its own, but in a JSON 'manifest'. Get it
         # and extract the needed values.
         if (
@@ -661,7 +661,7 @@ class MusicService:
         if categories is None:
             return self._search_prefix_map
         for category in categories:
-            # The latter part `or cat.get("id")` is added as a workaround for a
+            # The latter part `or category.get("id")` is added as a workaround for a
             # Navidrome + bonob setup, where the category ids are delivered on this key
             # instead of `mappedId` like for most other services. Reference:
             # https://github.com/SoCo/SoCo/pull/869#issuecomment-991353397
@@ -721,8 +721,8 @@ class MusicService:
         # indicates how the player is to obtain the stream for playing. It
         # is not clear what the flags param is used for (perhaps bitrate,
         # or certain metadata such as canSkip?). Fortunately, none of these
-        # seems to be necessary. We can leave them out, (or in the case of
-        # the scheme, use 'soco' as dummy text, and the players still seem
+        # seems to be necessary. We can leave them out (or in the case of
+        # the scheme, use 'soco' as dummy text), and the players still seem
         # to do the right thing.
 
         # quote_url will break if given unicode on Py2.6, and early 2.7. So
@@ -731,7 +731,7 @@ class MusicService:
         # Add the account info to the end as query params
 
         # FIXME we no longer have accounts, so for now the serial
-        # numbers is assumed to be 0. Originally it was read from
+        # number is assumed to be 0. Originally it was read from
         # account.serial_numbers
         # account = self.account
 
@@ -746,7 +746,7 @@ class MusicService:
         DIDL metadata, to indicate the relevant music service id.
         """
         if self.auth_type == "DeviceLink":
-            # It used to be that the second part (after the second _ was the username
+            # It used to be that the second part (after the second _) was the username
             desc = "SA_RINCON{service_type}_X_#Svc{service_type}-0-Token".format(
                 service_type=self.service_type
             )
@@ -758,7 +758,7 @@ class MusicService:
     def begin_authentication(self):
         """Perform the first part of a Device or App Link authentication session
 
-        This result of this is an authentication URL, which a user needs visit and
+        The result of this is an authentication URL, which a user needs to visit and
         complete the necessary authentication on and then proceed to
         `complete_authentication`
 
@@ -832,7 +832,7 @@ class MusicService:
     #                recursive)
     #    getScrollIndices(xs:string id)
     #    getSessionId(xs:string username, xs:string password)
-    #    mergeTrialccount(xs:string deviceId)
+    #    mergeTrialAccount(xs:string deviceId)
     #    rateItem(id id, xs:integer rating)
     #    search(xs:string id, xs:string term, xs:string index, xs:int count)
     #    setPlayedSeconds(id id, xs:int seconds)

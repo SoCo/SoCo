@@ -8,7 +8,7 @@ Preparations
 ------------
 
 * Verify the version number stated in the release ticket (according to
-  `semantic versioning <http://semver.org/>`_. Tag names should be prefixed
+  `semantic versioning <http://semver.org/>`_). Tag names should be prefixed
   with ``v``.
 
 * Create the release notes RST document in ``doc/releases`` by copying
@@ -26,7 +26,7 @@ Create and Publish
 * Update the version number in ``__init__.py`` (see `example
   <https://github.com/SoCo/SoCo/commit/d35171213eabbc4>`_) and commit.
 
-* (**If any changes other than the version number was made** in
+* (**If any changes other than the version number were made** in
   preparation for the release, push the release commit to GitHub
   before proceeding, to ensure that all the continuous integration
   passes. The automatic deployment to PyPI mentioned below, will not
@@ -67,9 +67,9 @@ Wrap-Up
 Preparation for next release
 ----------------------------
 
-* Define the next version number and expected release date (3 month after the
+* Define the next version number and expected release date (3 months after the
   current release date, as per `#524
-  <https://github.com/SoCo/SoCo/issues/524>`_)).
+  <https://github.com/SoCo/SoCo/issues/524>`_).
 
 * Create the milestone and set the release date.
 

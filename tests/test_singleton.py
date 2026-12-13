@@ -46,7 +46,7 @@ def test_class_group_singleton():
     """Check _class_group functionality.
 
     For a given arg, instances of FourthGroup are Instances of
-    ThirdGroup because they share a `_class_group` valur
+    ThirdGroup because they share a `_class_group` value
     """
     assert ThirdSingleton("aa") is FourthSingleton("aa")
     assert ThirdSingleton("aa") is not FourthSingleton("bb")

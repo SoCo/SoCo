@@ -55,7 +55,7 @@ except ImportError:
     print('Module "lxml" could not be imported. Please install it. Exiting!')
     sys.exit(102)
 
-# Text bits that starts and ends the Sonos UPnP content
+# Text bits that start and end the Sonos UPnP content
 STARTS = ["<s:Envelope", "<e:propertyset"]
 ENDS = ["</s:Envelope>", "</e:propertyset>"]
 
@@ -391,7 +391,7 @@ class WSPart:
         self.raw_body += captured
 
     def finalize_content(self):
-        """Finalize the additons"""
+        """Finalize the additions"""
         self.write_closed = True
         body = self.raw_body.decode(self.encoding)
         self._init_xml(body)
@@ -463,7 +463,7 @@ def __build_option_parser():
     the program you wish to read the Wireshark dumps in.
 
     Separating Sonos traffic out from the rest of the network traffic is
-    tricky. Therefore, it will in all likelyhood increase the succes of
+    tricky. Therefore, it will in all likelihood increase the success of
     this tool, if the traffic is filtered in Wireshark to only show
     traffic to and from the Sonos unit. Still, if the analysis fails,
     then use the debug mode. This will show you the analysis of the

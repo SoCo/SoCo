@@ -14,7 +14,7 @@ New Features and Improvements
 * Add support for Sonos favorites, which can now be browsed and played through
   the usual methods. (`#478 <https://github.com/SoCo/SoCo/pull/478>`_)
 
-* Revised the play_local_files examples including a off-by-one bug fix,
+* Revised the play_local_files examples including an off-by-one bug fix,
   configuration as command line argument, IP address auto detection and more
   robust Sonos player selection.
   (`#570 <https://github.com/SoCo/SoCo/pull/570>`_)

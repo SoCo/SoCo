@@ -1,6 +1,6 @@
 # pylint: disable=import-outside-toplevel
 
-"""This class contains utility functions used internally by SoCo."""
+"""This module contains utility functions used internally by SoCo."""
 
 import functools
 import re
@@ -41,15 +41,15 @@ def really_unicode(in_string):
 def really_utf8(in_string):
     """Encode a string with utf-8. Really.
 
-     First decode ``in_string`` via `really_unicode`, so that `bytes` in any
-     of the encodings it accepts are handled, then encode as utf-8 and return
-     the utf-8 encoded bytes.
+    First decode ``in_string`` via `really_unicode`, so that `bytes` in any
+    of the encodings it accepts are handled, then encode as utf-8 and return
+    the utf-8 encoded bytes.
 
     Args:
-         in_string (str): The string to convert.
+        in_string (str): The string to convert.
 
-     Returns:
-         bytes: utf-8 encoded data.
+    Returns:
+        bytes: utf-8 encoded data.
     """
     return really_unicode(in_string).encode("utf-8")
 
@@ -100,7 +100,7 @@ def show_xml(xml):
             :class:`~xml.etree.ElementTree.ElementTree` to pretty print
 
     Note:
-        This is used a convenience function used during development. It
+        This is a convenience function used during development. It
         is not used anywhere in the main code base.
     """
     string = XML.tostring(xml)
@@ -179,7 +179,7 @@ def url_escape_path(path):
     """Escape a string value for a URL request path.
 
     Args:
-        str: The path to escape
+        path (str): The path to escape
 
     Returns:
         str: The escaped path

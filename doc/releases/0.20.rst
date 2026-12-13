@@ -30,7 +30,7 @@ New Features and Improvements
 Bugfixes
 ========
 
-* Fix bug where data_structures_upgrade would fail on items that has no uri.
+* Fix bug where data_structures_upgrade would fail on items that have no uri.
   Issue `#702 <https://github.com/SoCo/SoCo/issues/702>`_.
 * Process share browsing correctly. Issue `#717
   <https://github.com/SoCo/SoCo/issues/717>`_. Credit to @Sonosy for the fix.

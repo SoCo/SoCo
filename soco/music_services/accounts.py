@@ -120,7 +120,7 @@ class Account:
         #         <Key></Key>
         #     </Account>
         # ...
-        #   <Accounts />
+        #   </Accounts>
 
         xml_accounts = root.findall(".//Account")
         result = {}

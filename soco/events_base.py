@@ -1,6 +1,6 @@
 # pylint: disable=not-context-manager
 
-# NOTE: The pylint not-content-manager warning is disabled pending the fix of
+# NOTE: The pylint not-context-manager warning is disabled pending the fix of
 # a bug in pylint. See https://github.com/PyCQA/pylint/issues/782
 
 
@@ -140,7 +140,7 @@ def parse_event_xml(xml_event):
                             value = from_didl_string(value)[0]
                         except SoCoException as original_exception:
                             log.debug(
-                                "Event contains illegal metadata"
+                                "Event contains illegal metadata "
                                 "for '%s'.\n"
                                 "Error message: '%s'\n"
                                 "The result will be a SoCoFault.",

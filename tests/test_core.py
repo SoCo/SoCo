@@ -696,7 +696,7 @@ class TestAVTransport:
         moco.avTransport.Play.assert_called_once_with([("InstanceID", 0), ("Speed", 1)])
 
     # Test that uris are forced to Radio style display and controls when
-    # force_radio is True prefix is replaced with "x-rincon-mp3radion://"
+    # force_radio is True prefix is replaced with "x-rincon-mp3radio://"
     # first set of test with no forcing, second set with force_radio=True
 
     # No forcing

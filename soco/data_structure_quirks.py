@@ -3,10 +3,10 @@
 A quirk, in this context, means that a specific music service does not follow
 a specific part of the DIDL-Lite specification. In order not to clutter the
 primary implementation of DIDL-Lite for SoCo (in :mod:`soco.data_structures`)
-up with all these service specific exception, they are implemented separately
-in this module. Besides from keeping the main implementation clean and
+up with all these service specific exceptions, they are implemented separately
+in this module. Besides keeping the main implementation clean and
 following the specification, this has the added advantage of making it easier
-to track how many quiks are out there.
+to track how many quirks are out there.
 
 The quirks are implemented as two functions, one which applies quirks to
 DIDL-Lite resources and one which applies them to DIDL-Lite objects.
@@ -20,8 +20,8 @@ _LOG = logging.getLogger(__name__)
 
 def apply_resource_quirks(resource):
     """Apply DIDL-Lite resource quirks"""
-    # At least two music service (Spotify Direct and Amazon in conjunction
-    # with Alexa) has been known not to supply the mandatory protocolInfo, so
+    # At least two music services (Spotify Direct and Amazon in conjunction
+    # with Alexa) have been known not to supply the mandatory protocolInfo, so
     # if it is missing supply a dummy one
     if "protocolInfo" not in resource.attrib:
         protocol_info = "DUMMY_ADDED_BY_QUIRK"

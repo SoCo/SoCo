@@ -1,6 +1,6 @@
 # pylint: disable=not-context-manager
 
-# NOTE: The pylint not-content-manager warning is disabled pending the fix of
+# NOTE: The pylint not-context-manager warning is disabled pending the fix of
 # a bug in pylint. See https://github.com/PyCQA/pylint/issues/782
 
 
@@ -9,7 +9,7 @@
 The `Subscription` class from this module will be used in
 :py:mod:`soco.services` unless `config.EVENTS_MODULE` is set to
 point to :py:mod:`soco.events_twisted`, in which case
-:py:mod:`soco.events_twisted.Subscription` will be used.  See the
+:py:class:`soco.events_twisted.Subscription` will be used.  See the
 Example in :py:mod:`soco.events_twisted`.
 
 Example:
@@ -61,7 +61,7 @@ from urllib.request import urlopen
 
 import requests
 
-# Event is imported so that 'from events import Events' still works
+# Event is imported so that 'from events import Event' still works
 # pylint: disable=unused-import
 from .events_base import Event  # noqa: F401
 
@@ -128,8 +128,8 @@ class EventServerThread(threading.Thread):
     def __init__(self, server):
         """
         Args:
-            address (tuple): The (ip, port) address on which the server
-                should listen.
+            server (EventServer): The server which will handle the
+                event requests.
         """
         super().__init__()
         #: `threading.Event`: Used to signal that the server should stop.
@@ -305,7 +305,7 @@ class Subscription(SubscriptionBase):
                 request should be made. If None (the default), use the timeout
                 requested on subscription.
             is_autorenew (bool, optional): Whether this is an autorenewal.
-                Default 'False'.
+                Default `False`.
             strict (bool, optional): If True and an Exception occurs during
                 execution, the Exception will be raised or, if False, the
                 Exception will be logged and the Subscription instance will be
@@ -410,7 +410,7 @@ class Subscription(SubscriptionBase):
         """This is a wrapper for `Subscription.subscribe`, `Subscription.renew`
         and `Subscription.unsubscribe` which:
 
-            * Returns the`Subscription` instance.
+            * Returns the `Subscription` instance.
             * If an Exception has occurred:
 
                 * Cancels the Subscription (unless the Exception was caused by

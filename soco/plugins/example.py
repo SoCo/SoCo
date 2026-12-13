@@ -36,7 +36,7 @@ class ExamplePlugin(SoCoPlugin):
     def music_plugin_stop(self):
         """Stop the music.
 
-        This methods shows how, if we need it, we can use the soco
+        This method shows how, if we need it, we can use the soco
         functionality from inside the plugins
         """
 

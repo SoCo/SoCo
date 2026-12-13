@@ -80,7 +80,7 @@ New Features and Improvements
 * Ignore ``.#`` specified subclasses in Didl xml. Several music services seem
   to use an out-of-spec way to make sub classes in Didl, by specifying the
   subclass name or function after a #. This caused our implementation of Didl
-  to reject it. This has now been fixed by simple ignoring these un-official
+  to reject it. This has now been fixed by simply ignoring these un-official
   subclasses (`#425 <https://github.com/SoCo/SoCo/pull/425>`_)
 
 * Added methods to manipulate sonos sleep functionality: ``set_sleep_timer``,
@@ -107,7 +107,7 @@ Bugfixes
   with invalid XML characters (`#392 <https://github.com/SoCo/SoCo/pull/392>`_,
   `#386 <https://github.com/SoCo/SoCo/issues/386>`_)
 
-* Event lister was (incorrectly) responding to ``GET`` and ``HEAD`` requests,
+* Event listener was (incorrectly) responding to ``GET`` and ``HEAD`` requests,
   which could result in local files being served
   (`#430 <https://github.com/SoCo/SoCo/issues/430>`_)
 
@@ -123,7 +123,7 @@ Bugfixes
 * Fix in MusicLibrary constructor
   (`#370 <https://github.com/SoCo/SoCo/pull/370>`_)
 
-Backwards Compatability
+Backwards Compatibility
 =======================
 
 * Dropped support for Python 3.2

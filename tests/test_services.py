@@ -302,7 +302,7 @@ def test_send_command(service):
         )
         # The cache should be hit, so there should be no http request
         assert not fake_post.called
-        # but this should not affefct a call with different params
+        # but this should not affect a call with different params
         fake_post.reset_mock()
         result = service.send_command(
             "SetAVTransportURI",
