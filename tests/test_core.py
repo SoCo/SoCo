@@ -1483,7 +1483,7 @@ class TestAVTransport:
             "SQ:1", tracks="0,1", new_pos="0,1", update_id=7
         )
         moco.avTransport.ReorderTracksInSavedQueue.assert_not_called()
-        assert result == {"change": 0, "update_id": 7, "length": 3}
+        assert result == {"change": 0, "update_id": 5, "length": 3}
 
 
 class TestContentDirectory:

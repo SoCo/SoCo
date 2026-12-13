@@ -3167,6 +3167,7 @@ class SoCo(_SocoSingletonBase):
         if length is None:
             # Every requested move was a no-op, so the playlist is unchanged
             _, metadata = self.music_library._music_lib_search(object_id, 0, 1)
+            update_id = metadata["update_id"]
             length = metadata["total_matches"]
         response = {"change": change, "update_id": update_id, "length": length}
         return response
