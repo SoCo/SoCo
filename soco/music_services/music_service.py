@@ -764,8 +764,8 @@ class MusicService:
 
         .. note::
            The `begin_authentication` and `complete_authentication` methods must be
-           completed **on the same `MusicService` instance** unless the `link_code`
-           and `link_device_id` values are passed to `complete_authentication`. These
+           completed **on the same `MusicService` instance** unless the ``link_code``
+           and ``link_device_id`` values are passed to `complete_authentication`. These
            two values can be found as attributes on the `MusicService` instance after
            `begin_authentication` has been executed.
 

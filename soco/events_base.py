@@ -53,7 +53,7 @@ def redact_event_content(content):
 
     Returns:
         str or bytes: the content, of the same type as was passed in, with
-        the values of `REDACTED_VARIABLES` replaced by ``[redacted]``.
+        the values of ``REDACTED_VARIABLES`` replaced by ``[redacted]``.
     """
     if isinstance(content, bytes):
         return _REDACT_RE_BYTES.sub(
