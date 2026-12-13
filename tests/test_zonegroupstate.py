@@ -1,6 +1,9 @@
 """ZoneGroupState set mutations and snapshots must be mutually exclusive."""
 
+import asyncio
+import queue
 import threading
+import types
 from unittest import mock
 
 import pytest
@@ -161,3 +164,102 @@ def test_zone_properties_use_synchronized_getters(property_name, getter):
     ):
         getattr(soco, property_name)
     getattr(zgs, getter).assert_called_once_with(soco)
+
+
+def test_update_zgs_by_event_default_unsubscribes_on_timeout():
+    """update_zgs_by_event_default() must unsubscribe if events.get() fails."""
+    zgs = ZoneGroupState()
+    sub = mock.Mock()
+    sub.events.get.side_effect = queue.Empty
+    speaker = mock.Mock()
+    speaker.zoneGroupTopology.subscribe.return_value = sub
+
+    with pytest.raises(queue.Empty):
+        zgs.update_zgs_by_event_default(speaker)
+
+    sub.unsubscribe.assert_called_once_with()
+
+
+def test_update_zgs_by_event_closes_loop_on_error():
+    """update_zgs_by_event() closes the temporary loop and clears it on error."""
+    zgs = ZoneGroupState()
+    real_new_event_loop = asyncio.new_event_loop
+    created_loops = []
+
+    def tracking_new_event_loop():
+        loop = real_new_event_loop()
+        created_loops.append(loop)
+        return loop
+
+    fake_events_asyncio = types.SimpleNamespace(__name__="soco.events_asyncio")
+
+    with mock.patch.object(
+        zgs_module.config, "EVENTS_MODULE", fake_events_asyncio
+    ), mock.patch.object(
+        zgs_module.asyncio, "new_event_loop", side_effect=tracking_new_event_loop
+    ), mock.patch.object(
+        zgs_module.asyncio, "set_event_loop", wraps=asyncio.set_event_loop
+    ) as set_loop, mock.patch.object(
+        ZoneGroupState,
+        "update_zgs_by_event_asyncio",
+        side_effect=RuntimeError("boom"),
+    ):
+        with pytest.raises(RuntimeError, match="boom"):
+            zgs.update_zgs_by_event(mock.Mock())
+
+    assert len(created_loops) == 1
+    assert created_loops[0].is_closed()
+    assert set_loop.call_args_list[-1] == mock.call(None)
+
+
+def test_update_zgs_by_event_asyncio_cleans_up_on_cancellation():
+    """update_zgs_by_event_asyncio() unsubscribes and stops listener on cancel."""
+    events_asyncio = pytest.importorskip("soco.events_asyncio")
+
+    sub = mock.Mock()
+    sub.unsubscribe = mock.AsyncMock()
+    speaker = mock.Mock()
+    speaker.zoneGroupTopology.subscribe = mock.AsyncMock(return_value=sub)
+
+    fake_listener = mock.Mock()
+    fake_listener.is_running = False
+    fake_listener.async_stop = mock.AsyncMock()
+
+    async def run():
+        with mock.patch.object(
+            events_asyncio, "event_listener", fake_listener
+        ), mock.patch.object(
+            zgs_module.asyncio,
+            "sleep",
+            new=mock.AsyncMock(side_effect=asyncio.CancelledError),
+        ):
+            await ZoneGroupState.update_zgs_by_event_asyncio(speaker)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(run())
+
+    sub.unsubscribe.assert_awaited_once_with()
+    fake_listener.async_stop.assert_awaited_once_with()
+
+
+def test_update_zgs_by_event_asyncio_stops_listener_when_subscribe_fails():
+    """If subscribe() fails after starting the listener, async_stop() still runs."""
+    events_asyncio = pytest.importorskip("soco.events_asyncio")
+
+    speaker = mock.Mock()
+    speaker.zoneGroupTopology.subscribe = mock.AsyncMock(
+        side_effect=RuntimeError("subscribe failed")
+    )
+
+    fake_listener = mock.Mock()
+    fake_listener.is_running = False
+    fake_listener.async_stop = mock.AsyncMock()
+
+    async def run():
+        with mock.patch.object(events_asyncio, "event_listener", fake_listener):
+            await ZoneGroupState.update_zgs_by_event_asyncio(speaker)
+
+    with pytest.raises(RuntimeError, match="subscribe failed"):
+        asyncio.run(run())
+
+    fake_listener.async_stop.assert_awaited_once_with()

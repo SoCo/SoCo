@@ -278,10 +278,14 @@ class ZoneGroupState:
             _LOG.debug("Updating ZGS using 'events_asyncio' module")
             # Explicit asyncio event loop control required for Python 3.6
             loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            loop.run_until_complete(ZoneGroupState.update_zgs_by_event_asyncio(speaker))
-            asyncio.set_event_loop(None)
-            loop.close()
+            try:
+                asyncio.set_event_loop(loop)
+                loop.run_until_complete(
+                    ZoneGroupState.update_zgs_by_event_asyncio(speaker)
+                )
+            finally:
+                asyncio.set_event_loop(None)
+                loop.close()
             # From Python 3.7, we can just use the single statement:
             # asyncio.run(ZoneGroupState.update_zgs_events_asyncio(speaker))
 
@@ -306,8 +310,10 @@ class ZoneGroupState:
         '_update_cache_on_event' hook before it reaches the event queue.
         """
         sub = speaker.zoneGroupTopology.subscribe()
-        sub.events.get(timeout=1.0)
-        sub.unsubscribe()
+        try:
+            sub.events.get(timeout=1.0)
+        finally:
+            sub.unsubscribe()
 
     @staticmethod
     async def update_zgs_by_event_asyncio(speaker):
@@ -319,13 +325,19 @@ class ZoneGroupState:
         from . import events_asyncio  # pylint: disable=C0415
 
         event_listener_is_running = events_asyncio.event_listener.is_running
-        sub = await speaker.zoneGroupTopology.subscribe()
-        await asyncio.sleep(0.25)
-        await sub.unsubscribe()
-        if not event_listener_is_running:
-            # The event listener was started as a result of our
-            # subscribe() call, so stop it
-            await events_asyncio.event_listener.async_stop()
+        sub = None
+        try:
+            sub = await speaker.zoneGroupTopology.subscribe()
+            await asyncio.sleep(0.25)
+        finally:
+            try:
+                if sub is not None:
+                    await sub.unsubscribe()
+            finally:
+                if not event_listener_is_running:
+                    # The event listener was started as a result of our
+                    # subscribe() call, so stop it
+                    await events_asyncio.event_listener.async_stop()
 
     def process_payload(self, payload, source, source_ip):
         """Update using the provided XML payload."""
