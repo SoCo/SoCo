@@ -23,9 +23,9 @@ def is_valid_recurrence(text):
     """Check that ``text`` is a valid recurrence string.
 
     A valid recurrence string is ``DAILY``, ``ONCE``, ``WEEKDAYS``,
-    ``WEEKENDS`` or of the form ``ON_DDDDDD`` where ``D`` is a number from 0-6
-    representing a day of the week (Sunday is 0), e.g. ``ON_034`` meaning
-    Sunday, Wednesday and Thursday
+    ``WEEKENDS`` or of the form ``ON_DDDDDDD`` with one to seven digits, where
+    each ``D`` is a number from 0-6 representing a day of the week (Sunday is
+    0), e.g. ``ON_034`` meaning Sunday, Wednesday and Thursday.
 
     Args:
         text (str): the recurrence string to check.
@@ -360,9 +360,10 @@ class Alarm:
             recurrence (str, optional): A string representing how
                 often the alarm should be triggered. Can be ``DAILY``,
                 ``ONCE``, ``WEEKDAYS``, ``WEEKENDS`` or of the form
-                ``ON_DDDDDD`` where ``D`` is a number from 0-6 representing a
-                day of the week (Sunday is 0), e.g. ``ON_034`` meaning Sunday,
-                Wednesday and Thursday. Defaults to ``DAILY``.
+                ``ON_DDDDDDD`` with one to seven digits, where each ``D`` is a
+                number from 0-6 representing a day of the week (Sunday is 0),
+                e.g. ``ON_034`` meaning Sunday, Wednesday and Thursday.
+                Defaults to ``DAILY``.
             enabled (bool, optional): `True` if alarm is enabled, `False`
                 otherwise. Defaults to `True`.
             program_uri (str, optional): The uri to play. If `None`, the
@@ -447,9 +448,9 @@ class Alarm:
         """`str`: How often the alarm should be triggered.
 
         Can be ``DAILY``, ``ONCE``, ``WEEKDAYS``, ``WEEKENDS`` or of the form
-        ``ON_DDDDDDD`` where ``D`` is a number from 0-7 representing a day of
-        the week (Sunday is 0), e.g. ``ON_034`` meaning Sunday, Wednesday and
-        Thursday.
+        ``ON_DDDDDDD`` with one to seven digits, where each ``D`` is a number
+        from 0-6 representing a day of the week (Sunday is 0), e.g. ``ON_034``
+        meaning Sunday, Wednesday and Thursday.
         """
         return self._recurrence
 

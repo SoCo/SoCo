@@ -39,7 +39,7 @@ class Account:
         self.metadata = ""
         #: str: Used for OpenAuth id for some services
         self.oa_device_id = ""
-        #: str: Used for OpenAuthid for some services
+        #: str: The account key, used for OpenAuth by some services
         self.key = ""
 
     def __repr__(self):

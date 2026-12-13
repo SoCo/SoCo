@@ -653,7 +653,7 @@ class TestReorderSonosPlaylist:
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
     def test_remove_first_track_full(self, soco):
-        """Test removing first track from Sonos Playlist."""
+        """Test removing first track, giving the new position of every track."""
         test_playlist, num_tracks = self._reset_spl_contents(soco)
         tracks = [0] + list(range(num_tracks - 1))  # [0, 0, 1, ..., n-1]
         new_pos = [
@@ -781,7 +781,10 @@ class TestReorderSonosPlaylist:
         assert spl[0].resources[0].uri == que[1].resources[0].uri
 
     def test_object_id_is_object(self, soco):
-        """Test removing all tracks from Sonos Playlist."""
+        """Test passing the playlist object, rather than its item_id.
+
+        All tracks are removed from the Sonos Playlist.
+        """
         test_playlist, num_tracks = self._reset_spl_contents(soco)
         tracks = sorted(range(num_tracks), reverse=True)
         new_pos = [None for _ in tracks]
@@ -810,7 +813,7 @@ class TestReorderSonosPlaylist:
         assert len(spl) == 0
 
     def test_remove_and_reorder_string(self, soco):
-        """test remove then reorder using string arguments."""
+        """Test remove then reorder using string arguments."""
         test_playlist, num_tracks = self._reset_spl_contents(soco)
         tracks = "0,2"  # trackA, trackB, trackC, ...
         new_pos = ",0"  # trackC, trackB, ...
@@ -928,7 +931,7 @@ class TestReorderSonosPlaylist:
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
     def test_get_sonos_playlist_by_attr(self, soco):
-        """Test test_get_sonos_playlist_by_attr."""
+        """Test get_sonos_playlist_by_attr, by title and by item_id."""
         test_playlist, _ = self._reset_spl_contents(soco)
         by_name = soco.get_sonos_playlist_by_attr("title", self.playlist_name)
         assert test_playlist.item_id == by_name.item_id

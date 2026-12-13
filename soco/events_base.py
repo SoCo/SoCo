@@ -90,7 +90,7 @@ def parse_event_xml(xml_event):
     properties = tree.findall("{urn:schemas-upnp-org:event-1-0}property")
     for prop in properties:  # pylint: disable=too-many-nested-blocks
         for variable in prop:
-            # Special handling for a LastChange event specially. For details on
+            # Special handling for a LastChange event. For details on
             # LastChange events, see
             # http://upnp.org/specs/av/UPnP-av-RenderingControl-v1-Service.pdf
             # and http://upnp.org/specs/av/UPnP-av-AVTransport-v1-Service.pdf
@@ -98,7 +98,7 @@ def parse_event_xml(xml_event):
                 last_change_tree = XML.fromstring(variable.text.encode("utf-8"))
                 # We assume there is only one InstanceID tag. This is true for
                 # Sonos, as far as we know.
-                # InstanceID can be in one of two namespaces, depending on
+                # InstanceID can be in one of three namespaces, depending on
                 # whether we are looking at an avTransport event, a
                 # renderingControl event, or a Queue event
                 # (there, it is named QueueID)

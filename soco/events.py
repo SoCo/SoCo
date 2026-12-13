@@ -134,8 +134,7 @@ class EventServerThread(threading.Thread):
         super().__init__()
         #: `threading.Event`: Used to signal that the server should stop.
         self.stop_flag = threading.Event()
-        #: `tuple`: The (ip, port) address on which the server is
-        #: configured to listen.
+        #: `EventServer`: The server which will handle the event requests.
         self.server = server
 
     def run(self):

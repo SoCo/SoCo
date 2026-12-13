@@ -32,9 +32,28 @@ with their in_arguments (ie parameters to pass to the action) and out_arguments
 (ie returned values).
 
 Each action is an :class:`soco.services.Action` namedtuple, consisting
-of ``action_name`` (a string), ``in_args`` (a list of
+of ``name`` (a string), ``in_args`` (a list of
 :class:`soco.services.Argument` namedtuples consisting of ``name`` and
-``argtype``), and out_args (ditto), eg:
+``vartype``), and ``out_args`` (ditto), e.g.:
+
+.. code-block:: python
+
+    >>> import soco
+    >>> device = soco.SoCo('192.168.1.102')
+    >>> for action in device.avTransport.iter_actions():
+    ...     print(action)
+    ...
+    SetAVTransportURI(InstanceID: ui4, CurrentURI: string, CurrentURIMetaData: string) -> {}
+    ...
+
+Actions are called as methods on the service, passing the in_args as a list
+of ``(name, value)`` tuples. The out_args are returned as a dictionary, e.g.:
+
+.. code-block:: python
+
+    >>> device.avTransport.GetTransportInfo([('InstanceID', 0)])
+    {'CurrentTransportState': 'STOPPED', 'CurrentTransportStatus': 'OK',
+     'CurrentSpeed': '1'}
 
 Events
 ------

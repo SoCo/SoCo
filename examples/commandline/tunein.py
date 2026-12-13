@@ -27,7 +27,7 @@ meta_template = """
             {service}
         </desc>
     </item>
-</DIDL-Lite>' """
+</DIDL-Lite>"""
 
 tunein_service = "SA_RINCON65031_"
 

@@ -381,7 +381,7 @@ class MusicService:
 
         Get some metadata about a specific track:
 
-        >>> response =  spotify.get_media_metadata(
+        >>> response = spotify.get_media_metadata(
         ... item_id='spotify:track:6NmXV4o6bmp704aPGyTVVG')
         >>> print(dumps(response, indent=4))
         {
@@ -406,14 +406,14 @@ class MusicService:
         }
         or even a playlist:
 
-        >>> response =  spotify.get_metadata(
+        >>> response = spotify.get_metadata(
         ...    item_id='spotify:user:spotify:playlist:0FQk6BADgIIYd3yTLCThjg')
 
         Find the available search categories, and use them:
 
         >>> print(spotify.available_search_categories)
         ['albums', 'tracks', 'artists']
-        >>> result =  spotify.search(category='artists', term='miles')
+        >>> result = spotify.search(category='artists', term='miles')
 
 
     Note:
@@ -689,7 +689,7 @@ class MusicService:
 
             >>> print(spotify.available_search_categories)
             ['albums', 'tracks', 'artists']
-            >>> result =  spotify.search(category='artists', term='miles')
+            >>> result = spotify.search(category='artists', term='miles')
 
 
         """
@@ -984,9 +984,10 @@ class MusicService:
         Args:
             item_id (str): The item for which metadata is required
             metadata_type (str): The type of text to return, eg
-            ``'ARTIST_BIO'``, or ``'ALBUM_NOTES'``. Calling
-            `get_extended_metadata` for the item will show which extended
-            metadata_types are available (under relatedBrowse and relatedText).
+                ``'ARTIST_BIO'``, or ``'ALBUM_NOTES'``. Calling
+                `get_extended_metadata` for the item will show which extended
+                metadata_types are available (under relatedBrowse and
+                relatedText).
 
         Returns:
             str: The item's extended metadata text or None

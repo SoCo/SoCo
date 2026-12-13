@@ -40,6 +40,8 @@ __all__ = ["Wimp"]
 def _post(url, headers, body, retries=3, timeout=3.0):
     """Try 3 times to request the content.
 
+    :param url: The URL to post to
+    :type url: str
     :param headers: The HTTP headers
     :type headers: dict
     :param body: The body of the HTTP post
@@ -284,7 +286,7 @@ class Wimp(SoCoPlugin):
         """Return the sub-elements of item or of the root if item is None
 
         :param ms_item: Instance of sub-class of
-            :py:class:`soco.data_structures.MusicServiceItem`. This object must
+            :py:class:`soco.ms_data_structures.MusicServiceItem`. This object must
             have item_id, service_id and extended_id properties
 
         Note:
@@ -293,8 +295,8 @@ class Wimp(SoCoPlugin):
         Note:
             This plugin cannot yet set the parent ID of the results
             correctly when browsing
-            :py:class:`soco.data_structures.MSFavorites` and
-            :py:class:`soco.data_structures.MSCollection` elements.
+            :py:class:`soco.ms_data_structures.MSFavorites` and
+            :py:class:`soco.ms_data_structures.MSCollection` elements.
 
         """
         # Check for correct service
@@ -350,7 +352,7 @@ class Wimp(SoCoPlugin):
         :type item_id: str
         :param item_class: The class of the music service item
         :type item_class: Sub-class of
-            :py:class:`soco.data_structures.MusicServiceItem`
+            :py:class:`soco.ms_data_structures.MusicServiceItem`
 
         The extended id can be something like 00030020trackid_22757082
         where the id is just trackid_22757082. For classes where the prefix is
@@ -369,7 +371,7 @@ class Wimp(SoCoPlugin):
         :type item_content: dict
         :param item_class: The class of the item
         :type item_class: Sub-class of
-            :py:class:`soco.data_structures.MusicServiceItem`
+            :py:class:`soco.ms_data_structures.MusicServiceItem`
         """
         extension = None
         if "mime_type" in item_content:

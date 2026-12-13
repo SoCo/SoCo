@@ -247,7 +247,7 @@ class EventListener(EventListenerBase):
 
         Make sure that your firewall allows connections to this port.
 
-        This method is called by `soco.events_base.EventListenerBase.start`
+        This method is called by `async_start`
 
         Handling of requests is delegated to an instance of the
         `EventNotifyHandler` class.

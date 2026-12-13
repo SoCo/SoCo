@@ -31,7 +31,7 @@ To use a plugin, it can be loaded and instantiated directly.
     myplugin = ExamplePlugin(soco, 'a user')
 
     # do something with your plugin
-    print 'Testing', myplugin.name
+    print('Testing', myplugin.name)
     myplugin.music_plugin_stop()
 
 
@@ -45,7 +45,7 @@ Alternatively a plugin can also be loaded by its name using
                                     soco, 'some user')
 
     # do something with your plugin
-    print 'Testing', myplugin.name
+    print('Testing', myplugin.name)
     myplugin.music_plugin_play()
 
 

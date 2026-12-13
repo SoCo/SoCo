@@ -199,7 +199,7 @@ class AnalyzeWS:
                 file__.write(self.messages[message_no].output)
         except OSError as excep:
             print(
-                "Unable for open the file '{}' for writing. The "
+                "Unable to open the file '{}' for writing. The "
                 "following exception was raised:".format(filename)
             )
             print(excep)
@@ -511,7 +511,7 @@ def __build_option_parser():
         "--enable-color",
         action="store_const",
         const=True,
-        help="disable color in interactive mode",
+        help="enable color in interactive mode",
         default=COLOR,
         dest="color",
     )

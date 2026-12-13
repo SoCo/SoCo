@@ -194,8 +194,8 @@ class DidlResource:
             protocol_info (str):  a string in the form a:b:c:d that
                 identifies the streaming or transport protocol for
                 transmitting the resource. A value is required. For more
-                information see section 2.5.2 of the `UPnP specification [
-                pdf]
+                information see section 2.5.2 of the `UPnP specification
+                [pdf]
                 <http://upnp.org/specs/av/UPnP-av-ConnectionManager-v1-
                 Service.pdf>`_
             import_uri (str, optional): uri locator for resource update.
@@ -1095,7 +1095,7 @@ class DidlMusicAlbumFavorite(DidlMusicAlbum):
 
 
 class DidlMusicAlbumCompilation(DidlMusicAlbum):
-    """Class that represents a Sonos favorite music library compilation.
+    """Class that represents a music library compilation album.
 
     This class is not part of the DIDL spec and is Sonos specific.
     """
@@ -1114,7 +1114,6 @@ class DidlPerson(DidlContainer):
     # the DIDL Lite class for this object.
     item_class = "object.container.person"
     tag = "item"
-    #: dfdf
     _translation = DidlContainer._translation.copy()
     _translation.update(
         {
@@ -1301,17 +1300,26 @@ class ListOfMusicInfoItems(list):
 
     @property
     def number_returned(self):
-        """str: the number of returned matches."""
+        """int: the number of returned matches.
+
+        A `str` for music service results.
+        """
         return self._metadata["number_returned"]
 
     @property
     def total_matches(self):
-        """str: the number of total matches."""
+        """int: the number of total matches.
+
+        `None` for music service results.
+        """
         return self._metadata["total_matches"]
 
     @property
     def update_id(self):
-        """str: the update ID."""
+        """int: the update ID.
+
+        `None` for music service results.
+        """
         return self._metadata["update_id"]
 
 

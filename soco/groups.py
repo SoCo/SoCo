@@ -45,10 +45,10 @@ class ZoneGroup:
         Living Room
         Kitchen
 
-    If you need it, you can get an iterator over all groups on the network::
+    If you need it, you can get the set of all groups on the network::
 
         >>> device.all_groups
-        <generator object all_groups at 0x108cf0c30>
+        {ZoneGroup(uid='RINCON_000XXX1400:0', ...), ...}
 
     A consistent readable label for the group members can be returned with
     the `label` and `short_label` properties.
