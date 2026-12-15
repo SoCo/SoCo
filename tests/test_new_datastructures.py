@@ -176,6 +176,25 @@ class TestDidlObject:
         assert didl_object.desc == "DUMMY"
         assert didl_object.item_class == "object"
 
+    @pytest.mark.parametrize(
+        "value, expected",
+        [("true", True), ("1", True), ("false", False), ("0", False)],
+    )
+    def test_didl_object_from_element_restricted(self, value, expected):
+        """Test that both the word and the numeric form of restricted are
+        parsed"""
+        elt = XML.fromstring(
+            self.didl_xml.replace('restricted="true"', f'restricted="{value}"')
+        )
+        didl_object = data_structures.DidlObject.from_element(elt)
+        assert didl_object.restricted is expected
+
+    def test_didl_object_from_element_missing_restricted(self):
+        """Test that a missing restricted attribute is read as True"""
+        elt = XML.fromstring(self.didl_xml.replace(' restricted="true"', ""))
+        didl_object = data_structures.DidlObject.from_element(elt)
+        assert didl_object.restricted is True
+
     def test_didl_object_from_element_unoff_subelement(self):
         """Test that for a DidlObject created from an element with an
         unofficial .# specified sub class, that the sub class is
