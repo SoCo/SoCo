@@ -15,6 +15,7 @@ from soco.events_base import (
     parse_event_xml,
     redact_event_content,
 )
+from soco.exceptions import DIDLMetadataError, SoCoFault
 from soco.services import ZoneGroupTopology
 
 from conftest import DataLoader
@@ -218,6 +219,22 @@ def test_event_parsing_non_didl_after_xml_declaration_is_str():
     value = '<?xml version="1.0"?><Other/>'
     result = parse_event_xml(_metadata_event(value))
     assert result["enqueued_transport_uri_meta_data"] == value
+
+
+def test_event_parsing_malformed_upnp_class_is_fault():
+    """A UPnP class with an empty segment yields a SoCoFault for that variable
+    rather than preventing the whole event from being parsed.
+    """
+    didl = _BROADCAST_DIDL.replace(
+        "object.item.audioItem.audioBroadcast", "object.item..sonos-favorite"
+    )
+    result = parse_event_xml(_metadata_event(didl))
+    # parse_event_xml only converts SoCoExceptions into faults, so the class
+    # must be rejected with DIDLMetadataError. It used to raise IndexError,
+    # which escaped and lost every variable in the event.
+    fault = result["enqueued_transport_uri_meta_data"]
+    assert isinstance(fault, SoCoFault)
+    assert isinstance(fault.exception.__cause__, DIDLMetadataError)
 
 
 def _zgt_service():

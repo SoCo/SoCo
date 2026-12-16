@@ -126,6 +126,8 @@ def form_name(didl_class):
 
     # We know that the string starts with "object." so -1 indexing is safe
     parts = didl_class.split(".")
+    if "" in parts:
+        raise DIDLMetadataError("Unknown UPnP class: %s" % didl_class)
     # If it is a Sonos favorite, form the name as the class component
     # before with "Favorite" added. So:
     # object.item.audioItem.audioBroadcast.sonos-favorite
