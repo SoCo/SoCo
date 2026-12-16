@@ -127,7 +127,7 @@ class TimedCache(_BaseCache):
             if cache_key in self._cache:
                 expirytime, item = self._cache[cache_key]
 
-                if expirytime >= time():
+                if expirytime > time():
                     return item
                 else:
                     # An expired item is present - delete it
@@ -155,6 +155,10 @@ class TimedCache(_BaseCache):
         if timeout is None:
             timeout = self.default_timeout
         cache_key = self.make_key(args, kwargs)
+        if timeout <= 0:
+            with self._cache_lock:
+                self._cache.pop(cache_key, None)
+            return
         # Store the item, along with the time at which it will expire
         with self._cache_lock:
             self._cache[cache_key] = (time() + timeout, item)
