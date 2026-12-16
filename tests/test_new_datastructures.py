@@ -424,6 +424,15 @@ def test_didl_class_to_soco_class_none_raises():
     assert "None" in str(excinfo.value)
 
 
+@pytest.mark.parametrize(
+    "bad_class",
+    ["", "object.", "object..custom", "object.item..sonos-favorite"],
+)
+def test_form_name_rejects_empty_segments(bad_class):
+    with pytest.raises(DIDLMetadataError):
+        data_structures.form_name(bad_class)
+
+
 class TestDidlFavorite:
     """Testing the DidlFavorite class and its 'reference' property."""
 
