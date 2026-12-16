@@ -193,4 +193,6 @@ def url_escape_path(path):
 
 def first_cap(string):
     """Return upper cased first character"""
+    if not string:
+        return ""
     return string[0].upper() + string[1:]
