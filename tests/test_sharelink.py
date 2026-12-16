@@ -5,6 +5,7 @@ from unittest import mock
 import pytest
 
 from soco.exceptions import SoCoException
+from soco.xml import XML, ns_tag
 from soco.plugins.sharelink import (
     AppleMusicShare,
     DeezerShare,
@@ -170,3 +171,29 @@ def test_add_share_link_to_queue_tries_next_service_on_failure():
     assert "SA_RINCON3079_X_#Svc3079-0-Token" in metadata
     # The title is used for the second attempt too
     assert "<dc:title>Title</dc:title>" in metadata
+
+
+@pytest.mark.parametrize(
+    "dc_title",
+    [
+        'Rock & Roll <Live> "2026"',
+        "Title",
+        "",
+        "Cafe & Co",
+    ],
+)
+def test_add_share_link_to_queue_escapes_dc_title(dc_title):
+    soco = mock.Mock()
+    soco.avTransport.AddURIToQueue.return_value = {"FirstTrackNumberEnqueued": "1"}
+    plugin = ShareLinkPlugin(soco)
+
+    uri = "spotify:track:4uLU6hMCjMI75M1A2tKUQC"
+    assert plugin.add_share_link_to_queue(uri, dc_title=dc_title) == 1
+
+    metadata = dict(soco.avTransport.AddURIToQueue.call_args[0][0])[
+        "EnqueuedURIMetaData"
+    ]
+    parsed = XML.fromstring(metadata)
+    title_el = parsed.find(".//" + ns_tag("dc", "title"))
+    assert title_el is not None
+    assert (title_el.text or "") == dc_title
