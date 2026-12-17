@@ -1,6 +1,7 @@
 """ShareLink Plugin."""
 
 import re
+from xml.sax.saxutils import escape
 
 from ..plugins import SoCoPlugin
 from ..exceptions import SoCoException
@@ -264,7 +265,7 @@ class ShareLinkPlugin(SoCoPlugin):
 
                 metadata = metadata_template.format(
                     item_id=magic[share_type]["key"] + encoded_uri,
-                    title=dc_title,
+                    title=escape("" if dc_title is None else str(dc_title)),
                     item_class=magic[share_type]["class"],
                     sn=service.service_number(),
                 )
