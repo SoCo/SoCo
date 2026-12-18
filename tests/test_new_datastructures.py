@@ -269,6 +269,16 @@ class TestDidlObject:
         }
         assert data_structures.DidlObject.from_dict(the_dict) == didl_object
 
+    def test_didl_object_repr_and_str(self):
+        item = data_structures.DidlObject(
+            title="Caf\u00e9 title", parent_id="p", item_id="i"
+        )
+        expected = f"<DidlObject 'Caf? title' at {hex(id(item))}>"
+        assert repr(item) == expected
+        assert str(item) == expected
+        item.title = None
+        assert repr(item).startswith("<DidlObject '{'parent_id': 'p'")
+
     def test_didl_object_from_dict_resources_remove_nones(self):
         resources_list = [data_structures.DidlResource("a%20uri", "a:protocol:info:xx")]
         didl_object = data_structures.DidlObject(
