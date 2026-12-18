@@ -232,6 +232,8 @@ class Alarms(_SocoSingletonBase):
                 existing_alarm.update(**kwargs)
                 existing_alarm._alarms = self  # pylint: disable=protected-access
                 if existing_alarm.zone is None:
+                    # The alarm's speaker is no longer known, e.g. unplugged
+                    self.alarms.pop(alarm_id, None)
                     self.alarms_skipped[alarm_id] = existing_alarm
                 else:
                     self.alarms[alarm_id] = existing_alarm

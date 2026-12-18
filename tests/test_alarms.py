@@ -165,6 +165,47 @@ def test_alarms_skipped_reuse_object_on_update(moco):
     assert resolved_alarm.zone == mock_missing_zone
 
 
+def test_alarm_moved_to_skipped_when_zone_disappears(moco):
+    """Verify that a known alarm is moved to alarms_skipped, and not kept in
+    alarms as well, when its speaker is no longer known."""
+    alarm_list_response = {
+        "CurrentAlarmListVersion": "RINCON_test:14",
+        "CurrentAlarmList": "<Alarms>"
+        '<Alarm ID="14" StartTime="07:00:00" Duration="02:00:00" '
+        'Recurrence="DAILY" Enabled="1" RoomUUID="RINCON_test_gone" '
+        'ProgramURI="x-rincon-buzzer:0" ProgramMetaData="" '
+        'PlayMode="SHUFFLE_NOREPEAT" Volume="25" IncludeLinkedZones="0"/>'
+        "</Alarms>",
+    }
+    moco.alarmClock.ListAlarms = MagicMock(return_value=alarm_list_response)
+    present_zone = MagicMock(uid="RINCON_test")
+    gone_zone = MagicMock(uid="RINCON_test_gone")
+
+    with patch.object(
+        type(moco), "all_zones", new_callable=PropertyMock
+    ) as mock_all_zones:
+        mock_all_zones.return_value = [present_zone, gone_zone]
+        alarms = Alarms()
+        alarms.update(moco)
+        alarm = alarms.alarms["14"]
+        assert len(alarms.alarms_skipped) == 0
+
+        # The speaker disappears before the next update
+        alarm_list_response["CurrentAlarmListVersion"] = "RINCON_test:15"
+        mock_all_zones.return_value = [present_zone]
+        alarms.update(moco)
+
+    assert len(alarms.alarms) == 0
+    assert alarms.alarms_skipped["14"] is alarm
+    assert alarms.get_next_alarm_datetime(zone_uid="RINCON_test") is None
+
+    # The same alarm is restored once the speaker is back
+    alarms.update_skipped(gone_zone)
+    assert len(alarms.alarms_skipped) == 0
+    assert alarms.alarms["14"] is alarm
+    assert alarm.zone is gone_zone
+
+
 def test_save_raises_when_zone_is_none(moco):
     """Verify that save() raises SoCoException when zone is None."""
     alarm = Alarm(zone=None, room_uuid="RINCON_test_missing")
