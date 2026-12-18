@@ -590,7 +590,7 @@ class DidlObject(metaclass=DidlMetaClass):
         # Spotify Direct violates this. To make it work, a missing restricted
         # tag is interpreted as `restricted = True`.
         restricted = element.get("restricted", None)
-        restricted = restricted not in [0, "false", "False"]
+        restricted = restricted not in ["0", "false", "False"]
 
         # Similarly, all elements should have a title tag, but Spotify Direct
         # does not comply
