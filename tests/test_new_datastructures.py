@@ -411,6 +411,28 @@ class TestDidlObject:
         )[0]
         assert_xml_equal(elt2, elt)
 
+    def test_didl_object_to_element_skips_none(self):
+        """Test that an attribute set to None is not written as 'None'"""
+        track = data_structures.DidlMusicTrack(
+            title="a_title",
+            parent_id="pid",
+            item_id="iid",
+            artist="an_artist",
+            album=None,
+        )
+        elt = track.to_element()
+        assert elt.find("upnp:artist").text == "an_artist"
+        assert elt.find("upnp:album") is None
+        # to_dict() still includes the attribute, as before
+        assert track.to_dict()["album"] is None
+
+    def test_didl_object_to_element_keeps_falsy(self):
+        """Test that a set but falsy attribute is still written"""
+        track = data_structures.DidlMusicTrack(
+            title="a_title", parent_id="pid", item_id="iid", original_track_number=0
+        )
+        assert track.to_element().find("upnp:originalTrackNumber").text == "0"
+
 
 # There is an overview of all observed classes, whether they are in or
 # out of base DIDL in official_and_extended_didl_classes.txt
