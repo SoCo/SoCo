@@ -1284,7 +1284,10 @@ class ListOfMusicInfoItems(list):
             release after 0.8. The metadata can be fetched via the named
             attributes.
         """
-        if key in self._metadata:
+        # Only a string can be a metadata key. Checking other keys against
+        # the dict would fail for slices, which are unhashable before
+        # Python 3.12.
+        if isinstance(key, str) and key in self._metadata:
             if key == "item_list":
                 message = """
                 Calling [\'item_list\'] on search results to obtain the objects

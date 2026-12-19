@@ -554,3 +554,39 @@ def test_didl_class_to_soco_class_generated_class_has_docstring():
     assert soco_class.__doc__ == f"Class that represents a {didl_class}"
     # The module docstring must not have leaked in as a namespace key.
     assert data_structures.__doc__ not in soco_class.__dict__
+
+
+@pytest.mark.parametrize(
+    "list_class, extra_args",
+    [
+        (data_structures.ListOfMusicInfoItems, ()),
+        (data_structures.Queue, ()),
+        (data_structures.SearchResult, ("tracks",)),
+    ],
+)
+def test_list_of_music_info_items_indexing(list_class, extra_args):
+    """Test that result lists support normal indexing and slicing"""
+    items = ["a", "b", "c", "d"]
+    if extra_args:
+        result = list_class(items, *extra_args, 4, 4, 1)
+    else:
+        result = list_class(items, 4, 4, 1)
+    assert isinstance(result, list)
+    assert result[0] == "a"
+    assert result[-1] == "d"
+    assert result[1:3] == ["b", "c"]
+    assert result[::-1] == ["d", "c", "b", "a"]
+    assert result[:] == items
+    with pytest.raises(IndexError):
+        result[4]  # pylint: disable=pointless-statement
+
+
+def test_list_of_music_info_items_legacy_metadata_access():
+    """Test that the deprecated dict-style metadata access still works"""
+    result = data_structures.SearchResult(["a", "b"], "tracks", 2, 5, 1)
+    with pytest.warns(UserWarning):
+        assert result["total_matches"] == 5
+    with pytest.warns(UserWarning):
+        assert result["search_type"] == "tracks"
+    with pytest.warns(UserWarning):
+        assert result["item_list"] == ["a", "b"]
