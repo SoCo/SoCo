@@ -1162,6 +1162,59 @@ class TestAVTransport:
             timeout=300,
         )
 
+    @staticmethod
+    def _partymode_setup(monkeypatch, moco, group, zones):
+        monkeypatch.setattr(
+            SoCo, "group", mock.PropertyMock(return_value=group), raising=True
+        )
+        monkeypatch.setattr(
+            SoCo, "visible_zones", mock.PropertyMock(return_value=zones), raising=True
+        )
+
+    def test_partymode_joins_ungrouped_zones(self, moco, monkeypatch):
+        """Zones outside the group join the group's coordinator"""
+        other1, other2 = mock.Mock(), mock.Mock()
+        group = mock.Mock(coordinator=moco, members={moco})
+        self._partymode_setup(monkeypatch, moco, group, {moco, other1, other2})
+        moco.partymode()
+        other1.join.assert_called_once_with(moco)
+        other2.join.assert_called_once_with(moco)
+
+    def test_partymode_skips_zones_already_in_group(self, moco, monkeypatch):
+        """Zones already in the group are not asked to join again (#394)"""
+        member, outsider = mock.Mock(), mock.Mock()
+        group = mock.Mock(coordinator=moco, members={moco, member})
+        self._partymode_setup(monkeypatch, moco, group, {moco, member, outsider})
+        moco.partymode()
+        member.join.assert_not_called()
+        outsider.join.assert_called_once_with(moco)
+
+    def test_partymode_all_grouped_does_nothing(self, moco, monkeypatch):
+        """No joins when every visible zone is already in the group"""
+        member = mock.Mock()
+        group = mock.Mock(coordinator=moco, members={moco, member})
+        self._partymode_setup(monkeypatch, moco, group, {moco, member})
+        moco.partymode()
+        member.join.assert_not_called()
+        moco.avTransport.SetAVTransportURI.assert_not_called()
+
+    def test_partymode_from_group_member_joins_coordinator(self, moco, monkeypatch):
+        """Called on a non-coordinator, zones join the group's coordinator"""
+        coordinator, outsider = mock.Mock(), mock.Mock()
+        group = mock.Mock(coordinator=coordinator, members={moco, coordinator})
+        self._partymode_setup(monkeypatch, moco, group, {moco, coordinator, outsider})
+        moco.partymode()
+        outsider.join.assert_called_once_with(coordinator)
+        coordinator.join.assert_not_called()
+        moco.avTransport.SetAVTransportURI.assert_not_called()
+
+    def test_partymode_without_group(self, moco, monkeypatch):
+        """With no group (stereo pair slave), other zones join this zone"""
+        other = mock.Mock()
+        self._partymode_setup(monkeypatch, moco, None, {moco, other})
+        moco.partymode()
+        other.join.assert_called_once_with(moco)
+
     def test_unjoin(self, moco_zgs):
         moco_zgs.unjoin()
         moco_zgs.avTransport.BecomeCoordinatorOfStandaloneGroup.assert_called_once_with(
