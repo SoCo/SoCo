@@ -191,13 +191,15 @@ class MusicLibrary:
         e.g. tracks, albums etc., from the music library with. It can be used
         in a few different ways:
 
-        The ``search_term`` argument performs a fuzzy search on that string in
-        the results, so e.g. calling::
+        The ``search_term`` argument limits the results to items matching
+        that string, so e.g. calling::
 
             get_music_library_information('artists', search_term='Metallica')
 
-        will perform a fuzzy search for the term 'Metallica' among all the
-        artists.
+        will return the artists that match the term 'Metallica'. The matching
+        is done by the Sonos speaker, not by SoCo. Pass ``search_term`` as a
+        keyword argument, as shown: in the ``get_artists``, ``get_albums``
+        etc. shortcuts, the first positional argument is ``start``.
 
         Using the ``subcategories`` argument, will jump directly into that
         subcategory of the search and return results from there. So e.g.
@@ -214,8 +216,8 @@ class MusicLibrary:
 
         will return the tracks of the album 'Black' by the artist 'Metallica'.
         The order of sub category types is: Genres->Artists->Albums->Tracks.
-        It is also possible to combine the two, to perform a fuzzy search in a
-        sub category.
+        It is also possible to combine the two, to search within a sub
+        category.
 
         The ``start``, ``max_items`` and ``complete_result`` arguments all
         have to do with paging of the results. By default the searches are
@@ -250,9 +252,10 @@ class MusicLibrary:
                 whether the album art URI should be absolute (i.e. including
                 the IP address). Default `False`.
             search_term (str, optional):
-                a string that will be used to perform a fuzzy search among the
-                search results. If used in combination with subcategories,
-                the fuzzy search will be performed in the subcategory.
+                a string used to limit the results to matching items. The
+                matching is done by the Sonos speaker. If used in combination
+                with subcategories, the search is performed in the
+                subcategory.
             subcategories (list, optional):
                 A list of strings that indicate one or more subcategories to
                 dive into.
@@ -287,7 +290,7 @@ class MusicLibrary:
         if subcategories is not None and search_type != "share":
             for category in subcategories:
                 search += "/" + url_escape_path(really_unicode(category))
-        # Add fuzzy search
+        # Add the search term
         if search_term is not None:
             if search_type == "share":
                 # Don't insert ":" and don't escape "/" (so can't use url_escape_path)
@@ -351,10 +354,10 @@ class MusicLibrary:
             max_items (int): the maximum number of items to return.
             full_album_art_uri (bool): whether the album art URI should be
                 fully qualified with the relevant IP address.
-            search_term (str): A string that will be used to perform a fuzzy
-                search among the search results. If used in combination with
-                subcategories, the fuzzy search will be performed on the
-                subcategory. Note: Searching will not work if ``ml_item`` is
+            search_term (str): A string used to limit the results to matching
+                items. The matching is done by the Sonos speaker. If used in
+                combination with subcategories, the search is performed on
+                the subcategory. Note: Searching will not work if ``ml_item`` is
                 `None`.
             subcategories (list): A list of strings that indicate one or more
                 subcategories to descend into. Note: Providing sub categories
@@ -377,7 +380,7 @@ class MusicLibrary:
         if subcategories is not None:
             for category in subcategories:
                 search += "/" + url_escape_path(really_unicode(category))
-        # Add fuzzy search
+        # Add the search term
         if search_term is not None:
             search += ":" + url_escape_path(really_unicode(search_term))
 
