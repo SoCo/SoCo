@@ -4,6 +4,7 @@ the main entry to the SoCo functionality
 """
 
 import datetime
+import ipaddress
 import logging
 import re
 import socket
@@ -88,6 +89,15 @@ AUDIO_INPUT_FORMATS = {
 
 
 _LOG = logging.getLogger(__name__)
+
+
+def _is_ipv6_address(address):
+    """Return whether ``address`` is a valid IPv6 address string."""
+    try:
+        ipaddress.IPv6Address(address)
+    except ValueError:
+        return False
+    return True
 
 
 def _create_uri_didl_item(uri, title, mime_type):
@@ -359,6 +369,10 @@ class SoCo(_SocoSingletonBase):
         try:
             socket.inet_aton(ip_address)
         except OSError as error:
+            if _is_ipv6_address(ip_address):
+                raise ValueError(
+                    f"SoCo does not support IPv6 addresses: {ip_address}"
+                ) from error
             raise ValueError("Not a valid IP address string") from error
         #: The speaker's ip address
         self.ip_address = ip_address
