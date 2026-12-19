@@ -772,15 +772,17 @@ class DidlObject(metaclass=DidlMetaClass):
         for resource in self.resources:
             elt.append(resource.to_element())
 
-        # Add the rest of the metadata attributes (i.e all those listed in
-        # _translation) as sub-elements of the item element.
+        # Add the rest of the metadata attributes (i.e. all those listed in
+        # _translation) as sub-elements of the item element. Attributes set
+        # to None are left out, rather than written as the text "None".
         for key, value in self._translation.items():
-            if hasattr(self, key):
+            attribute = getattr(self, key, None)
+            if attribute is not None:
                 # Some attributes have a namespace of '', which means they
                 # are in the default namespace. We need to handle those
                 # carefully
                 tag = "%s:%s" % value if value[0] else "%s" % value[1]
-                XML.SubElement(elt, tag).text = "%s" % getattr(self, key)
+                XML.SubElement(elt, tag).text = "%s" % attribute
         # Now add in the item class
         XML.SubElement(elt, "upnp:class").text = self.item_class
 
