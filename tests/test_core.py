@@ -408,10 +408,20 @@ class TestSoco:
     """
     )
 
-    @pytest.mark.parametrize("bad_ip_addr", ["not_ip", "555.555.555.555"])
+    @pytest.mark.parametrize(
+        "bad_ip_addr", ["not_ip", "555.555.555.555", "2001:db8::1!", "::g"]
+    )
     def test_soco_bad_ip(self, bad_ip_addr):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Not a valid IP address string"):
             _ = SoCo(bad_ip_addr)
+
+    @pytest.mark.parametrize(
+        "ipv6_addr", ["2001:db8::1", "fe80::1", "::1", "::ffff:192.168.1.101"]
+    )
+    def test_soco_ipv6_not_supported(self, ipv6_addr):
+        with pytest.raises(ValueError, match="does not support IPv6") as excinfo:
+            _ = SoCo(ipv6_addr)
+        assert ipv6_addr in str(excinfo.value)
 
     def test_soco_init(self, moco):
         assert moco.ip_address == IP_ADDR
