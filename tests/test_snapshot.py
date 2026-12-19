@@ -2,8 +2,10 @@
 
 from unittest.mock import MagicMock, PropertyMock, call, patch
 
+import pytest
+
 from soco.data_structures import DidlMusicTrack, DidlResource
-from soco.exceptions import SoCoSlaveException
+from soco.exceptions import SoCoSlaveException, SoCoUPnPException
 from soco.snapshot import Snapshot
 
 QUEUE_URI = "x-rincon-queue:RINCON_000XXX1400#0"
@@ -153,3 +155,60 @@ def test_restore_sets_cross_fade_when_saved(moco):
     """cross_fade is restored when it was saved during the snapshot."""
     cross_fade_mock = restore_queue_position(moco, cross_fade=True)
     cross_fade_mock.assert_called_once_with(True)
+
+
+def upnp_error(code):
+    """Create a SoCoUPnPException with the given UPnP error code."""
+    return SoCoUPnPException("UPnP Error %s" % code, code, "<error/>")
+
+
+def restore_while_playing(moco, pause_error=None, stop_error=None):
+    """Run the coordinator restore with the speaker reporting PLAYING.
+
+    The snapshot holds nothing to reinstate, so only the initial pause (or
+    stop) is exercised.
+    """
+    snap = Snapshot(moco)
+    snap.media_uri = ""
+    with patch.object(
+        moco,
+        "get_current_transport_info",
+        return_value={"current_transport_state": "PLAYING"},
+    ):
+        with patch.object(moco, "pause", side_effect=pause_error) as pause:
+            with patch.object(moco, "stop", side_effect=stop_error) as stop:
+                snap._restore_coordinator()
+    return pause, stop
+
+
+def test_restore_pauses_when_playing(moco):
+    """A playing speaker is paused, not stopped, before restoring."""
+    pause, stop = restore_while_playing(moco)
+    pause.assert_called_once_with()
+    stop.assert_not_called()
+
+
+def test_restore_stops_when_pause_not_available(moco):
+    """UPnP error 701 from pause() falls back to stop() (#584)."""
+    pause, stop = restore_while_playing(moco, pause_error=upnp_error("701"))
+    pause.assert_called_once_with()
+    stop.assert_called_once_with()
+
+
+def test_restore_ignores_701_from_stop_after_pause(moco):
+    """If stop() is not available either, the restore carries on."""
+    _, stop = restore_while_playing(
+        moco, pause_error=upnp_error("701"), stop_error=upnp_error("701")
+    )
+    stop.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    "pause_error, stop_error",
+    [(upnp_error("501"), None), (upnp_error("701"), upnp_error("501"))],
+)
+def test_restore_raises_other_upnp_errors(moco, pause_error, stop_error):
+    """UPnP errors other than 701 are still raised."""
+    with pytest.raises(SoCoUPnPException) as excinfo:
+        restore_while_playing(moco, pause_error=pause_error, stop_error=stop_error)
+    assert excinfo.value.error_code == "501"
