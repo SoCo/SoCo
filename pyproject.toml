@@ -56,7 +56,7 @@
         "graphviz",
         "flake8",
         "pylint",
-        "pytest-cov<2.6.0",
+        "pytest-cov",
         "wheel",
         "black >= 24.4.0; python_version >= \"3.10\"",
         "requests-mock",
