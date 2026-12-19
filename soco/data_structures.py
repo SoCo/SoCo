@@ -476,7 +476,8 @@ class DidlObject(metaclass=DidlMetaClass):
                 third party music service.
             **kwargs: Extra metadata. What is allowed depends on the
                 ``_translation`` class attribute, which in turn depends on the
-                DIDL class.
+                DIDL class. Any of these attributes that is not set reads as
+                `None`, and is left out of `to_dict` and `to_element`.
 
 
 
@@ -534,6 +535,20 @@ class DidlObject(metaclass=DidlMetaClass):
             # that it can be accessed as Classname.attribute in the normal
             # way.
             setattr(self, key, value)
+
+    def __getattr__(self, name):
+        """Return `None` for a metadata attribute that has not been set.
+
+        This is only called when normal attribute lookup fails. Any attribute
+        listed in ``_translation`` (such as ``album`` on a
+        `DidlMusicTrack`) can be read even when the item has no value for it,
+        rather than raising `AttributeError`.
+        """
+        if name in type(self)._translation:
+            return None
+        raise AttributeError(
+            f"'{type(self).__name__}' object has no attribute '{name}'"
+        )
 
     @classmethod
     def from_element(cls, element):  # pylint: disable=R0914
@@ -717,11 +732,13 @@ class DidlObject(metaclass=DidlMetaClass):
             dict: a dict representation of the `DidlObject`.
         """
         content = {}
-        # Get the value of each attribute listed in _translation, and add it
-        # to the content dict
+        # Get the value of each attribute listed in _translation that has
+        # been set, and add it to the content dict. hasattr() can't be used
+        # here, as unset attributes read as None (see __getattr__).
+        attributes = vars(self)
         for key in self._translation:
-            if hasattr(self, key):
-                content[key] = getattr(self, key)
+            if key in attributes:
+                content[key] = attributes[key]
         # also add parent_id, item_id, restricted, title and resources because
         # they are not listed in _translation
         content["parent_id"] = self.parent_id
@@ -772,14 +789,16 @@ class DidlObject(metaclass=DidlMetaClass):
             elt.append(resource.to_element())
 
         # Add the rest of the metadata attributes (i.e. all those listed in
-        # _translation) as sub-elements of the item element.
+        # _translation) as sub-elements of the item element. Attributes that
+        # are unset or None are left out, rather than written as "None".
         for key, value in self._translation.items():
-            if hasattr(self, key):
+            attribute = vars(self).get(key)
+            if attribute is not None:
                 # Some attributes have a namespace of '', which means they
                 # are in the default namespace. We need to handle those
                 # carefully
                 tag = "%s:%s" % value if value[0] else "%s" % value[1]
-                XML.SubElement(elt, tag).text = "%s" % getattr(self, key)
+                XML.SubElement(elt, tag).text = "%s" % attribute
         # Now add in the item class
         XML.SubElement(elt, "upnp:class").text = self.item_class
 

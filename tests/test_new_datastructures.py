@@ -1,5 +1,8 @@
 """Module to test the data structure classes with pytest."""
 
+import copy
+import pickle
+
 import pytest
 
 from soco import data_structures
@@ -410,6 +413,83 @@ class TestDidlObject:
             + "RINCON_AssociatedZPUDN</desc></item></dummy>"
         )[0]
         assert_xml_equal(elt2, elt)
+
+    def test_didl_object_unset_attribute_is_none(self):
+        """Test that an unset metadata attribute reads as None"""
+        didl_object = data_structures.DidlObject(
+            title="a_title", parent_id="pid", item_id="iid"
+        )
+        assert didl_object.creator is None
+        assert didl_object.write_status is None
+        track = data_structures.DidlMusicTrack(
+            title="a_title", parent_id="pid", item_id="iid", artist="an_artist"
+        )
+        assert track.artist == "an_artist"
+        assert track.album is None
+        assert track.original_track_number is None
+
+    def test_didl_object_unknown_attribute_raises(self):
+        """Test that an attribute not in _translation still raises"""
+        didl_object = data_structures.DidlObject(
+            title="a_title", parent_id="pid", item_id="iid"
+        )
+        with pytest.raises(AttributeError) as excinfo:
+            didl_object.album  # pylint: disable=pointless-statement
+        assert "'DidlObject' object has no attribute 'album'" in str(excinfo.value)
+        assert getattr(didl_object, "album", "default") == "default"
+
+    def test_didl_object_from_element_missing_attribute_is_none(self):
+        """Test that an element missing from the DIDL reads as None"""
+        elt = XML.fromstring(
+            self.didl_xml.replace("<dc:creator>a_creator</dc:creator>", "")
+        )
+        didl_object = data_structures.DidlObject.from_element(elt)
+        assert didl_object.creator is None
+        assert "creator" not in didl_object.to_dict()
+
+    def test_didl_object_unset_attribute_not_serialised(self):
+        """Test that unset attributes stay out of to_dict and to_element"""
+        track = data_structures.DidlMusicTrack(
+            title="a_title", parent_id="pid", item_id="iid", artist="an_artist"
+        )
+        assert track.album is None
+        content = track.to_dict()
+        assert content["artist"] == "an_artist"
+        assert "album" not in content
+        assert data_structures.DidlMusicTrack.from_dict(content) == track
+        elt = track.to_element()
+        assert elt.find("upnp:artist").text == "an_artist"
+        assert elt.find("upnp:album") is None
+
+    def test_didl_object_none_attribute_not_written_to_element(self):
+        """Test that an attribute set to None is not written as 'None'"""
+        track = data_structures.DidlMusicTrack(
+            title="a_title", parent_id="pid", item_id="iid", album=None
+        )
+        # to_dict keeps an explicitly set attribute, as before
+        assert track.to_dict()["album"] is None
+        assert track.to_element().find("upnp:album") is None
+
+    def test_didl_object_falsy_attribute_written_to_element(self):
+        """Test that a set but falsy attribute is still written"""
+        track = data_structures.DidlMusicTrack(
+            title="a_title", parent_id="pid", item_id="iid", original_track_number=0
+        )
+        assert track.to_element().find("upnp:originalTrackNumber").text == "0"
+
+    def test_didl_object_copy_and_pickle(self):
+        """Test that copying and pickling work with the attribute fallback"""
+        track = data_structures.DidlMusicTrack(
+            title="a_title", parent_id="pid", item_id="iid", artist="an_artist"
+        )
+        for clone in (
+            copy.copy(track),
+            copy.deepcopy(track),
+            pickle.loads(pickle.dumps(track)),
+        ):
+            assert clone == track
+            assert clone.artist == "an_artist"
+            assert clone.album is None
 
 
 # There is an overview of all observed classes, whether they are in or
