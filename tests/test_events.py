@@ -1,14 +1,16 @@
 """Tests for the events_base module."""
 
 import logging
+import socket
 from unittest import mock
+from urllib.error import URLError
 from xml.sax.saxutils import escape, quoteattr
 
 import pytest
 
 from soco import config
 from soco.data_structures import DidlAudioBroadcast, DidlAudioLineIn
-from soco.events import EventNotifyHandler
+from soco.events import STOP_LISTENING_TIMEOUT, EventListener, EventNotifyHandler
 from soco.events_base import (
     Event,
     get_listen_ip,
@@ -368,3 +370,41 @@ def test_handle_notification_redacts_logged_content(caplog):
     assert "Event content:" in caplog.text
     assert "s+3N9Lby8yoJD/QOC4W" not in caplog.text
     assert "[redacted]" in caplog.text
+
+
+class TestEventListenerStopListening:
+    """Tests for the threading EventListener.stop_listening()"""
+
+    @staticmethod
+    def _listener():
+        listener = EventListener()
+        listener._listener_thread = mock.Mock()  # pylint: disable=protected-access
+        listener._listener_thread.is_alive.return_value = False
+        return listener
+
+    def test_dummy_request_has_timeout(self):
+        """The wake-up request must not be able to block indefinitely"""
+        listener = self._listener()
+        with mock.patch("soco.events.urlopen") as urlopen:
+            listener.stop_listening(("127.0.0.1", 1400))
+        urlopen.assert_called_once_with(
+            "http://127.0.0.1:1400/", timeout=STOP_LISTENING_TIMEOUT
+        )
+        listener._listener_thread.stop.assert_called_once_with()
+        listener._listener_thread.join.assert_called_once_with(1)
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            URLError("connection refused"),
+            socket.timeout("timed out"),
+            TimeoutError("timed out"),
+            ConnectionResetError("reset"),
+        ],
+    )
+    def test_dummy_request_errors_are_ignored(self, error):
+        """Errors and timeouts from the wake-up request are ignored"""
+        listener = self._listener()
+        with mock.patch("soco.events.urlopen", side_effect=error):
+            listener.stop_listening(("127.0.0.1", 1400))
+        listener._listener_thread.join.assert_called_once_with(1)

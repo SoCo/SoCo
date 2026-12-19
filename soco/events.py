@@ -56,7 +56,6 @@ import socketserver
 import threading
 
 from http.server import BaseHTTPRequestHandler
-from urllib.error import URLError
 from urllib.request import urlopen
 
 import requests
@@ -75,6 +74,10 @@ from .events_base import (
 from .exceptions import SoCoException
 
 log = logging.getLogger(__name__)  # pylint: disable=C0103
+
+# Seconds to wait for the dummy request that wakes the event server when
+# stopping it, so that stopping can never block indefinitely.
+STOP_LISTENING_TIMEOUT = 1
 
 
 class EventServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
@@ -218,10 +221,14 @@ class EventListener(EventListenerBase):
         # Send a dummy request in case the http server is currently listening
         try:
             # pylint: disable=R1732
-            urlopen(f"http://{address[0]}:{address[1]}/")
-        except URLError:
+            urlopen(
+                f"http://{address[0]}:{address[1]}/",
+                timeout=STOP_LISTENING_TIMEOUT,
+            )
+        except OSError:
             # If the server is already shut down, we receive a socket error,
-            # which we ignore.
+            # and if it doesn't respond in time, a timeout. Both are ignored.
+            # (URLError and socket timeouts are both subclasses of OSError.)
             pass
         # wait for the thread to finish, with a timeout of one second
         # to ensure the main thread does not hang
