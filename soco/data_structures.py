@@ -27,17 +27,20 @@ helpful.
 # http://upnp.org/specs/av/UPnP-av-ContentDirectory-v2-Service.pdf
 
 
+from functools import lru_cache
+import logging
 import textwrap
 import warnings
+
+import lxml.etree as ET
 
 from .exceptions import DIDLMetadataError
 from .utils import really_unicode, first_cap
 from .xml import XML, ns_tag
 from .data_structure_quirks import apply_object_quirks, apply_resource_quirks
 
-# Due to cyclic import problems, we only import from_didl_string at runtime.
-# from data_structures_entry import from_didl_string
-_FROM_DIDL_STRING_FUNCTION = None
+_LOG = logging.getLogger(__name__)
+_LOG.addHandler(logging.NullHandler())
 
 
 ###############################################################################
@@ -116,6 +119,43 @@ _OFFICIAL_CLASSES = {
     "object.container.genre",
     "object.container.musicGenre",
 }
+
+
+@lru_cache()
+def from_didl_string(string):
+    """Convert a unicode xml string to a list of `DIDLObjects <DidlObject>`.
+
+    Args:
+        string (str): A unicode string containing an XML representation of one
+            or more DIDL-Lite items (in the form ``'<DIDL-Lite ...>
+            ...</DIDL-Lite>'``)
+
+    Returns:
+        list: A list of one or more instances of `DidlObject` or a subclass
+    """
+    items = []
+    parser = ET.XMLParser(recover=True, encoding="utf-8")
+    root = ET.fromstring(string.encode("utf-8"), parser=parser)
+    for elt in root:
+        if elt.tag.endswith("item") or elt.tag.endswith("container"):
+            item_class = elt.findtext(ns_tag("upnp", "class"))
+            if item_class is None:
+                raise DIDLMetadataError("DIDL element has no upnp:class child element")
+            cls = didl_class_to_soco_class(item_class)
+            item = cls.from_element(elt)
+            items.append(item)
+        else:
+            # <desc> elements are allowed as an immediate child of <DIDL-Lite>
+            # according to the spec, but I have not seen one there in Sonos, so
+            # we treat them as illegal. May need to fix this if this
+            # causes problems.
+            raise DIDLMetadataError("Illegal child of DIDL element: <%s>" % elt.tag)
+    _LOG.debug(
+        'Created data structures: %.20s (CUT) from Didl string "%.20s" (CUT)',
+        items,
+        string,
+    )
+    return items
 
 
 def form_name(didl_class):
@@ -988,15 +1028,6 @@ class DidlFavorite(DidlItem):
                 its ``resMD`` element holds no DIDL item.
         """
 
-        # Import from_didl_string if it isn't present already. The import
-        # happens here because it would cause cyclic import errors if the
-        # import happened at load time.
-        global _FROM_DIDL_STRING_FUNCTION  # pylint: disable=global-statement
-        if not _FROM_DIDL_STRING_FUNCTION:
-            from . import data_structures_entry
-
-            _FROM_DIDL_STRING_FUNCTION = data_structures_entry.from_didl_string
-
         # Some speakers have been observed to return favorites without any
         # resMD, or with a resMD that holds no item. Raise a SoCoException
         # subclass rather than letting AttributeError or IndexError escape.
@@ -1006,7 +1037,7 @@ class DidlFavorite(DidlItem):
                 "Favorite '%s' has no resource_meta_data (resMD) element" % self.title
             )
 
-        references = _FROM_DIDL_STRING_FUNCTION(meta_data)
+        references = from_didl_string(meta_data)
         if not references:
             raise DIDLMetadataError(
                 "Favorite '%s' has resource_meta_data containing no DIDL item"
