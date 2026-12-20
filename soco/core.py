@@ -1833,15 +1833,20 @@ class SoCo(_SocoSingletonBase):
         This blog shows the initial research responsible for this:
         http://blog.travelmarx.com/2010/06/exploring-sonos-via-upnp.html
 
-        The trick seems to be (only tested on a two-speaker setup) to tell each
-        speaker which to join. There's probably a bit more to it if multiple
-        groups have been defined.
-        Args:
-            kwargs: additional arguments such as timeout.
+        Every visible zone that is not already in this zone's group is told to
+        join the group's coordinator. Zones that are already in the group are
+        left alone, so calling this when all zones are already grouped does
+        nothing.
         """
-        # Tell every other visible zone to join this one
-        # pylint: disable = expression-not-assigned
-        [zone.join(self) for zone in self.visible_zones if zone is not self]
+        group = self.group
+        if group is None:
+            # A stereo pair slave has no group of its own
+            coordinator, members = self, {self}
+        else:
+            coordinator, members = group.coordinator, group.members
+        for zone in self.visible_zones:
+            if zone not in members:
+                zone.join(coordinator)
 
     def join(self, master, **kwargs):
         """Join this speaker to another "master" speaker."""
