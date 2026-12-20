@@ -944,7 +944,13 @@ class SoCo(_SocoSingletonBase):
 
     @only_on_master
     def pause(self):
-        """Pause the currently playing track."""
+        """Pause the currently playing track.
+
+        Raises:
+            SoCoUPnPException: UPnP Error 701 (Transition not available) if
+                there is nothing to pause, e.g. the speaker is stopped. See
+                :ref:`upnp_errors`.
+        """
         self.avTransport.Pause([("InstanceID", 0), ("Speed", 1)])
 
     @only_on_master
