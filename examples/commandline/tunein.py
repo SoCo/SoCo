@@ -9,7 +9,6 @@ clip from each preset will be played.
 
 """
 
-
 import sys
 import time
 
@@ -48,19 +47,21 @@ if __name__ == "__main__":
     mySonos = SoCo(speaker_ip)
 
     if mySonos:
-        stations = mySonos.get_favorite_radio_stations(preset, limit)
+        stations = mySonos.music_library.get_favorite_radio_stations(
+            start=preset, max_items=limit
+        )
         print(
             "returned %s of a possible %s radio stations:"
-            % (stations["returned"], stations["total"])
+            % (stations.number_returned, stations.total_matches)
         )
-    for station in stations["favorites"]:
-        print(station["title"])
-        uri = station["uri"]
+    for station in stations:
+        print(station.title)
+        uri = station.get_uri()
         # TODO seems at least & needs to be escaped - should move this to
         # play_uri and maybe escape other chars.
         uri = uri.replace("&", "&amp;")
 
-        metadata = meta_template.format(title=station["title"], service=tunein_service)
+        metadata = meta_template.format(title=station.title, service=tunein_service)
 
         print(mySonos.play_uri(uri, metadata))
 
