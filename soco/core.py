@@ -293,7 +293,7 @@ class SoCo(_SocoSingletonBase):
         voice_service_configured
         mic_enabled
 
-    ..  rubric:: Playlists and Favorites
+    ..  rubric:: Playlists
     ..  autosummary::
 
         get_sonos_playlists
@@ -306,9 +306,6 @@ class SoCo(_SocoSingletonBase):
         move_in_sonos_playlist
         remove_from_sonos_playlist
         get_sonos_playlist_by_attr
-        get_favorite_radio_shows
-        get_favorite_radio_stations
-        get_sonos_favorites
 
     ..  rubric:: Miscellaneous
     ..  autosummary::
