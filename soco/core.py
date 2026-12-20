@@ -2140,7 +2140,10 @@ class SoCo(_SocoSingletonBase):
         Returns:
             dict: A dictionary containing information about the currently
             playing track: playlist_position, duration, title, artist, album,
-            position and an album_art link.
+            position and an album_art link. ``playlist_position`` is the
+            1-based position of the track in the queue, as a string. Convert
+            it with ``int()`` and subtract one before passing it to
+            `play_from_queue`, which takes a 0-based index.
 
         If we're unable to return data for a field, we'll return an empty
         string. This can happen for all kinds of reasons so be sure to check
@@ -2508,7 +2511,9 @@ class SoCo(_SocoSingletonBase):
             kwargs: additional arguments such as timeout.
 
         Returns:
-            int: The index of the new item in the queue.
+            int: The 1-based position of the new item in the queue. Subtract
+            one before passing it to `play_from_queue`, which takes a
+            0-based index.
         """
         if mime_type:
             item = _create_uri_didl_item(uri, title, mime_type)
@@ -2530,7 +2535,9 @@ class SoCo(_SocoSingletonBase):
                 track in shuffle mode. This only works if ``play_mode=SHUFFLE``.
 
         Returns:
-            int: The index of the new item in the queue.
+            int: The 1-based position of the new item in the queue. Subtract
+            one before passing it to `play_from_queue`, which takes a
+            0-based index.
         """
         metadata = to_didl_string(queueable_item)
         response = self.avTransport.AddURIToQueue(
