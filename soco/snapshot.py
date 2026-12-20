@@ -15,7 +15,7 @@ Warning:
     one use.
 """
 
-from .exceptions import SoCoSlaveException
+from .exceptions import SoCoSlaveException, SoCoUPnPException
 
 
 class Snapshot:
@@ -184,6 +184,25 @@ class Snapshot:
             elif self.transport_state == "STOPPED":
                 self.device.stop()
 
+    def _pause_or_stop(self):
+        """Pause playback, falling back to stopping it.
+
+        Pausing raises UPnP error 701 (transition not available) if playback
+        has stopped since the transport state was read, or if what is playing
+        can't be paused. In that case, stop instead. If stopping is not
+        available either, there is nothing playing that needs to be halted.
+        """
+        try:
+            self.device.pause()
+        except SoCoUPnPException as error:
+            if error.error_code != "701":
+                raise
+            try:
+                self.device.stop()
+            except SoCoUPnPException as stop_error:
+                if stop_error.error_code != "701":
+                    raise
+
     def _restore_coordinator(self):
         """Do the coordinator-only part of the restore."""
         # Start by ensuring that the speaker is paused as we don't want
@@ -192,7 +211,7 @@ class Snapshot:
         transport_info = self.device.get_current_transport_info()
         if transport_info is not None:
             if transport_info["current_transport_state"] == "PLAYING":
-                self.device.pause()
+                self._pause_or_stop()
 
         # Check if the queue should be restored
         self._restore_queue()
