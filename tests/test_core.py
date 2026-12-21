@@ -1437,6 +1437,31 @@ class TestAVTransport:
         assert saved.desc is None
         assert playlist_track_from_queue(saved, "SQ:3") is saved
 
+    def test_playlist_track_limits_and_tags(self):
+        uri = "x-sonos-http:" + "a" * 300 + ".mp4?sid=204"
+        track = DidlMusicTrack(
+            "雪" * 34,
+            "Q:0",
+            "Q:0/1",
+            creator="é" * 39,
+            album="界" * 31,
+            tags="13",
+            resources=[DidlResource(uri, "sonos.com-http:*:audio/mp4:*")],
+        )
+        queued = from_didl_string(to_didl_string(track))[0]
+        saved = playlist_track_from_queue(queued, "SQ:2")
+        assert saved.get_uri() == uri
+        assert saved.item_id == (
+            "SQ:2/:A"
+            + "%E9%9B%AA" * 33
+            + ","
+            + "%C3%A9" * 38
+            + ","
+            + "%E7%95%8C" * 30
+            + ",0000000000,13"
+        )
+        assert len(saved.item_id) <= 1024
+
     def test_playlist_local_track(self):
         track = DidlMusicTrack(
             "Song",

@@ -89,8 +89,11 @@ def playlist_track_from_queue(item, playlist_id):
     ):
         return item
 
-    def field(value):
-        return (value or "").replace("\\", "\\\\").replace(",", "\\,")
+    def field(value, size):
+        # The player copies bytes into fixed buffers after unescaping.
+        # Stop before a partial UTF-8 character, then escape delimiters.
+        text = (value or "").encode("utf-8")[:size].decode("utf-8", "ignore")
+        return text.replace("\\", "\\\\").replace(",", "\\,")
 
     duration = item.resources[0].duration or "0:00:00"
     try:
@@ -102,12 +105,21 @@ def playlist_track_from_queue(item, playlist_id):
     # Type A is a music track. The last fields are seconds and r:tags.
     creator = getattr(item, "creator", None) or getattr(item, "artist", None)
     album = getattr(item, "album", None)
-    record = f"A{field(item.title)},{field(creator)},{field(album)},{total:010d},0"
+    # Preserve the whole mask, including explicit, on-device and ad bits.
+    tags = getattr(item, "tags", None) or "0"
+    record = (
+        f"A{field(item.title, 100)},{field(creator, 76)},{field(album, 92)},"
+        f"{total:010d},{field(str(tags), 11)}"
+    )
     track = copy(item)
     track.parent_id = playlist_id
     track.item_id = (
         f"{playlist_id}/{quote(item.get_uri(), safe='')}:{quote(record, safe=',')}"
     )
+    if len(track.item_id) > 1024:
+        # Only the suffix is read. The full URI is already in the resource.
+        encoded = quote(record, safe=",\\")
+        track.item_id = f"{playlist_id}/:{encoded}"
     # A service descriptor takes precedence over the embedded record.
     track.desc = None
     return track
@@ -929,6 +941,7 @@ class DidlMusicTrack(DidlAudioItem):
         {
             "artist": ("upnp", "artist"),
             "album": ("upnp", "album"),
+            "tags": ("r", "tags"),
             "original_track_number": ("upnp", "originalTrackNumber"),
             "playlist": ("upnp", "playlist"),
             "contributor": ("dc", "contributor"),
