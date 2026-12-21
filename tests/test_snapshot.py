@@ -78,6 +78,39 @@ def test_restore_empty_queue(moco, saved):
     moco.avTransport.AddMultipleURIsToQueue.assert_not_called()
 
 
+@pytest.mark.parametrize("fail", [True, False])
+def test_restore_shuffled_queue(fail):
+    """Select the track in saved order and restore shuffle even if the seek fails."""
+    device = MagicMock()
+    mode = PropertyMock()
+    type(device).play_mode = mode
+    device.shuffle = True
+    device.get_current_transport_info.return_value = None
+    snap = Snapshot(device, snapshot_queue=True)
+    snap.is_playing_queue = True
+    snap.play_mode = "SHUFFLE_NOREPEAT"
+    snap.playlist_position = 2
+    snap.queue = [
+        [make_track("http://example.org/a"), make_track("http://example.org/b")]
+    ]
+    events = MagicMock()
+    events.attach_mock(mode, "mode")
+    events.attach_mock(device.add_multiple_to_queue, "add")
+    events.attach_mock(device.play_from_queue, "select")
+    if fail:
+        device.play_from_queue.side_effect = RuntimeError
+        with pytest.raises(RuntimeError):
+            snap._restore_coordinator()
+    else:
+        snap._restore_coordinator()
+    assert events.mock_calls == [
+        call.mode("NORMAL"),
+        call.add(snap.queue[0]),
+        call.select(1, False),
+        call.mode("SHUFFLE_NOREPEAT"),
+    ]
+
+
 def test_snapshot_skips_cross_fade_when_not_coordinator(moco):
     """cross_fade must not be read on a non-coordinator (#621)."""
     with playing_local_queue(moco):

@@ -213,29 +213,23 @@ class Snapshot:
             if transport_info["current_transport_state"] == "PLAYING":
                 self._pause_or_stop()
 
-        # Check if the queue should be restored
-        self._restore_queue()
-
-        # Reinstate what was playing
-
-        if self.is_playing_queue and self.playlist_position > 0:
-            # was playing from playlist
-
-            if self.playlist_position is not None:
-                # The position in the playlist returned by
-                # get_current_track_info starts at 1, but when
-                # playing from playlist, the index starts at 0
-                # if position > 0:
-                self.playlist_position -= 1
-                self.device.play_from_queue(self.playlist_position, False)
-
-            if self.track_position is not None:
-                if self.track_position != "":
+        restore_track = self.is_playing_queue and self.playlist_position
+        # Browse returns the shuffled order. Adding those tracks while
+        # shuffle is enabled would shuffle them again before the seek.
+        if restore_track and self.queue and self.device.shuffle:
+            self.device.play_mode = "NORMAL"
+        try:
+            self._restore_queue()
+            if restore_track:
+                # The reported position is 1-based, play_from_queue is 0-based.
+                self.device.play_from_queue(self.playlist_position - 1, False)
+                if self.track_position:
                     self.device.seek(self.track_position)
+        finally:
+            if restore_track:
+                self.device.play_mode = self.play_mode
 
-            # reinstate track, position, play mode, cross fade
-            # Need to make sure there is a proper track selected first
-            self.device.play_mode = self.play_mode
+        if restore_track:
             # cross_fade is None if it could not be read during the snapshot
             if self.cross_fade is not None:
                 self.device.cross_fade = self.cross_fade
