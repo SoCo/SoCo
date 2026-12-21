@@ -27,6 +27,8 @@ helpful.
 # http://upnp.org/specs/av/UPnP-av-ContentDirectory-v2-Service.pdf
 
 
+from copy import copy
+from urllib.parse import quote
 import textwrap
 import warnings
 
@@ -68,6 +70,47 @@ def to_didl_string(*args):
     for arg in args:
         didl.append(arg.to_element())
     return XML.tostring(didl, encoding="unicode")
+
+
+def playlist_track_from_queue(item, playlist_id):
+    """Copy a music service queue track into Sonos saved-queue format.
+
+    A Q:0 position carries no saved metadata. With an SQ: ID the player
+    reads the record after the last colon instead of looking up the track
+    in a service account (which may not own a personal library track).
+    """
+    if (
+        not isinstance(item, DidlMusicTrack)
+        or item.parent_id != "Q:0"
+        or not item.resources
+        or not (item.get_uri() or "").startswith(
+            ("x-sonos-http:", "x-sonosprog-http:", "x-sonos-spotify:")
+        )
+    ):
+        return item
+
+    def field(value):
+        return (value or "").replace("\\", "\\\\").replace(",", "\\,")
+
+    duration = item.resources[0].duration or "0:00:00"
+    try:
+        hours, minutes, seconds = map(int, duration.partition(".")[0].split(":"))
+        total = hours * 3600 + minutes * 60 + seconds
+    except ValueError:
+        total = 0
+
+    # Type A is a music track. The last fields are seconds and r:tags.
+    creator = getattr(item, "creator", None) or getattr(item, "artist", None)
+    album = getattr(item, "album", None)
+    record = f"A{field(item.title)},{field(creator)},{field(album)},{total:010d},0"
+    track = copy(item)
+    track.parent_id = playlist_id
+    track.item_id = (
+        f"{playlist_id}/{quote(item.get_uri(), safe='')}:{quote(record, safe=',')}"
+    )
+    # A service descriptor takes precedence over the embedded record.
+    track.desc = None
+    return track
 
 
 def didl_class_to_soco_class(didl_class):

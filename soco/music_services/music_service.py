@@ -32,7 +32,6 @@ import requests
 from xmltodict import parse
 
 from .. import discovery
-from .._music_service_metadata import service_type_for_id, token_descriptor
 from ..exceptions import MusicServiceException, MusicServiceAuthException
 from .data_structures import parse_response, MusicServiceItem
 from .token_store import JsonFileTokenStore
@@ -570,7 +569,7 @@ class MusicService:
             # seems to be (ID*256) + 7. Some serviceTypes are also
             # listed in available_services['AvailableServiceTypeList']
             # but this does not seem to be comprehensive
-            service_type = service_type_for_id(service.get("Id"))
+            service_type = str(int(service.get("Id")) * 256 + 7)
             result_value["ServiceType"] = service_type
             result[service_type] = result_value
 
@@ -748,9 +747,13 @@ class MusicService:
         """
         if self.auth_type == "DeviceLink":
             # It used to be that the second part (after the second _) was the username
-            return token_descriptor(self.service_type)
-        # This seems to at least be the case for TuneIn
-        return f"SA_RINCON{self.service_type}_"
+            desc = "SA_RINCON{service_type}_X_#Svc{service_type}-0-Token".format(
+                service_type=self.service_type
+            )
+        else:
+            # This seems to at least be the case for TuneIn
+            desc = "SA_RINCON{service_type}_".format(service_type=self.service_type)
+        return desc
 
     def begin_authentication(self):
         """Perform the first part of a Device or App Link authentication session
