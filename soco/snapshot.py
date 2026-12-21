@@ -43,9 +43,9 @@ class Snapshot:
                 Defaults to `False`.
 
         Warning:
-            It is strongly advised that you do not snapshot the queue unless
-            you really need to as it takes a very long time to restore large
-            queues as it is done one track at a time.
+            Only snapshot the queue if needed. Restoring replaces the current
+            queue and sends up to 16 tracks per request. The speaker may
+            generate a new shuffle order.
         """
         # The device that will be snapshotted
         self.device = device
@@ -305,21 +305,11 @@ class Snapshot:
                 total = total + num_return
 
     def _restore_queue(self):
-        """Restore the previous state of the queue.
-
-        Note:
-            The restore currently adds the items back into the queue
-            using the URI, for items the Sonos system already knows about
-            this is OK, but for other items, they may be missing some of
-            their metadata as it will not be automatically picked up.
-        """
+        """Replace the queue in batches, retaining the saved track metadata."""
         if self.queue is not None:
-            # Clear the queue so that it can be reset
             self.device.clear_queue()
-            # Now loop around all the queue entries adding them
             for queue_group in self.queue:
-                for queue_item in queue_group:
-                    self.device.add_uri_to_queue(queue_item.get_uri())
+                self.device.add_multiple_to_queue(queue_group)
 
     def __enter__(self):
         self.snapshot()

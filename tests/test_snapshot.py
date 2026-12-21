@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, PropertyMock, call, patch
 
 import pytest
 
-from soco.data_structures import DidlMusicTrack, DidlResource
+from soco.data_structures import DidlMusicTrack, DidlResource, to_didl_string
 from soco.exceptions import SoCoSlaveException, SoCoUPnPException
 from soco.snapshot import Snapshot
 
@@ -35,50 +35,47 @@ def make_track(uri, protocol_info="http-get:*:audio/mpeg:*"):
     )
 
 
-def test_restore_queue_calls_add_uri_to_queue(moco):
-    """_restore_queue adds each queue item's URI via add_uri_to_queue."""
-    track1 = make_track("x-file-cifs://nas/music/a.mp3")
-    track2 = make_track("http://192.168.1.50/music/b.mp3")
-
+def test_restore_queue_batches(moco):
+    """Keep order and metadata across the 16-item request boundary."""
+    tracks = [make_track(f"http://example.org/{i}.mp3") for i in range(17)]
+    tracks[0].title = "Title & Artist"
+    tracks[-1] = make_track("x-file-cifs://nas/music/end.mp3")
     snap = Snapshot(moco, snapshot_queue=True)
-    snap.queue = [[track1, track2]]
-
-    moco.add_uri_to_queue = MagicMock()
+    snap.queue = [tracks]
     snap._restore_queue()
+    transport = moco.avTransport
+    transport.RemoveAllTracksFromQueue.assert_called_once()
+    calls = transport.AddMultipleURIsToQueue.call_args_list
+    assert len(calls) == 2
+    for request, batch in zip(calls, [tracks[:16], tracks[16:]]):
+        args = dict(request[0][0])
+        assert args["NumberOfURIs"] == len(batch)
+        assert args["EnqueuedURIs"] == " ".join(t.get_uri() for t in batch)
+        assert args["EnqueuedURIsMetaData"] == " ".join(
+            to_didl_string(t) for t in batch
+        )
+    transport.AddURIToQueue.assert_not_called()
 
-    moco.add_uri_to_queue.assert_has_calls(
-        [
-            call("x-file-cifs://nas/music/a.mp3"),
-            call("http://192.168.1.50/music/b.mp3"),
-        ]
-    )
 
-
-def test_restore_queue_http_uri(moco):
-    """Tracks added via HTTP (e.g. WebDAV) are correctly restored (issue #983).
-
-    DidlMusicTrack has no direct .uri attribute; the URI lives in resources[0].
-    get_uri() must be used instead.
-    """
-    http_track = make_track("http://192.168.1.50/share/song.mp3")
-    assert not hasattr(http_track, "uri"), "DidlMusicTrack should not have .uri"
-    assert http_track.get_uri() == "http://192.168.1.50/share/song.mp3"
-
+def test_restore_queue_pages(moco):
     snap = Snapshot(moco, snapshot_queue=True)
-    snap.queue = [[http_track]]
-
-    moco.add_uri_to_queue = MagicMock()
+    pages = [
+        [make_track("http://example.org/one.mp3")],
+        [make_track("http://example.org/two.mp3")],
+    ]
+    snap.queue = pages
+    moco.add_multiple_to_queue = MagicMock()
     snap._restore_queue()
+    assert moco.add_multiple_to_queue.call_args_list == [call(page) for page in pages]
 
-    moco.add_uri_to_queue.assert_called_once_with("http://192.168.1.50/share/song.mp3")
 
-
-def test_restore_queue_skipped_when_none(moco):
-    """_restore_queue does nothing when queue was not snapshotted."""
-    snap = Snapshot(moco, snapshot_queue=False)
-    moco.add_uri_to_queue = MagicMock()
+@pytest.mark.parametrize("saved", [True, False])
+def test_restore_empty_queue(moco, saved):
+    """An empty saved queue clears the queue. An unsaved one is left alone."""
+    snap = Snapshot(moco, snapshot_queue=saved)
     snap._restore_queue()
-    moco.add_uri_to_queue.assert_not_called()
+    assert moco.avTransport.RemoveAllTracksFromQueue.call_count == int(saved)
+    moco.avTransport.AddMultipleURIsToQueue.assert_not_called()
 
 
 def test_snapshot_skips_cross_fade_when_not_coordinator(moco):
