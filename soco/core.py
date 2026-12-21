@@ -2920,24 +2920,27 @@ class SoCo(_SocoSingletonBase):
         response, _ = self.music_library._music_lib_search(sonos_playlist.item_id, 0, 1)
         update_id = response["UpdateID"]
 
-        # Form the metadata for queueable_item
-        metadata = to_didl_string(service_track_from_queue(queueable_item))
+        def add(item):
+            self.avTransport.AddURIToSavedQueue(
+                [
+                    ("InstanceID", 0),
+                    ("UpdateID", update_id),
+                    ("ObjectID", sonos_playlist.item_id),
+                    ("EnqueuedURI", queueable_item.resources[0].uri),
+                    ("EnqueuedURIMetaData", to_didl_string(item)),
+                    ("AddAtIndex", 4294967295),  # Append to the playlist
+                ]
+            )
 
-        # Make the request
-        self.avTransport.AddURIToSavedQueue(
-            [
-                ("InstanceID", 0),
-                ("UpdateID", update_id),
-                ("ObjectID", sonos_playlist.item_id),
-                ("EnqueuedURI", queueable_item.resources[0].uri),
-                ("EnqueuedURIMetaData", metadata),
-                # 2 ** 32 - 1 = 4294967295, this field has always this value. Most
-                # likely, playlist positions are represented as a 32 bit uint and
-                # this is therefore the largest index possible. Asking to add at
-                # this index therefore probably amounts to adding it "at the end"
-                ("AddAtIndex", 4294967295),
-            ]
-        )
+        track = service_track_from_queue(queueable_item)
+        try:
+            add(track)
+        except SoCoUPnPException as error:
+            # On 814 the player rejected the reconstructed metadata. Retry
+            # with the original queue entry and the same playlist UpdateID.
+            if error.error_code != "814" or track is queueable_item:
+                raise
+            add(queueable_item)
 
     @only_on_master
     def set_sleep_timer(self, sleep_time_seconds):

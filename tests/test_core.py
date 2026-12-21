@@ -1448,6 +1448,35 @@ class TestAVTransport:
         assert saved.item_id == "00030020A.b%2b%252F%2f%7e"
         assert saved.get_uri() == uri
 
+    @pytest.mark.parametrize("code, sid", [("814", 204), ("701", 204), ("814", None)])
+    def test_playlist_metadata_rejected(self, moco, code, sid):
+        uri = f"x-sonos-http:librarytrack%3a1.mp4?sid={sid}&flags=8232&sn=2"
+        track = DidlMusicTrack(
+            "A",
+            "Q:0",
+            "Q:0/1",
+            desc=None,
+            resources=[DidlResource(uri, "http-get:*:audio/mp4:*")],
+        )
+        moco.contentDirectory.Browse.return_value = {
+            "NumberReturned": "0",
+            "TotalMatches": "0",
+            "UpdateID": "42",
+        }
+        add = moco.avTransport.AddURIToSavedQueue
+        add.side_effect = [SoCoUPnPException("Rejected", code, ""), True]
+        playlist = mock.Mock(item_id="SQ:1")
+        if code != "814" or sid is None:
+            with pytest.raises(SoCoUPnPException):
+                moco.add_item_to_sonos_playlist(track, playlist)
+            add.assert_called_once()
+            return
+        moco.add_item_to_sonos_playlist(track, playlist)
+        first, retry = [dict(args[0][0]) for args in add.call_args_list]
+        assert first.pop("EnqueuedURIMetaData") != to_didl_string(track)
+        assert retry.pop("EnqueuedURIMetaData") == to_didl_string(track)
+        assert retry == first
+
     def test_add_item_to_sonos_playlist(self, moco):
         moco.contentDirectory.reset_mock()
 
