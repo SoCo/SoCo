@@ -4,6 +4,7 @@ import requests_mock
 
 from conftest import IP_ADDR
 from soco import SoCo
+from soco._music_service_metadata import service_track_from_queue
 from soco.core import ARC_ULTRA_PRODUCT_NAME, BEAM_ULTRA_PRODUCT_NAME
 from soco.data_structures import DidlMusicTrack, DidlResource, to_didl_string
 from soco.data_structures_entry import from_didl_string
@@ -1365,6 +1366,11 @@ class TestAVTransport:
                 "00032028song%3a123",
                 52231,
             ),
+            (
+                "x-sonos-http:server:4:15308:track.mp4?sid=212&flags=24616&sn=9",
+                "00036028server%3a4%3a15308%3atrack",
+                54279,
+            ),
         ],
     )
     def test_save_queue_track(self, moco, uri, item_id, service_type):
@@ -1398,25 +1404,49 @@ class TestAVTransport:
             "http://server/track.mp3",
             "x-file-cifs://nas/track.mp3",
             "x-sonos-http:song.mp4?sid=204",
+            "x-sonos-http:song?sid=204&flags=32",
             "x-sonos-spotify:abc?sid=9&flags=bad",
             "x-sonos-spotify:abc?sid=9&flags=65536",
+            "x-sonos-http://[invalid/abc.mp4?sid=212&flags=24616",
         ],
     )
-    def test_save_queue_track_fallback(self, moco, uri):
+    def test_save_queue_track_fallback(self, uri):
         track = DidlMusicTrack(
             "Song",
             "Q:0",
             "Q:0/1",
             resources=[DidlResource(uri, "http-get:*:audio/mp4:*")],
         )
-        moco.contentDirectory.Browse.return_value = {
-            "NumberReturned": "0",
-            "TotalMatches": "0",
-            "UpdateID": "1",
-        }
-        moco.add_item_to_sonos_playlist(track, mock.Mock(item_id="SQ:1"))
-        args = dict(moco.avTransport.AddURIToSavedQueue.call_args[0][0])
-        assert args["EnqueuedURIMetaData"] == to_didl_string(track)
+        assert service_track_from_queue(track) is track
+
+    @pytest.mark.parametrize(
+        "path", ["Server:4:15308:track", "Server%3A4%3A15308%3Atrack"]
+    )
+    def test_plex_queue_track(self, path):
+        uri = f"x-sonos-http:{path}.mp4?flags=24616&sid=212&sn=9"
+        track = DidlMusicTrack(
+            "Song",
+            "Q:0",
+            "Q:0/1",
+            desc="existing",
+            resources=[DidlResource(uri, "sonos.com-http:*:audio/mp4:*")],
+        )
+        saved = service_track_from_queue(track)
+        assert saved.item_id == "00036028Server%3a4%3a15308%3atrack"
+        assert saved.desc == "existing"
+        assert service_track_from_queue(saved) is saved
+
+    def test_queue_id_encoding(self):
+        uri = "x-sonosprog-http:A.b+%252F%2F~.mp3?sid=204&flags=32"
+        track = DidlMusicTrack(
+            "Song",
+            "Q:0",
+            "Q:0/1",
+            resources=[DidlResource(uri, "sonos.com-http:*:audio/mpeg:*")],
+        )
+        saved = service_track_from_queue(track)
+        assert saved.item_id == "00030020A.b%2b%252F%2f%7e"
+        assert saved.get_uri() == uri
 
     def test_add_item_to_sonos_playlist(self, moco):
         moco.contentDirectory.reset_mock()
