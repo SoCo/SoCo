@@ -3,6 +3,7 @@
 the main entry to the SoCo functionality
 """
 
+from copy import copy
 import datetime
 import ipaddress
 import logging
@@ -59,6 +60,48 @@ from .utils import (
 )
 from .xml import XML
 from .zonegroupstate import ZoneGroupState
+
+
+def _queue_item_metadata(item):
+    """Rebuild music service metadata when copying a track out of Q:0.
+
+    A queue position is not a service item ID. Players can accept the URI
+    but drop the title, artist and album when given the queue ID (#840).
+    """
+    if not isinstance(item, DidlMusicTrack) or item.parent_id != "Q:0":
+        return to_didl_string(item)
+
+    resource = item.get_uri()
+    if not resource.startswith(("x-sonos-http:", "x-sonos-spotify:")):
+        return to_didl_string(item)
+    uri = urllib.parse.urlsplit(resource)
+    if uri.netloc:
+        return to_didl_string(item)
+
+    params = urllib.parse.parse_qs(uri.query)
+    try:
+        sid = int(params["sid"][0])
+        flags = int(params["flags"][0])
+    except (KeyError, ValueError):
+        return to_didl_string(item)
+
+    # The HTTP resource has a media extension after the encoded service ID.
+    encoded_id = uri.path
+    if uri.scheme == "x-sonos-http":
+        encoded_id, _, extension = encoded_id.rpartition(".")
+        if not extension:
+            return to_didl_string(item)
+    if not encoded_id or not 0 < sid < 255 or not 0 <= flags <= 0xFFFF:
+        return to_didl_string(item)
+
+    track = copy(item)
+    track.parent_id = ""
+    track.item_id = f"0003{flags:04x}{encoded_id}"
+    if not track.desc or track.desc == "RINCON_AssociatedZPUDN":
+        service_type = sid * 256 + 7
+        track.desc = f"SA_RINCON{service_type}_X_#Svc{service_type}-0-Token"
+    return to_didl_string(track)
+
 
 AUDIO_INPUT_FORMATS = {
     0: "No input connected",
@@ -2920,7 +2963,7 @@ class SoCo(_SocoSingletonBase):
         update_id = response["UpdateID"]
 
         # Form the metadata for queueable_item
-        metadata = to_didl_string(queueable_item)
+        metadata = _queue_item_metadata(queueable_item)
 
         # Make the request
         self.avTransport.AddURIToSavedQueue(
