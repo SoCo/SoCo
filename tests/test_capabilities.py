@@ -1,0 +1,118 @@
+"""Exercise the public API using device descriptions and topology changes."""
+
+from unittest.mock import Mock
+
+import pytest
+
+from soco.capabilities import Capabilities
+
+
+def description(words, name="Unknown", zone=0):
+    """Make a minimal device description, omitting unavailable words."""
+    fields = "".join(
+        f"<feature{i}>{word}</feature{i}>"
+        for i, word in enumerate(words, 1)
+        if word is not None
+    )
+    return f"""<root xmlns="urn:schemas-upnp-org:device-1-0">
+        <device><modelName>{name}</modelName><serialNum>test</serialNum>
+        <zoneType>{zone}</zoneType>{fields}</device></root>"""
+
+
+@pytest.fixture
+def player(moco):
+    """Isolate topology requests from device description reads."""
+    moco._uid = "P"
+    moco.zone_group_state.poll = Mock()
+    return moco
+
+
+@pytest.mark.parametrize(
+    "words, expected",
+    [
+        (
+            ("0x00008000", "0x30206772", "0x00037008"),
+            "is_home_theater_source supports_button_controls has_status_led "
+            "has_mute_led",
+        ),
+        (
+            (0, "0x07c38b12", "0x07414c8a"),
+            "supports_usb_ethernet supports_button_controls supports_voice "
+            "supports_ble "
+            "has_microphone supports_stereo_pair is_portable supports_self_trueplay "
+            "has_status_led is_wakeable",
+        ),
+        (
+            (0, "0x41108336", "0x05411814"),
+            "is_subwoofer supports_satellite has_status_led supports_ble",
+        ),
+        ((0, 0, 0x44), "supports_satellite can_be_surround"),
+        ((0, 0, 0x40), "supports_satellite"),
+        ((0x2000, 0, 0), "supports_earc supports_hdmi"),
+        ((0x4000, 0, 0), "supports_hdmi"),
+        (
+            (0x01010000, 0x04000000, 0x40B00220),
+            "supports_fixed_output supports_speaker_output has_microphone "
+            "supports_flex_surrounds supports_dolby_atmos supports_dual_mono "
+            "supports_height_channel_tuning supports_speaker_detection "
+            "supports_eq_balance",
+        ),
+        (("bad", -1, 0x100000000), ""),
+    ],
+)
+def test_capabilities(player, requests_mock, words, expected):
+    requests_mock.get(
+        player.base_url + "/xml/device_description.xml", text=description(words)
+    )
+    caps = player.capabilities
+    assert isinstance(caps, Capabilities)
+    assert {k for k, v in caps._asdict().items() if v} == set(expected.split())
+    assert player.is_soundbar == caps.is_home_theater_source
+    assert player.is_subwoofer == caps.is_subwoofer
+    assert player.capabilities is caps
+    assert requests_mock.call_count == 1
+
+
+def test_refresh(player, requests_mock):
+    """An explicit zero overrides model fallbacks. Play:3 uses zone type 7."""
+    requests_mock.get(
+        player.base_url + "/xml/device_description.xml",
+        [
+            {"text": description([], "Sonos Amp")},
+            {"text": description([0, 0, 0], "Sonos Amp", 7)},
+        ],
+    )
+    assert player.is_soundbar
+    assert player.capabilities.supports_sub_output
+    player.get_speaker_info(refresh=True)
+    assert not player.is_soundbar
+    assert not player.capabilities.supports_sub_output
+    assert player.capabilities.can_be_surround
+
+
+@pytest.mark.parametrize("feature2, amp", [(0, False), (0x200000, True)])
+def test_wired_output(player, requests_mock, feature2, amp):
+    requests_mock.get(
+        player.base_url + "/xml/device_description.xml",
+        text=description([0x04000000, feature2]),
+    )
+    player.renderingControl.GetEQ.return_value = {"CurrentValue": "80"}
+    assert player.sub_crossover == (80 if amp else None)
+    assert player.has_subwoofer is amp
+    assert not player.is_subwoofer
+
+
+def test_airplay_topology(player):
+    for field, expected in [
+        ('AirPlayEnabled="1"', True),
+        ('AirPlayEnabled="0"', False),
+        ("", None),
+    ]:
+        payload = f"""<ZoneGroups><ZoneGroup Coordinator="P" ID="P:1">
+        <ZoneGroupMember UUID="P"
+            Location="{player.base_url}/xml/device_description.xml"
+            {field}/></ZoneGroup></ZoneGroups>"""
+        player.zone_group_state.process_payload(
+            payload, source="event", source_ip=player.ip_address
+        )
+        assert player.is_airplay_capable is expected

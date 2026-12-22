@@ -21,6 +21,7 @@ from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import ConnectTimeout, ReadTimeout
 
 from . import config
+from . import capabilities as player_capabilities
 from .data_structures import (
     DidlMusicTrack,
     DidlObject,
@@ -265,6 +266,8 @@ class SoCo(_SocoSingletonBase):
         is_visible
         is_bridge
         is_coordinator
+        capabilities
+        is_airplay_capable
         is_soundbar
         is_satellite
         has_satellites
@@ -409,7 +412,8 @@ class SoCo(_SocoSingletonBase):
         self._has_satellites = False
         self._satellite_parent = None
         self._channel = None
-        self._is_soundbar = None
+        self._capabilities = None
+        self._airplay_enabled = None
         self._voice_config_state = None
         self._mic_enabled = None
         self._player_name = None
@@ -552,11 +556,37 @@ class SoCo(_SocoSingletonBase):
         return self._has_satellites
 
     @property
+    def capabilities(self) -> player_capabilities.Capabilities:
+        """Hardware features cached with :meth:`get_speaker_info`.
+
+        Call ``get_speaker_info(refresh=True)`` to refresh the description.
+        """
+        if not self.speaker_info:
+            self.get_speaker_info()
+        if self._capabilities is None:
+            return player_capabilities._parse_capabilities(
+                None, self.speaker_info.get("model_name")
+            )
+        return self._capabilities
+
+    @property
+    def is_airplay_capable(self):
+        """bool: Whether AirPlay is enabled in the topology, or None if absent."""
+        self.zone_group_state.poll(self)
+        if self._airplay_enabled is None:
+            return None
+        return self._airplay_enabled == "1"
+
+    @property
     def is_subwoofer(self):
-        """bool: Is this zone a subwoofer?"""
-        if self.channel == "SW":
-            return True
-        return False
+        """bool: Is this a Sub, including one without a channel assignment?"""
+        return self.channel == "SW" or self.capabilities.is_subwoofer
+
+    @property
+    def _has_amp_sub_output(self):
+        """Limit Amp controls to theater sources with a wired Sub output."""
+        caps = self.capabilities
+        return caps.is_home_theater_source and caps.supports_sub_output
 
     @property
     def has_subwoofer(self):
@@ -568,11 +598,7 @@ class SoCo(_SocoSingletonBase):
         Sonos Amp devices support a directly-connected 3rd party subwoofer
         connected over RCA. This property is always enabled for those devices.
         """
-        if not self.speaker_info:
-            self.get_speaker_info()
-
-        model_name = self.speaker_info["model_name"].lower()
-        if model_name.endswith("sonos amp"):
+        if self._has_amp_sub_output:
             return True
 
         self.zone_group_state.poll(self)
@@ -601,14 +627,7 @@ class SoCo(_SocoSingletonBase):
     @property
     def is_soundbar(self):
         """bool: Is this zone a soundbar (i.e. has night mode etc.)?"""
-        if self._is_soundbar is None:
-            if not self.speaker_info:
-                self.get_speaker_info()
-
-            model_name = self.speaker_info["model_name"].lower()
-            self._is_soundbar = any(model_name.endswith(s) for s in SOUNDBARS)
-
-        return self._is_soundbar
+        return self.capabilities.is_home_theater_source
 
     @property
     def is_arc_ultra_soundbar(self):
@@ -1192,8 +1211,7 @@ class SoCo(_SocoSingletonBase):
 
         Only supported on Amp devices.
         """
-        model_name = self.speaker_info["model_name"].lower()
-        if not model_name.endswith("sonos amp"):
+        if not self._has_amp_sub_output:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1208,8 +1226,7 @@ class SoCo(_SocoSingletonBase):
         :param frequency: Desired subwoofer crossover frequency in Hz
         :type frequency: int
         """
-        model_name = self.speaker_info["model_name"].lower()
-        if not model_name.endswith("sonos amp"):
+        if not self._has_amp_sub_output:
             message = "Subwoofer crossover not supported on this device."
             raise NotSupportedException(message)
 
@@ -2349,6 +2366,10 @@ class SoCo(_SocoSingletonBase):
                 "{urn:schemas-upnp-org:device-1-0}displayVersion"
             )
 
+            self._capabilities = player_capabilities._parse_capabilities(
+                device, self.speaker_info["model_name"]
+            )
+
             # no mac address - extract from serial number
             mac = self.speaker_info["serial_number"].split(":")[0]
             self.speaker_info["mac_address"] = mac
@@ -3448,19 +3469,7 @@ SOURCES = {
     r"^x-sonos-vli:.*,spotify:": MUSIC_SRC_SPOTIFY_CONNECT,
 }
 
-# Soundbar product names
-SOUNDBARS = (
-    "arc",
-    "arc sl",
-    "arc ultra",
-    "beam",
-    "beam ultra",
-    "playbase",
-    "playbar",
-    "ray",
-    "sonos amp",
-)
-
+SOUNDBARS = player_capabilities.SOUNDBARS
 ARC_ULTRA_PRODUCT_NAME = "arc ultra"
 BEAM_ULTRA_PRODUCT_NAME = "beam ultra"
 ULTRA_SOUNDBARS = (ARC_ULTRA_PRODUCT_NAME, BEAM_ULTRA_PRODUCT_NAME)

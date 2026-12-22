@@ -18,6 +18,7 @@ Submodules
 
    soco.alarms
    soco.cache
+   soco.capabilities
    soco.config
    soco.core
    soco.data_structures

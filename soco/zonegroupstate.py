@@ -80,6 +80,7 @@ POLLING_CACHE_TIMEOUT = 5
 NEVER_TIME = -1200.0
 
 ZGS_ATTRIB_MAPPING = {
+    "AirPlayEnabled": "_airplay_enabled",
     "BootSeq": "_boot_seqnum",
     "ChannelMapSet": "_channel_map",
     "HTSatChanMapSet": "_ht_sat_chan_map",
