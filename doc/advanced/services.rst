@@ -55,6 +55,14 @@ of ``(name, value)`` tuples. The out_args are returned as a dictionary, e.g.:
     {'CurrentTransportState': 'STOPPED', 'CurrentTransportStatus': 'OK',
      'CurrentSpeed': '1'}
 
+For example, :meth:`soco.SoCo.remove_subwoofer` calls
+``device.deviceProperties.RemoveHTSatellite`` for a home theater room.
+The action name comes from the speaker's service description.
+``Service.__getattr__`` creates a method that passes that name and the
+arguments to :meth:`soco.services.Service.send_command`. Use
+``device.deviceProperties.iter_actions()`` to inspect the argument names.
+When passing tuples, SoCo sends the supplied names as written.
+
 Events
 ------
 

@@ -1932,10 +1932,87 @@ class TestDeviceProperties:
             [("ChannelMapSet", ""), ("KeepGrouped", "0")]
         )
 
+    @pytest.mark.parametrize(
+        "theater,original,expected",
+        [
+            (False, "", "P:LF,RF;S:SW,SW"),
+            (False, "P:LF,LF;R:RF,RF", "P:LF,LF;R:RF,RF;S:SW,SW"),
+            (True, "", "P:LF,RF;S:SW"),
+            (True, "P:LF,RF;A:LR;B:RR", "P:LF,RF;A:LR;B:RR;S:SW"),
+        ],
+    )
+    def test_subwoofer_bond(self, moco, theater, original, expected):
+        """A round trip retains the other channels and targets the room primary."""
+        moco._uid = "P"
+        moco.speaker_info["model_name"] = "Sonos Beam" if theater else "Play:1"
+        moco.zone_group_state.poll = mock.Mock()
+        sub = mock.Mock(
+            uid="S",
+            household_id=moco.household_id,
+            channel=None,
+            is_satellite=False,
+            is_subwoofer=True,
+        )
+        attr = "_ht_sat_chan_map" if theater else "_channel_map"
+        setattr(moco, attr, original)
+        moco.add_subwoofer(sub)
+        service = moco.deviceProperties
+        add = service.AddHTSatellite if theater else service.AddBondedZones
+        argument = "HTSatChanMapSet" if theater else "ChannelMapSet"
+        add.assert_called_once_with([(argument, expected)])
+        setattr(moco, attr, expected)
+        assert moco.has_subwoofer
+        with pytest.raises(NotSupportedException):
+            moco.add_subwoofer(sub)
+        with pytest.raises(ValueError):
+            moco.remove_subwoofer(mock.Mock(uid="other"))
+        moco.remove_subwoofer(sub)
+        if theater:
+            service.RemoveHTSatellite.assert_called_once_with([("SatRoomUUID", "S")])
+        else:
+            service.RemoveBondedZones.assert_called_once_with(
+                [("ChannelMapSet", original), ("KeepGrouped", "0")]
+            )
+
+    @mock.patch("soco.core.requests")
+    def test_unpaired_subwoofer(self, requests, moco_zgs):
+        """The device flag works before the Sub has a channel assignment."""
+        requests.get.return_value.content = TestSoco.device_description.replace(
+            "0x00006172", "0x00106172"
+        )
+        assert moco_zgs.is_subwoofer
+        assert not moco_zgs.has_subwoofer
+
+    def test_reject_invalid_subwoofer_bonds(self, moco):
+        """Reject a secondary speaker, another household or an existing bond."""
+        moco._uid = "P"
+        moco.speaker_info["model_name"] = "Unknown"
+        moco.zone_group_state.poll = mock.Mock()
+        sub = mock.Mock(
+            uid="S",
+            household_id="other",
+            channel=None,
+            is_satellite=False,
+            is_subwoofer=True,
+        )
+        with pytest.raises(ValueError):
+            moco.add_subwoofer(sub)
+        sub.household_id = moco.household_id
+        sub.channel = "SW"
+        with pytest.raises(ValueError):
+            moco.add_subwoofer(sub)
+        sub.channel = None
+        moco._channel_map = "L:LF,LF;P:RF,RF"
+        with pytest.raises(NotSupportedException):
+            moco.add_subwoofer(sub)
+        moco.deviceProperties.AddBondedZones.assert_not_called()
+
     def test_add_satellite_speakers(self, moco):
         """Test add_satellite_speakers sends the correct ChannelMapSet."""
         moco._uid = "RINCON_000XXX1400"
         moco.speaker_info["model_name"] = "Sonos Beam"
+        moco.zone_group_state.poll = mock.Mock()
+        moco._ht_sat_chan_map = "RINCON_000XXX1400:LF,RF;SUB:SW"
         left_rear = mock.Mock()
         left_rear.uid = "RINCON_LEFT1400"
         right_rear = mock.Mock()
@@ -1943,9 +2020,11 @@ class TestDeviceProperties:
 
         moco.add_satellite_speakers(left_rear, right_rear)
 
-        expected_map = "RINCON_000XXX1400:LF,RF;RINCON_RIGHT1400:RR;RINCON_LEFT1400:LR"
+        expected_map = (
+            "RINCON_000XXX1400:LF,RF;RINCON_RIGHT1400:RR;RINCON_LEFT1400:LR;SUB:SW"
+        )
         moco.deviceProperties.AddHTSatellite.assert_called_once_with(
-            [("ChannelMapSet", expected_map)]
+            [("HTSatChanMapSet", expected_map)]
         )
 
     def test_add_satellite_speakers_not_soundbar(self, moco):
@@ -1955,35 +2034,20 @@ class TestDeviceProperties:
             moco.add_satellite_speakers(mock.Mock(), mock.Mock())
 
     def test_separate_satellite_speakers(self, moco):
-        """Test separate_satellite_speakers calls RemoveHTSatellite for each satellite."""
+        """Remove only this room's rears, leaving the Sub alone."""
         moco.speaker_info["model_name"] = "Sonos Beam"
         moco._uid = "RINCON_000XXX1400"
 
-        sat1 = mock.Mock()
-        sat1.uid = "RINCON_SAT1_1400"
-        sat1.is_satellite = True
-        sat2 = mock.Mock()
-        sat2.uid = "RINCON_SAT2_1400"
-        sat2.is_satellite = True
-        # Use pure Mock members so is_satellite doesn't trigger zone group polling
-        non_satellite = mock.Mock()
-        non_satellite.is_satellite = False
-
-        with mock.patch.object(
-            type(moco), "group", new_callable=mock.PropertyMock
-        ) as mock_group:
-            grp = mock.Mock()
-            grp.members = {non_satellite, sat1, sat2}
-            mock_group.return_value = grp
-            moco.separate_satellite_speakers()
-
-        calls = moco.deviceProperties.RemoveHTSatellite.call_args_list
-        assert len(calls) == 2
-        called_uids = {c.args[0][0][1] for c in calls}
-        assert called_uids == {"RINCON_SAT1_1400", "RINCON_SAT2_1400"}
+        moco.zone_group_state.poll = mock.Mock()
+        moco._ht_sat_chan_map = "RINCON_000XXX1400:LF,RF;R:RR;L:LR;S:SW"
+        moco.separate_satellite_speakers()
+        assert moco.deviceProperties.RemoveHTSatellite.call_args_list == [
+            mock.call([("SatRoomUUID", "R")]),
+            mock.call([("SatRoomUUID", "L")]),
+        ]
 
     def test_separate_satellite_speakers_not_soundbar(self, moco):
-        """Test separate_satellite_speakers raises NotSupportedException on non-soundbars."""
+        """Reject surround removal on a non-soundbar."""
         moco.speaker_info["model_name"] = "Play:1"
         with pytest.raises(NotSupportedException):
             moco.separate_satellite_speakers()
