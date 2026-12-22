@@ -3,6 +3,8 @@
 # These tests require pytest.
 
 
+import time
+
 import pytest
 
 from soco import SoCo
@@ -263,14 +265,17 @@ def test_build_command(service):
     }
 
 
-def test_send_command(service):
-    """Calling a command should result in a http request, unless the cache is
-    hit."""
+def _ok_response():
     response = mock.MagicMock()
     response.headers = {}
     response.status_code = 200
     response.text = DUMMY_VALID_RESPONSE
-    with mock.patch("requests.post", return_value=response) as fake_post:
+    return response
+
+
+def test_send_command(service):
+    """Sending a command should result in an http request."""
+    with mock.patch("requests.post", return_value=_ok_response()) as fake_post:
         result = service.send_command(
             "SetAVTransportURI",
             [
@@ -279,7 +284,6 @@ def test_send_command(service):
                 ("CurrentURIMetaData", ""),
                 ("Unicode", "μИⅠℂ☺ΔЄ💋"),
             ],
-            cache_timeout=2,
         )
         assert result == {"CurrentLEDState": "On", "Unicode": "μИⅠℂ☺ΔЄ💋"}
         fake_post.assert_called_once_with(
@@ -288,47 +292,55 @@ def test_send_command(service):
             data=DUMMY_VALID_ACTION.encode("utf-8"),
             timeout=20,
         )
-        # Now the cache should be primed, so try it again
-        fake_post.reset_mock()
-        result = service.send_command(
-            "SetAVTransportURI",
-            [
-                ("InstanceID", 0),
-                ("CurrentURI", "URI"),
-                ("CurrentURIMetaData", ""),
-                ("Unicode", "μИⅠℂ☺ΔЄ💋"),
-            ],
-            cache_timeout=0,
-        )
-        # The cache should be hit, so there should be no http request
-        assert not fake_post.called
-        # but this should not affefct a call with different params
-        fake_post.reset_mock()
-        result = service.send_command(
-            "SetAVTransportURI",
-            [
-                ("InstanceID", 1),
-                ("CurrentURI", "URI2"),
-                ("CurrentURIMetaData", "abcd"),
-                ("Unicode", "μИⅠℂ☺ΔЄ💋"),
-            ],
-        )
-        assert fake_post.called
-        # calling again after the time interval will avoid the cache
-        fake_post.reset_mock()
-        import time
 
-        time.sleep(2)
-        result = service.send_command(
-            "SetAVTransportURI",
-            [
-                ("InstanceID", 0),
-                ("CurrentURI", "URI"),
-                ("CurrentURIMetaData", ""),
-                ("Unicode", "μИⅠℂ☺ΔЄ💋"),
-            ],
+
+@pytest.mark.parametrize("action", ["GetMediaInfo", "Browse"])
+def test_send_command_caches_read_only_action(service, action):
+    """A read-only action is cached for cache_timeout seconds."""
+    args = [("InstanceID", 0)]
+    with mock.patch("requests.post", return_value=_ok_response()) as fake_post:
+        service.send_command(action, args, cache_timeout=2)
+        assert fake_post.call_count == 1
+        # The cache is primed, so the same call doesn't hit the network
+        result = service.send_command(action, args)
+        assert result == {"CurrentLEDState": "On", "Unicode": "μИⅠℂ☺ΔЄ💋"}
+        assert fake_post.call_count == 1
+        # but a call with different arguments does
+        service.send_command(action, [("InstanceID", 1)])
+        assert fake_post.call_count == 2
+        # and so does the same call once the cache entry has expired
+        with mock.patch("soco.cache.time", return_value=time.time() + 3):
+            service.send_command(action, args)
+        assert fake_post.call_count == 3
+
+
+def test_send_command_never_caches_other_actions(service):
+    """An action that may change state is always sent, even if a
+    cache_timeout is given or the cache has a default timeout."""
+    service.cache.default_timeout = 10
+    args = [("InstanceID", 0), ("Speed", 1)]
+    with mock.patch("requests.post", return_value=_ok_response()) as fake_post:
+        service.send_command("Play", args, cache_timeout=10)
+        service.send_command("Play", args, cache_timeout=10)
+        service.send_command("Play", args)
+        assert fake_post.call_count == 3
+
+
+def test_send_command_other_action_clears_cache(service):
+    """A successful state-changing action drops cached reads."""
+    get_args = [("InstanceID", 0), ("Channel", "Master")]
+    with mock.patch("requests.post", return_value=_ok_response()) as fake_post:
+        service.send_command("GetVolume", get_args, cache_timeout=10)
+        service.send_command("GetVolume", get_args)
+        assert fake_post.call_count == 1
+        service.send_command(
+            "SetVolume",
+            [("InstanceID", 0), ("Channel", "Master"), ("DesiredVolume", 5)],
         )
-        assert fake_post.called
+        assert fake_post.call_count == 2
+        # The cached volume is gone, so it is read again
+        service.send_command("GetVolume", get_args)
+        assert fake_post.call_count == 3
 
 
 def test_build_command_content_directory(content_directory_service):
