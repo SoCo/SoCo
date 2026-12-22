@@ -21,7 +21,7 @@ from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import ConnectTimeout, ReadTimeout
 
 from . import config
-from . import capabilities as player_capabilities
+from .capabilities import Capabilities
 from .data_structures import (
     DidlMusicTrack,
     DidlObject,
@@ -267,7 +267,6 @@ class SoCo(_SocoSingletonBase):
         is_bridge
         is_coordinator
         capabilities
-        is_airplay_capable
         is_soundbar
         is_satellite
         has_satellites
@@ -412,7 +411,7 @@ class SoCo(_SocoSingletonBase):
         self._has_satellites = False
         self._satellite_parent = None
         self._channel = None
-        self._capabilities = None
+        self._capabilities = Capabilities(self)
         self._airplay_enabled = None
         self._voice_config_state = None
         self._mic_enabled = None
@@ -556,26 +555,12 @@ class SoCo(_SocoSingletonBase):
         return self._has_satellites
 
     @property
-    def capabilities(self) -> player_capabilities.Capabilities:
-        """Hardware features cached with :meth:`get_speaker_info`.
+    def capabilities(self) -> Capabilities:
+        """Player features, including live AirPlay availability.
 
-        Call ``get_speaker_info(refresh=True)`` to refresh the description.
+        Hardware flags refresh with ``get_speaker_info(refresh=True)``.
         """
-        if not self.speaker_info:
-            self.get_speaker_info()
-        if self._capabilities is None:
-            return player_capabilities._parse_capabilities(
-                None, self.speaker_info.get("model_name")
-            )
         return self._capabilities
-
-    @property
-    def is_airplay_capable(self):
-        """bool: Whether AirPlay is enabled in the topology, or None if absent."""
-        self.zone_group_state.poll(self)
-        if self._airplay_enabled is None:
-            return None
-        return self._airplay_enabled == "1"
 
     @property
     def is_subwoofer(self):
@@ -626,7 +611,10 @@ class SoCo(_SocoSingletonBase):
 
     @property
     def is_soundbar(self):
-        """bool: Is this zone a soundbar (i.e. has night mode etc.)?"""
+        """bool: Is this a home theater source, including Amp for compatibility?
+
+        Use ``capabilities.is_soundbar`` to exclude amplifiers.
+        """
         return self.capabilities.is_home_theater_source
 
     @property
@@ -2366,9 +2354,7 @@ class SoCo(_SocoSingletonBase):
                 "{urn:schemas-upnp-org:device-1-0}displayVersion"
             )
 
-            self._capabilities = player_capabilities._parse_capabilities(
-                device, self.speaker_info["model_name"]
-            )
+            self._capabilities._update(device)
 
             # no mac address - extract from serial number
             mac = self.speaker_info["serial_number"].split(":")[0]
@@ -3469,7 +3455,6 @@ SOURCES = {
     r"^x-sonos-vli:.*,spotify:": MUSIC_SRC_SPOTIFY_CONNECT,
 }
 
-SOUNDBARS = player_capabilities.SOUNDBARS
 ARC_ULTRA_PRODUCT_NAME = "arc ultra"
 BEAM_ULTRA_PRODUCT_NAME = "beam ultra"
 ULTRA_SOUNDBARS = (ARC_ULTRA_PRODUCT_NAME, BEAM_ULTRA_PRODUCT_NAME)

@@ -1,110 +1,111 @@
-"""Hardware capabilities advertised in the Sonos device description."""
+# pylint: disable=protected-access
+"""Capabilities reported by a Sonos player."""
 
-from typing import NamedTuple
-
-# Legacy descriptions without feature2.
-SOUNDBARS = (
-    "arc",
-    "arc sl",
-    "arc ultra",
-    "beam",
-    "beam sl",
-    "beam ultra",
-    "playbase",
-    "playbar",
-    "ray",
-    "sonos amp",
-)
-
-
-class Capabilities(NamedTuple):
-    """Immutable hardware snapshot available through :attr:`soco.SoCo.capabilities`.
-
-    Pairing also depends on the other player and room configuration.
-    Voice configuration, microphone state and Trueplay tuning are separate.
-    """
-
-    supports_hdmi: bool
-    supports_earc: bool
-    supports_fixed_output: bool
-    supports_speaker_output: bool
-    supports_sub_output: bool
-    supports_usb_ethernet: bool
-    supports_button_controls: bool
-    is_subwoofer: bool
-    is_home_theater_source: bool
-    supports_voice: bool
-    supports_ble: bool
-    has_microphone: bool
-    supports_stereo_pair: bool
-    supports_satellite: bool
-    can_be_surround: bool
-    supports_eq_balance: bool
-    is_portable: bool
-    supports_speaker_detection: bool
-    supports_self_trueplay: bool
-    has_status_led: bool
-    has_mute_led: bool
-    supports_height_channel_tuning: bool
-    supports_dual_mono: bool
-    supports_dolby_atmos: bool
-    is_wakeable: bool
-    supports_flex_surrounds: bool
+from typing import Optional
 
 
 def _word(device, name):
-    """Read a decimal or hexadecimal word and distinguish absence from zero."""
-    if device is None:
-        return None
+    """Read an unsigned feature word, treating missing flags as unsupported."""
     value = device.findtext("{urn:schemas-upnp-org:device-1-0}" + name)
-    if value:
-        try:
-            result = int(value, 0)
-            if 0 <= result <= 0xFFFFFFFF:
-                return result
-        except ValueError:
-            pass
-    return None
+    try:
+        result = int(value or "0", 0)
+    except ValueError:
+        return 0
+    return result if 0 <= result <= 0xFFFFFFFF else 0
 
 
-def _parse_capabilities(device, model_name):
-    """Decode the controller's device flags, retaining legacy model fallbacks."""
-    f1 = _word(device, "feature1")
-    f2 = _word(device, "feature2")
-    f3 = _word(device, "feature3") or 0
-    zone_type = _word(device, "zoneType")
-    model = (model_name or "").lower()
-    # Keep missing words distinct from explicit zero values.
-    sub_output = model.endswith("sonos amp") if f1 is None else bool(f1 & (1 << 26))
-    theater = model.endswith(SOUNDBARS) if f2 is None else bool(f2 & (1 << 21))
-    f1 = f1 or 0
-    f2 = f2 or 0
-    is_sub = bool(f2 & (1 << 20))
-    return Capabilities(
-        supports_hdmi=bool(f1 & 0x6000),
-        supports_earc=bool(f1 & (1 << 13)),
-        supports_fixed_output=bool(f1 & (1 << 16)),
-        supports_speaker_output=bool(f1 & (1 << 24)),
-        supports_sub_output=sub_output,
-        supports_usb_ethernet=bool(f2 & (1 << 11)),
-        supports_button_controls=bool(f2 & 0x15000),
-        is_subwoofer=is_sub,
-        is_home_theater_source=theater,
-        supports_voice=bool(f2 & (1 << 23)),
-        supports_ble=bool(f2 & (1 << 24)),
-        has_microphone=bool(f2 & (1 << 26)),
-        supports_stereo_pair=bool(f3 & (1 << 1)),
-        supports_satellite=bool(f3 & 0x44),
-        can_be_surround=bool(zone_type == 7 or (not is_sub and f3 & (1 << 2))),
-        supports_eq_balance=bool(f3 & (1 << 5)),
-        is_portable=bool(f3 & (1 << 7)),
-        supports_speaker_detection=bool(f3 & (1 << 9)),
-        supports_self_trueplay=bool(f3 & (1 << 10)),
-        has_status_led=bool(f3 & (1 << 16)),
-        has_mute_led=bool(f3 & (1 << 17)),
-        supports_height_channel_tuning=bool(f3 & (1 << 20)),
-        supports_dual_mono=bool(f3 & (1 << 21)),
-        supports_dolby_atmos=bool(f3 & (1 << 23)),
-        is_wakeable=bool(f3 & (1 << 25)),
-        supports_flex_surrounds=bool(f3 & (1 << 30)),
+def _flag(word, mask, description):
+    """Read-only property set when any bit in the mask is present."""
+
+    def enabled(self) -> bool:
+        return bool(self._features.get(word, 0) & mask)
+
+    return property(enabled, doc=description)
+
+
+class Capabilities:
+    """Read-only view of a player's hardware and topology capabilities.
+
+    Access through :attr:`soco.SoCo.capabilities`. Hardware flags share the
+    device description cache. AirPlay follows the current group topology.
+    """
+
+    def __init__(self, player):
+        self._player = player
+        self._words = None
+
+    def _update(self, device):
+        """Replace all words together when the device description is refreshed."""
+        self._words = {
+            key: _word(device, key)
+            for key in ("feature1", "feature2", "feature3", "zoneType")
+        }
+
+    @property
+    def _features(self):
+        if self._words is None:
+            self._player.get_speaker_info()
+        return self._words or {}
+
+    supports_hdmi = _flag("feature1", 0x6000, "HDMI input, including ARC and eARC.")
+    supports_earc = _flag("feature1", 1 << 13, "Enhanced Audio Return Channel.")
+    supports_fixed_output = _flag("feature1", 1 << 16, "Fixed volume output.")
+    supports_speaker_output = _flag("feature1", 1 << 24, "Amplified speaker output.")
+    supports_sub_output = _flag("feature1", 1 << 26, "Wired subwoofer output.")
+    supports_usb_ethernet = _flag("feature2", 1 << 11, "USB Ethernet adapter support.")
+    supports_button_controls = _flag("feature2", 0x15000, "Physical button controls.")
+    is_subwoofer = _flag("feature2", 1 << 20, "The player is a Sonos Sub.")
+    is_home_theater_source = _flag(
+        "feature2",
+        1 << 21,
+        "The player can act as a home theater source, including Amp.",
     )
+    supports_voice = _flag(
+        "feature2", 1 << 23, "Voice services, regardless of configuration."
+    )
+    supports_ble = _flag(
+        "feature2", 1 << 24, "Bluetooth Low Energy, independent of audio streaming."
+    )
+    has_microphone = _flag(
+        "feature2", 1 << 26, "A built-in microphone, regardless of its current state."
+    )
+    supports_stereo_pair = _flag(
+        "feature3", 1 << 1, "Stereo pairing with a compatible player."
+    )
+    supports_satellite = _flag(
+        "feature3", 0x44, "Satellite operation, including a Sub."
+    )
+    supports_eq_balance = _flag("feature3", 1 << 5, "Left/right EQ balance.")
+    is_portable = _flag("feature3", 1 << 7, "Portable operation.")
+    supports_speaker_detection = _flag("feature3", 1 << 9, "Speaker detection.")
+    supports_self_trueplay = _flag("feature3", 1 << 10, "Self Trueplay tuning.")
+    has_status_led = _flag("feature3", 1 << 16, "A status LED.")
+    has_mute_led = _flag("feature3", 1 << 17, "A mute LED.")
+    supports_height_channel_tuning = _flag(
+        "feature3", 1 << 20, "Height channel adjustment."
+    )
+    supports_dual_mono = _flag("feature3", 1 << 21, "Dual mono output.")
+    supports_dolby_atmos = _flag("feature3", 1 << 23, "Dolby Atmos playback.")
+    is_wakeable = _flag("feature3", 1 << 25, "Wake support.")
+    supports_flex_surrounds = _flag(
+        "feature3", 1 << 30, "Flexible surround configurations on a primary player."
+    )
+
+    @property
+    def can_be_surround(self) -> bool:
+        """Whether this player can be a rear speaker, including Play:3 (zone 7)."""
+        return self._features.get("zoneType") == 7 or (
+            not self.is_subwoofer and bool(self._features.get("feature3", 0) & (1 << 2))
+        )
+
+    @property
+    def is_soundbar(self) -> bool:
+        """A physical soundbar, excluding home theater amplifiers."""
+        return self.is_home_theater_source and not self.supports_speaker_output
+
+    @property
+    def is_airplay_capable(self) -> Optional[bool]:
+        """Current AirPlay availability, or None if absent from the topology."""
+        self._player.zone_group_state.poll(self._player)
+        value = self._player._airplay_enabled
+        return None if value is None else value == "1"

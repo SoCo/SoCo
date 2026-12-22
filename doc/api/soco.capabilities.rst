@@ -8,6 +8,8 @@ until you call ``player.get_speaker_info(refresh=True)``.
 .. code-block:: python
 
     caps = player.capabilities
+    if caps.is_airplay_capable:
+        print("AirPlay enabled")
     if caps.supports_stereo_pair:
         print("Stereo pairing available")
     if caps.supports_voice:
@@ -23,10 +25,14 @@ player can restrict which combinations work. In particular,
   cannot be inferred from this flag.
 * ``supports_self_trueplay`` describes self-tuning. Use ``player.trueplay``
   to check the tuning state.
-* ``player.is_airplay_capable`` follows the current AirPlay topology flag.
+* ``caps.is_home_theater_source`` includes Amp, as does the existing
+  ``player.is_soundbar`` property. Use ``caps.is_soundbar`` for soundbars only.
+* ``caps.is_airplay_capable`` reads the current AirPlay topology flag and
+  returns ``None`` if the player omits it. It can trigger a topology request
+  independently of the device description.
 
-Missing flags default to false. For older descriptions that omit a feature
-word, SoCo retains model-name detection for home theater and Amp controls.
+Missing hardware flags default to false. A reference to ``caps`` stays
+current across description refreshes and topology updates.
 
 .. automodule:: soco.capabilities
     :members:
