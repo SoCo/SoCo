@@ -45,6 +45,7 @@ class MusicServiceBrowseItem:
         mime_type="",
         layout=None,
         raw=None,
+        album_art_uri_template="",
     ):
         self.item_id = item_id
         self.title = title
@@ -58,6 +59,7 @@ class MusicServiceBrowseItem:
         self.track_number = track_number
         self.summary = summary
         self.album_art_uri = album_art_uri
+        self.album_art_uri_template = album_art_uri_template or album_art_uri
         self.source_transport = source_transport
         self.section = section
         self.display_type = display_type
@@ -203,6 +205,7 @@ def _legacy_item(record, source_transport="smapi"):
         track_number=track_number,
         summary=str(record.get("summary", "")),
         album_art_uri=_artwork_uri(record),
+        album_art_uri_template=_artwork_uri(record, template=True),
         source_transport=source_transport,
         display_type=str(record.get("displayType", "")),
         can_play=_explicit_bool(record.get("canPlay")),

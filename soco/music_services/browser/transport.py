@@ -539,7 +539,7 @@ class _ConfiguredSmapiClient:
             record["album_art_uri"] = _artwork_uri(record)
             records.append(record)
         return {
-            "index": index,
+            "index": int(_child_text(result, "index", str(index))),
             "count": int(_child_text(result, "count", str(len(records)))),
             "total": int(_child_text(result, "total", str(len(records)))),
             "items": records,

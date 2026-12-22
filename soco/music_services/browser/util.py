@@ -101,17 +101,22 @@ def _explicit_from_tags(tags):
     return None
 
 
-def _artwork_uri(record):
-    """Resolve the artwork shapes used by legacy SMAPI and content JSON."""
+def _artwork_uri(record, *, template=False):
+    """Resolve legacy/modern artwork shapes, optionally preserving URI tokens."""
     record = _as_mapping(record)
     if not record:
         return ""
 
-    for key in ("album_art_uri", "albumArtURI", "albumArtUri", "imageUrl", "logo"):
+    keys = ("albumArtURI", "albumArtUri", "imageUrl", "logo")
+    if not template:
+        keys = ("album_art_uri",) + keys
+    for key in keys:
         value = _as_string(record.get(key))
         if value:
             return (
-                value.replace("${width}", "400")
+                value
+                if template
+                else value.replace("${width}", "400")
                 .replace("${height}", "400")
                 .replace("${ratio}", "1x1")
             )
@@ -124,10 +129,10 @@ def _artwork_uri(record):
         "track",
         "album",
     ):
-        value = _artwork_uri(record.get(key))
+        value = _artwork_uri(record.get(key), template=template)
         if value:
             return value
-    return ""
+    return _as_string(record.get("album_art_uri")) if template else ""
 
 
 def _legacy_item_kind(provider_kind, record):

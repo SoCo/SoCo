@@ -171,6 +171,7 @@ def _content_item(item, section=""):
         track_number=record.get("trackNumber"),
         summary=record.get("summary", ""),
         album_art_uri=_artwork_uri(record),
+        album_art_uri_template=_artwork_uri(record, template=True),
         source_transport="content",
         section=section,
         display_type=item.get("displayType", ""),

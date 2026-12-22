@@ -512,8 +512,17 @@ def test_manifest_root_returns_sections_and_embedded_items(monkeypatch):
     assert len(root.sections) == 1
     assert root.sections[0].section_id == "library"
     assert root.sections[0].items[0].item_id == "album:1"
-    assert root.sections[0].items[0].album_art_uri == "https://img/400/400/1x1"
+    preview = root.sections[0].items[0]
+    assert preview.album_art_uri == "https://img/400/400/1x1"
+    assert preview.album_art_uri_template == "https://img/${width}/${height}/${ratio}"
+    assert library.album_art_uri_template == preview.album_art_uri_template
+    pmap = parse_presentation_map(PMAP_XML)
+    assert pmap.artwork_uri(preview, 40) == "https://img/40/40/40x40"
+    assert pmap.artwork_uri(library, 200) == "https://img/200/200/200x200"
     assert subpage.transport == "smapi"
+    assert subpage.items[0].album_art_uri == "https://img/400/400"
+    assert subpage.items[0].album_art_uri_template == "https://img/${width}/${height}"
+    assert pmap.artwork_uri(subpage.items[0], 40) == "https://img/40/40"
     assert subpage.items[0].item_id == "library"
     assert len(subpage.items) == 2
     _soap_url, soap_request = session.post_calls[0]
@@ -2799,3 +2808,43 @@ def test_same_variant_distinct_search_routes_have_independent_indexes(monkeypatc
         envelope = XML.fromstring(request["data"])
         assert _children(envelope, "id")[0].text == mapped_id
         assert _children(envelope, "index")[0].text == str(expected_index)
+
+
+def test_artwork_template_without_size_map():
+    pmap = browser.PresentationMap()
+    assert pmap.artwork_uri("https://img/${width}/${height}", 60) == (
+        "https://img/60/60"
+    )
+    assert pmap.artwork_uri("https://img/${width}/${ratio}", 60) == (
+        "https://img/60/${ratio}"
+    )
+    assert pmap.artwork_uri("https://img/static.png", 60) == ("https://img/static.png")
+
+
+def test_presentation_map_resolves_background_color():
+    payload = PMAP_XML.replace(
+        b"<DisplayMode>GRID</DisplayMode>",
+        b"<DisplayMode>GRID</DisplayMode><backgroundColor>#123456</backgroundColor>",
+    )
+    pmap = parse_presentation_map(payload)
+    assert pmap.layout_for("GridView")["background_color"] == "#123456"
+    assert pmap.to_dict()["display_types"]["GridView"]["background_color"] == "#123456"
+
+
+def test_search_preserves_provider_returned_index(monkeypatch):
+    response = SEARCH_RESPONSE.replace(
+        b"<count>1</count><total>1</total>",
+        b"<index>4</index><count>1</count><total>8</total>",
+    )
+    session = FakeSession(post_responses=[FakeResponse(content=response)])
+    monkeypatch.setattr(browser, "MusicService", lambda *_a, **_kw: FakeService())
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    result = music_browser.search("tracks", "hello", index=5)
+
+    assert result.variant_pages[0]["index"] == 4
+    assert result.index == 4
+    envelope = XML.fromstring(session.post_calls[0][1]["data"])
+    assert _children(envelope, "index")[0].text == "5"

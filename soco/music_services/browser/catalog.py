@@ -306,24 +306,26 @@ class PresentationMap:
         return variants
 
     def artwork_uri(self, uri, size=400):
-        """Apply the presentation map's artwork size substitution to a URI."""
+        """Resolve an artwork URI template or browse item for the requested size."""
+        if not isinstance(uri, str):
+            uri = getattr(uri, "album_art_uri_template", "")
         if not uri:
             return ""
         substitution = self.artwork_size_map.get(size)
         if substitution is None and self.artwork_size_map:
             nearest = min(self.artwork_size_map, key=lambda value: abs(value - size))
             substitution = self.artwork_size_map[nearest]
-        if not substitution:
-            return uri
-        return (
-            str(uri)
-            .replace("$" + "{width}", str(size))
+        uri = (
+            uri.replace("$" + "{width}", str(size))
             .replace("$" + "{height}", str(size))
-            .replace("$" + "{ratio}", substitution)
             .replace("{width}", str(size))
             .replace("{height}", str(size))
-            .replace("{ratio}", substitution)
         )
+        if substitution:
+            uri = uri.replace("$" + "{ratio}", substitution).replace(
+                "{ratio}", substitution
+            )
+        return uri
 
     def to_dict(self, string_tables=None, lang="en-US"):
         """Return a JSON-serializable view of the presentation map."""
@@ -643,7 +645,8 @@ def _parse_display_node(node):
             "PRIMARY",
             "SECONDARY",
         ):
-            parsed[name.lower()] = (child.text or "").strip()
+            key = "background_color" if name == "backgroundColor" else name.lower()
+            parsed[key] = (child.text or "").strip()
     return parsed
 
 

@@ -721,6 +721,9 @@ class MusicServiceBrowser:
                 kind="mediaCollection",
                 item_type="section",
                 album_art_uri=embedded[0].album_art_uri if embedded else "",
+                album_art_uri_template=(
+                    embedded[0].album_art_uri_template if embedded else ""
+                ),
                 source_transport="content-section",
                 display_type=view.get("displayType", ""),
                 can_play=can_play,
@@ -933,7 +936,7 @@ class MusicServiceBrowser:
             )
         result = MusicServiceBrowseResult(
             merged_items,
-            index=index,
+            index=variant_pages[0]["index"] if len(variant_pages) == 1 else index,
             total=total,
             transport="smapi",
             requested_id=category,
