@@ -362,6 +362,22 @@ def test_ms_playlist_search(helpers):
     )
 
 
+def test_ms_item_repr_is_text():
+    item = MSTrack(
+        title="Caf\u00e9 title",
+        item_id="i",
+        parent_id="p",
+        extended_id="e",
+        uri="http://a",
+        description="d",
+        service_id=1,
+    )
+    assert repr(item) == f"<MSTrack 'Caf? title' at {hex(id(item))}>"
+    assert str(item) == repr(item)
+    item.content["title"] = None
+    assert repr(item).startswith("<MSTrack '{'")
+
+
 def test_deprecation_warning_on_import(monkeypatch):
     """Test that importing the module issues a deprecation warning."""
     # Import a fresh copy of the module, and restore the original module (in

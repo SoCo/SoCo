@@ -2056,7 +2056,11 @@ class TestDeviceProperties:
         )
 
     def test_add_satellite_speakers(self, moco):
-        """Test add_satellite_speakers sends the correct ChannelMapSet."""
+        """Test add_satellite_speakers sends the correct HTSatChanMapSet.
+
+        AddHTSatellite's argument is HTSatChanMapSet in the DeviceProperties
+        service description. ChannelMapSet belongs to AddBondedZones.
+        """
         moco._uid = "RINCON_000XXX1400"
         moco._is_soundbar = True
         left_rear = mock.Mock()
@@ -2068,7 +2072,7 @@ class TestDeviceProperties:
 
         expected_map = "RINCON_000XXX1400:LF,RF;RINCON_RIGHT1400:RR;RINCON_LEFT1400:LR"
         moco.deviceProperties.AddHTSatellite.assert_called_once_with(
-            [("ChannelMapSet", expected_map)]
+            [("HTSatChanMapSet", expected_map)]
         )
 
     def test_add_satellite_speakers_not_soundbar(self, moco):
