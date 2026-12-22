@@ -6,12 +6,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from soco.exceptions import MusicServiceAuthException, MusicServiceException
+from soco.exceptions import (
+    MusicServiceAuthException,
+    MusicServiceDisabledException,
+    MusicServiceException,
+)
 from soco.music_services import browser
 from soco.music_services.browser import (
     ConfiguredMusicServiceAccount,
     MusicServiceBrowseItem,
     MusicServiceBrowser,
+    is_disabled_service,
 )
 from soco.music_services.browser.catalog import (
     parse_presentation_map,
@@ -241,6 +246,66 @@ def test_non_anonymous_service_requires_account_or_provider(monkeypatch):
         MusicServiceAuthException, match="account=.*credential_provider"
     ):
         MusicServiceBrowser("Example", device=FakeDevice(), session=FakeSession())
+
+
+@pytest.mark.parametrize(
+    ("uri", "secure_uri", "disabled"),
+    [
+        (
+            "https://reaper.ws.sonos.com/smapi",
+            "https://reaper.ws.sonos.com/smapi",
+            True,
+        ),
+        (
+            "HTTPS://REAPER.WS.SONOS.COM:443/smapi",
+            "https://reaper.ws.sonos.com/smapi",
+            True,
+        ),
+        (
+            "http://reaper.ws.sonos.com/smapi",
+            "https://reaper.ws.sonos.com/smapi",
+            False,
+        ),
+        ("https://reaper.ws.sonos.com/smapi", "https://example.invalid/smapi", False),
+        (
+            "https://reaper.ws.sonos.com.evil.invalid/smapi",
+            "https://reaper.ws.sonos.com/smapi",
+            False,
+        ),
+        (
+            "https://reaper.ws.sonos.com/smapi?x=1",
+            "https://reaper.ws.sonos.com/smapi",
+            False,
+        ),
+        (
+            "https://reaper.ws.sonos.com/smapi/other",
+            "https://reaper.ws.sonos.com/smapi",
+            False,
+        ),
+        (None, "https://reaper.ws.sonos.com/smapi", False),
+    ],
+)
+def test_disabled_service_requires_exact_reaper_pair(uri, secure_uri, disabled):
+    assert is_disabled_service(uri, secure_uri) is disabled
+
+
+def test_disabled_service_never_initializes_provider(monkeypatch):
+    service = FakeService()
+    service.uri = service.secure_uri = "https://reaper.ws.sonos.com/smapi"
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    session = FakeSession()
+
+    def fail_provider(**kwargs):
+        pytest.fail("Must not request account credentials for a disabled service")
+
+    with pytest.raises(MusicServiceDisabledException, match="no longer available"):
+        MusicServiceBrowser(
+            "Example",
+            device=FakeDevice(),
+            session=session,
+            credential_provider=fail_provider,
+        )
+    assert session.get_calls == session.post_calls == []
 
 
 def test_content_item_prefers_track_and_reads_content_type():

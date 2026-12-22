@@ -29,13 +29,18 @@ configured account rather than guessing which one to use.
 
 import json
 import logging
+import re
 import uuid
 from collections.abc import Mapping
 
 import requests
 
 from ... import discovery
-from ...exceptions import MusicServiceAuthException, MusicServiceException
+from ...exceptions import (
+    MusicServiceAuthException,
+    MusicServiceDisabledException,
+    MusicServiceException,
+)
 from ..music_service import MusicService
 from .catalog import (
     _fetch_presentation_map,
@@ -85,6 +90,19 @@ _CLASSIC_CATEGORY_ALIASES = {
     "people": "people",
     "user": "people",
 }
+
+
+def is_disabled_service(uri, secure_uri):
+    """Infer retirement only from the exact Reaper URI pair in a local descriptor.
+
+    This is not the Sonos cloud ServiceConfiguration.disabled field. A missing
+    or different endpoint and a provider failure are not retirement evidence.
+    """
+    endpoint = r"(?i:https://reaper\.ws\.sonos\.com(?::443)?)/smapi"
+    return all(
+        isinstance(url, str) and re.fullmatch(endpoint, url)
+        for url in (uri, secure_uri)
+    )
 
 
 def _classic_category_key(mapped_id):
@@ -140,6 +158,10 @@ class MusicServiceBrowser:
     ):
         self.device = device or discovery.any_soco()
         self.music_service = MusicService(service_name, device=self.device)
+        if is_disabled_service(self.music_service.uri, self.music_service.secure_uri):
+            raise MusicServiceDisabledException(
+                "This service is no longer available. Please remove it from your Sonos app."
+            )
         self.session = session or requests.Session()
         self.credential_provider = credential_provider
         self.account = account or self._single_configured_account()
