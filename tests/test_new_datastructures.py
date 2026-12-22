@@ -590,3 +590,11 @@ def test_list_of_music_info_items_legacy_metadata_access():
         assert result["search_type"] == "tracks"
     with pytest.warns(UserWarning):
         assert result["item_list"] == ["a", "b"]
+
+
+def test_from_didl_string_import_locations():
+    """from_didl_string lives in data_structures, and the old
+    data_structures_entry import still gives the same function."""
+    from soco import data_structures_entry
+
+    assert data_structures_entry.from_didl_string is data_structures.from_didl_string
