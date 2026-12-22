@@ -2221,6 +2221,26 @@ def test_get_scroll_indices_rejects_malformed_text_pairs(monkeypatch):
         music_browser.get_scroll_indices("albums")
 
 
+def test_get_scroll_indices_distinguishes_empty_and_missing_result(monkeypatch):
+    service = FakeService()
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    empty = SCROLL_INDICES_TEXT.replace(b"A,0,B,10,C,10", b"")
+    missing = empty.replace(b"<getScrollIndicesResult></getScrollIndicesResult>", b"")
+    session = FakeSession(
+        post_responses=[FakeResponse(content=empty), FakeResponse(content=missing)]
+    )
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    assert music_browser.get_scroll_indices("albums") == {
+        "total": None,
+        "indices": [],
+    }
+    with pytest.raises(MusicServiceException, match="did not contain a result"):
+        music_browser.get_scroll_indices("albums")
+
+
 def test_get_scroll_indices_respects_explicit_capability(monkeypatch):
     session = FakeSession()
     service = FakeService()

@@ -682,7 +682,11 @@ class _ConfiguredSmapiClient:
                 raise MusicServiceAuthException(str(fault)) from fault
             raise fault.as_music_service_exception() from fault
         results = _children(root, "getScrollIndicesResult")
-        result = results[0] if results else root
+        if not results:
+            raise MusicServiceException(
+                "getScrollIndices response did not contain a result"
+            )
+        result = results[0]
         entries = []
         total = None
         for child in result:
