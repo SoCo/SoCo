@@ -547,16 +547,37 @@ class SoCo(_SocoSingletonBase):
         return self._capabilities
 
     @property
-    @deprecated("0.34", "capabilities.is_subwoofer", alternative_not_referable=True)
     def is_subwoofer(self):
-        """bool: Is this player a Sub?"""
-        return self.capabilities.is_subwoofer
+        """bool: Is this zone a subwoofer?"""
+        if self.channel == "SW":
+            return True
+        return False
 
     @property
-    @deprecated("0.34", "capabilities.has_subwoofer", alternative_not_referable=True)
     def has_subwoofer(self):
-        """bool: Does this room support Sub controls?"""
-        return self.capabilities.has_subwoofer
+        """bool: Is this zone configured with a subwoofer?
+
+        Only provides reliable results when called on the soundbar
+        or subwoofer devices if configured in a home theater setup.
+
+        Sonos Amp devices support a directly-connected 3rd party subwoofer
+        connected over RCA. This property is always enabled for those devices.
+        """
+        if not self.speaker_info:
+            self.get_speaker_info()
+
+        model_name = self.speaker_info["model_name"].lower()
+        if model_name.endswith("sonos amp"):
+            return True
+
+        self.zone_group_state.poll(self)
+        channel_map = self._channel_map or self._ht_sat_chan_map
+        if not channel_map:
+            return False
+
+        if ":SW" in channel_map:  # pylint: disable=E1135
+            return True
+        return False
 
     @property
     def channel(self):
@@ -1158,7 +1179,8 @@ class SoCo(_SocoSingletonBase):
 
         Only supported on Amp devices.
         """
-        if not self.capabilities.supports_sub_crossover:
+        model_name = self.speaker_info["model_name"].lower()
+        if not model_name.endswith("sonos amp"):
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1173,7 +1195,8 @@ class SoCo(_SocoSingletonBase):
         :param frequency: Desired subwoofer crossover frequency in Hz
         :type frequency: int
         """
-        if not self.capabilities.supports_sub_crossover:
+        model_name = self.speaker_info["model_name"].lower()
+        if not model_name.endswith("sonos amp"):
             message = "Subwoofer crossover not supported on this device."
             raise NotSupportedException(message)
 
@@ -1196,7 +1219,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.capabilities.has_subwoofer:
+        if not self.has_subwoofer:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1211,7 +1234,7 @@ class SoCo(_SocoSingletonBase):
         :param enable: Enable or disable the subwoofer
         :type enable: bool
         """
-        if not self.capabilities.has_subwoofer:
+        if not self.has_subwoofer:
             message = "This group does not have a subwoofer"
             raise NotSupportedException(message)
 
@@ -1229,7 +1252,7 @@ class SoCo(_SocoSingletonBase):
 
         Returns the current value or None if not supported.
         """
-        if not self.capabilities.has_subwoofer:
+        if not self.has_subwoofer:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1244,7 +1267,7 @@ class SoCo(_SocoSingletonBase):
         :param level: Desired subwoofer gain level (-15 to 15)
         :type level: int
         """
-        if not self.capabilities.has_subwoofer:
+        if not self.has_subwoofer:
             raise NotSupportedException("This group does not have a subwoofer")
 
         if not -15 <= level <= 15:

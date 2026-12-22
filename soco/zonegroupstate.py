@@ -106,19 +106,6 @@ ZGS_TRANSFORM = LXML.XSLT(LXML.fromstring(ZGS_XSLT))  # pylint:disable=I1101
 _LOG = logging.getLogger(__name__)
 
 
-SUB_CHANNELS = ("SW", "SW,SW")
-
-
-def parse_channel_map(channel_map):
-    """Return the channel assignment for each player, preserving wire order."""
-    channels = {}
-    for entry in (channel_map or "").split(";"):
-        uid, _, role = entry.partition(":")
-        if uid and role:
-            channels[uid] = role
-    return channels
-
-
 class ZoneGroupState:
     """Handles processing and caching of ZoneGroupState payloads.
 
@@ -424,10 +411,12 @@ class ZoneGroupState:
         #   RINCON_001XXX1400:LF,LF;RINCON_002XXX1400:RF,RF
         # Example HTSatChanMapSet (home theater) contents:
         #   RINCON_001XXX1400:LF,RF;RINCON_002XXX1400:LR;RINCON_003XXX1400:RR
-        # A player can lose its assignment between topology updates.
-        zone._channel = parse_channel_map(zone._ht_sat_chan_map).get(
-            zone._uid
-        ) or parse_channel_map(zone._channel_map).get(zone._uid)
+        for channel_map in list(
+            filter(None, [zone._channel_map, zone._ht_sat_chan_map])
+        ):
+            for channel in channel_map.split(";"):
+                if channel.startswith(zone._uid):
+                    zone._channel = channel.split(":")[-1]
 
         # Add the zone to the set of all members, and to the set
         # of visible members if appropriate

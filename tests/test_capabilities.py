@@ -7,7 +7,7 @@ import pytest
 from soco.capabilities import Capabilities
 
 
-def description(words, name="Unknown", zone=0):
+def description(words, name="Unknown"):
     """Make a minimal device description, omitting unavailable words."""
     fields = "".join(
         f"<feature{i}>{word}</feature{i}>"
@@ -16,7 +16,7 @@ def description(words, name="Unknown", zone=0):
     )
     return f"""<root xmlns="urn:schemas-upnp-org:device-1-0">
         <device><modelName>{name}</modelName><serialNum>test</serialNum>
-        <zoneType>{zone}</zoneType>{fields}</device></root>"""
+        {fields}</device></root>"""
 
 
 @pytest.fixture
@@ -42,12 +42,6 @@ def player(moco):
             "has_microphone supports_stereo_pair is_portable supports_self_trueplay "
             "has_status_led is_wakeable",
         ),
-        (
-            (0, "0x41108336", "0x05411814"),
-            "is_subwoofer supports_satellite has_status_led supports_ble",
-        ),
-        ((0, 0, 0x44), "supports_satellite can_be_surround"),
-        ((0, 0, 0x40), "supports_satellite"),
         ((0x2000, 0, 0), "supports_earc supports_hdmi"),
         ((0x4000, 0, 0), "supports_hdmi"),
         (
@@ -80,34 +74,21 @@ def test_capabilities(player, requests_mock, words, expected):
 
 
 def test_refresh(player, requests_mock):
-    """Refresh a retained view and exercise the Play:3 zone type exception."""
+    """Refresh the hardware flags on a retained view."""
     requests_mock.get(
         player.base_url + "/xml/device_description.xml",
         [
-            {"text": description([0x05004001, 0x11218772], "Unknown")},
-            {"text": description([0, 0, 0], "Sonos Amp", 7)},
+            {"text": description([0x01004001, 0x11218772], "Unknown")},
+            {"text": description([0, 0, 0], "Sonos Amp")},
         ],
     )
     caps = player.capabilities
     assert player.capabilities.is_home_theater_source
     assert not caps.is_soundbar
-    assert caps.supports_sub_output
+    assert caps.supports_speaker_output
     player.get_speaker_info(refresh=True)
     assert not player.capabilities.is_home_theater_source
-    assert not caps.supports_sub_output
-    assert caps.can_be_surround
-
-
-@pytest.mark.parametrize("feature2, amp", [(0, False), (0x200000, True)])
-def test_wired_output(player, requests_mock, feature2, amp):
-    requests_mock.get(
-        player.base_url + "/xml/device_description.xml",
-        text=description([0x04000000, feature2]),
-    )
-    player.renderingControl.GetEQ.return_value = {"CurrentValue": "80"}
-    assert player.sub_crossover == (80 if amp else None)
-    assert player.capabilities.has_subwoofer is amp
-    assert not player.capabilities.is_subwoofer
+    assert not caps.supports_speaker_output
 
 
 @pytest.mark.parametrize("name", ["Sonos Amp", "Sonos Beam Ultra"])
@@ -117,7 +98,7 @@ def test_missing_words(player, requests_mock, name):
         player.base_url + "/xml/device_description.xml", text=description([], name)
     )
     assert not player.capabilities.is_home_theater_source
-    assert not player.capabilities.supports_sub_output
+    assert not player.capabilities.supports_speaker_output
 
 
 def test_airplay_topology(player, requests_mock):
@@ -142,8 +123,6 @@ def test_airplay_topology(player, requests_mock):
     "old,new",
     [
         ("is_soundbar", "is_home_theater_source"),
-        ("is_subwoofer", "is_subwoofer"),
-        ("has_subwoofer", "has_subwoofer"),
         ("is_arc_ultra_soundbar", "is_arc_ultra_soundbar"),
         ("is_ultra_soundbar", "is_ultra_soundbar"),
         ("supports_fixed_volume", "supports_fixed_volume"),
@@ -155,20 +134,3 @@ def test_legacy_aliases(player, old, new):
         player._capabilities = Mock(spec=Capabilities, **{new: value})
         with pytest.warns(UserWarning, match=f"Use capabilities[.]{new} instead"):
             assert getattr(player, old) is value
-
-
-def test_subwoofer_channel(player):
-    """A bonded Sub can be identified without a device description."""
-    player._channel = "SW,SW"
-    assert player.capabilities.is_subwoofer
-
-
-def test_subwoofer_room(player, requests_mock):
-    requests_mock.get(
-        player.base_url + "/xml/device_description.xml", text=description([0, 0x200000])
-    )
-    player._ht_sat_chan_map = "P:LF,RF;R:LR;S:SW"
-    assert player.capabilities.has_subwoofer
-    assert not player.capabilities.is_subwoofer
-    player._ht_sat_chan_map = "P:LF,RF;R:LR"
-    assert not player.capabilities.has_subwoofer

@@ -18,9 +18,6 @@ until you call ``player.get_speaker_info(refresh=True)``.
 The flags describe individual players. Room configuration and the other
 player can restrict which combinations work. In particular,
 
-* ``supports_sub_output`` describes a wired output. ``is_subwoofer`` identifies
-  the Sub itself. Use ``caps.has_subwoofer`` to check the room.
-* ``supports_satellite`` includes Subs. Use ``can_be_surround`` for rear speakers.
 * ``supports_ble`` describes Bluetooth Low Energy. Audio streaming support
   cannot be inferred from this flag.
 * ``supports_self_trueplay`` describes self-tuning. Use ``player.trueplay``
@@ -44,8 +41,6 @@ forwards to the corresponding property on ``player.capabilities``.
 Previous property                 Replacement
 ================================  =========================================
 ``player.is_soundbar``            ``caps.is_home_theater_source``
-``player.is_subwoofer``           ``caps.is_subwoofer``
-``player.has_subwoofer``          ``caps.has_subwoofer``
 ``player.is_arc_ultra_soundbar``  ``caps.is_arc_ultra_soundbar``
 ``player.is_ultra_soundbar``      ``caps.is_ultra_soundbar``
 ``player.supports_fixed_volume``  ``caps.supports_fixed_volume``
