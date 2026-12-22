@@ -212,3 +212,85 @@ def test_restore_raises_other_upnp_errors(moco, pause_error, stop_error):
     with pytest.raises(SoCoUPnPException) as excinfo:
         restore_while_playing(moco, pause_error=pause_error, stop_error=stop_error)
     assert excinfo.value.error_code == "501"
+
+
+VLI_URI = "x-sonos-vli:RINCON_000XXX1400:2,spotify:abcdef"
+CLOUD_QUEUE_URI = "x-rincon-queue:RINCON_000XXX1400#6"
+ALERT_URI = "x-rincon-mp3radio://example.com/alert.mp3"
+
+
+def snapshot_playing(moco, uri):
+    """Snapshot a playing coordinator whose current source is ``uri``."""
+    moco.avTransport.GetMediaInfo.return_value = {
+        "CurrentURI": uri,
+        "CurrentURIMetaData": "<meta/>",
+    }
+    with patch.object(
+        moco,
+        "get_current_transport_info",
+        return_value={"current_transport_state": "PLAYING"},
+    ):
+        snap = Snapshot(moco)
+        snap.snapshot()
+    return snap
+
+
+def restore_with_current_uri(moco, snap, uri):
+    """Restore ``snap`` with the speaker's current source set to ``uri``.
+
+    Returns the mocks for play, play_uri and stop.
+    """
+    moco.avTransport.GetMediaInfo.return_value = {
+        "CurrentURI": uri,
+        "CurrentURIMetaData": "",
+    }
+    with patch.object(
+        moco,
+        "get_current_transport_info",
+        return_value={"current_transport_state": "STOPPED"},
+    ), patch.object(moco, "play") as play, patch.object(
+        moco, "play_uri"
+    ) as play_uri, patch.object(
+        moco, "stop"
+    ) as stop:
+        snap.restore()
+    return play, play_uri, stop
+
+
+def test_snapshot_flags_external_source(moco):
+    """An x-sonos-vli source (e.g. Spotify Connect) is flagged as external."""
+    snap = snapshot_playing(moco, VLI_URI)
+    assert snap.is_playing_external_source
+    assert not snap.is_playing_cloud_queue
+    assert not snap.is_playing_queue
+
+
+@pytest.mark.parametrize("uri", [VLI_URI, CLOUD_QUEUE_URI])
+def test_restore_unrestorable_source_replaced(moco, uri):
+    """If an alert replaced a source that can't be reinstated, restoring
+    neither passes its URI to play_uri (UPnP error 402, #761) nor plays
+    again, which would repeat the alert."""
+    snap = snapshot_playing(moco, uri)
+    play, play_uri, _ = restore_with_current_uri(moco, snap, ALERT_URI)
+    play_uri.assert_not_called()
+    play.assert_not_called()
+
+
+@pytest.mark.parametrize("uri", [VLI_URI, CLOUD_QUEUE_URI])
+def test_restore_unrestorable_source_still_selected(moco, uri):
+    """If a source that can't be reinstated is still selected, it is
+    resumed."""
+    snap = snapshot_playing(moco, uri)
+    play, play_uri, _ = restore_with_current_uri(moco, snap, uri)
+    play_uri.assert_not_called()
+    play.assert_called_once_with()
+
+
+def test_restore_stream_still_reinstated_and_played(moco):
+    """An ordinary stream is still reinstated with play_uri and played."""
+    snap = snapshot_playing(moco, "x-rincon-mp3radio://example.com/radio.mp3")
+    play, play_uri, _ = restore_with_current_uri(moco, snap, ALERT_URI)
+    play_uri.assert_called_once_with(
+        "x-rincon-mp3radio://example.com/radio.mp3", "<meta/>", start=False
+    )
+    play.assert_called_once_with()
