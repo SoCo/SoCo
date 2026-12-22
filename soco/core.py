@@ -1935,7 +1935,7 @@ class SoCo(_SocoSingletonBase):
         Args:
             channel_map (str): The channel mapping string.
         """
-        self.deviceProperties.AddHTSatellite([("ChannelMapSet", channel_map)])
+        self.deviceProperties.AddHTSatellite([("HTSatChanMapSet", channel_map)])
 
     @only_on_soundbars
     def add_satellite_speakers(self, left_rear, right_rear):
