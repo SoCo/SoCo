@@ -181,6 +181,15 @@ def _legacy_item(record, source_transport="smapi"):
             return metadata[key]
         return record.get(key, default)
 
+    def track_policy(key):
+        # TrackMetadata declares these flags for mediaMetadata; collections
+        # declare their own flags directly, even if nested metadata is present.
+        outer = _explicit_bool(record.get(key))
+        inner = _explicit_bool(metadata.get(key))
+        if record.get("provider_kind", record.get("kind")) == "mediaCollection":
+            return outer
+        return inner if inner is not None else outer
+
     artist = _as_string(field("artist", ""))
     album_value = field("album", "")
     album = _as_string(album_value) or _as_string(_as_mapping(album_value).get("name"))
@@ -208,16 +217,16 @@ def _legacy_item(record, source_transport="smapi"):
         album_art_uri_template=_artwork_uri(record, template=True),
         source_transport=source_transport,
         display_type=str(record.get("displayType", "")),
-        can_play=_explicit_bool(record.get("canPlay")),
+        can_play=track_policy("canPlay"),
         can_enumerate=_explicit_bool(record.get("canEnumerate")),
         can_resume=_explicit_bool(record.get("canResume")),
-        can_add_to_favorites=_explicit_bool(record.get("canAddToFavorites")),
+        can_add_to_favorites=track_policy("canAddToFavorites"),
         is_ephemeral=_explicit_bool(record.get("isEphemeral")),
         duration=field("duration"),
-        is_favorite=_explicit_bool(record.get("isFavorite")),
+        is_favorite=track_policy("isFavorite"),
         is_explicit=explicit,
         can_seek=_explicit_bool(record.get("canSeek")),
-        can_skip=_explicit_bool(record.get("canSkip")),
+        can_skip=track_policy("canSkip"),
         can_scroll=_explicit_bool(record.get("canScroll")),
         release_date=_as_string(field("releaseDate", "")),
         mime_type=_as_string(field("mimeType", "")),

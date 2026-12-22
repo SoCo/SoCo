@@ -2966,3 +2966,70 @@ def test_classic_search_discovery_fault_does_not_report_empty_categories(
     assert actual_offsets == expected_offsets
     assert music_browser.available_search_categories == ["artists", "albums", "tracks"]
     assert len(session.post_calls) == len(expected_offsets) + 1
+
+
+def test_browse_preserves_nested_track_metadata_policies(monkeypatch):
+    response = b"""<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+      <s:Body><getMetadataResponse xmlns="http://www.sonos.com/Services/1.1">
+        <getMetadataResult>
+          <index>100</index><count>2</count><total>596</total>
+          <mediaMetadata>
+            <id>fixture:1</id><itemType>track</itemType><title>Unavailable</title>
+            <trackMetadata><canPlay>false</canPlay><canSkip>true</canSkip>
+              <canAddToFavorites>true</canAddToFavorites><isFavorite>false</isFavorite>
+            </trackMetadata>
+          </mediaMetadata>
+          <mediaMetadata>
+            <id>fixture:2</id><itemType>track</itemType><title>Available</title>
+            <trackMetadata><canPlay>true</canPlay><canSkip>false</canSkip>
+              <canAddToFavorites>false</canAddToFavorites><isFavorite>true</isFavorite>
+            </trackMetadata>
+          </mediaMetadata>
+        </getMetadataResult>
+      </getMetadataResponse></s:Body>
+    </s:Envelope>"""
+    session = FakeSession(post_responses=[FakeResponse(content=response)])
+    monkeypatch.setattr(browser, "MusicService", lambda *_a, **_kw: FakeService())
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+    page = music_browser.get_metadata("songs", index=100, count=2)
+
+    assert page.index == 100
+    assert page.total == 596
+    assert [
+        (item.can_play, item.can_skip, item.can_add_to_favorites, item.is_favorite)
+        for item in page.items
+    ] == [(False, True, True, False), (True, False, False, True)]
+    assert [item.can_browse for item in page.items] == [False, False]
+
+
+@pytest.mark.parametrize(
+    "kind, top, nested, expected",
+    [
+        ("mediaMetadata", "true", "false", False),
+        ("mediaCollection", "false", "true", False),
+        ("mediaMetadata", "false", None, False),
+        ("mediaCollection", None, "false", None),
+        ("mediaMetadata", "false", "invalid", False),
+        ("mediaCollection", "invalid", "false", None),
+        ("mediaMetadata", None, None, None),
+    ],
+)
+def test_legacy_track_policy_precedence(kind, top, nested, expected):
+    from soco.music_services.browser.models import _legacy_item
+
+    keys = ("canPlay", "canSkip", "canAddToFavorites", "isFavorite")
+    record = {
+        "provider_kind": kind,
+        "id": "fixture",
+        "trackMetadata": {key: nested for key in keys if nested is not None},
+        **{key: top for key in keys if top is not None},
+    }
+    item = _legacy_item(record)
+    assert (
+        item.can_play,
+        item.can_skip,
+        item.can_add_to_favorites,
+        item.is_favorite,
+    ) == (expected,) * len(keys)
