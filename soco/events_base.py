@@ -19,7 +19,7 @@ from queue import Queue
 
 from . import config
 from .data_structures_entry import from_didl_string
-from .exceptions import SoCoException, SoCoFault, EventParseException
+from .exceptions import DIDLMetadataError, SoCoException, SoCoFault, EventParseException
 from .utils import camel_to_underscore
 from .xml import XML
 
@@ -137,7 +137,12 @@ def parse_event_xml(xml_event):
                         # Wrap any parsing exception in a SoCoFault, so the
                         # user can handle it
                         try:
-                            value = from_didl_string(value)[0]
+                            items = from_didl_string(value)
+                            if not items:
+                                raise DIDLMetadataError(
+                                    "DIDL metadata contains no items"
+                                )
+                            value = items[0]
                         except SoCoException as original_exception:
                             log.debug(
                                 "Event contains illegal metadata "
