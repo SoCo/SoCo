@@ -102,7 +102,13 @@ def playlist_track_from_queue(item, playlist_id):
     except ValueError:
         total = 0
 
-    # Type A is a music track. The last fields are seconds and r:tags.
+    # The record matches the one the player puts in saved-playlist item IDs
+    # (see a ContentDirectory Browse of SQ:n): a type letter, then
+    # comma-separated fields with "\" and "," backslash-escaped. Type A is a
+    # music track: title, creator, album, duration in seconds (10 digits)
+    # and the r:tags mask. The per-field byte limits (100, 76, 92, 11) are
+    # the player's buffer sizes, found by tracing S2 firmware (86.8). The
+    # format also round-trips on S1 (57.23).
     creator = getattr(item, "creator", None) or getattr(item, "artist", None)
     album = getattr(item, "album", None)
     # Preserve the whole mask, including explicit, on-device and ad bits.
