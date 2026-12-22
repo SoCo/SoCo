@@ -348,3 +348,19 @@ def test_ms_playlist_search(helpers):
     getter_attributes_test(
         "uri", item_from_xml, item_from_dict, MS_PLAYLIST_SEARCH_DICT["uri"]
     )
+
+
+def test_ms_item_repr_is_text():
+    item = MSTrack(
+        title="Caf\u00e9 title",
+        item_id="i",
+        parent_id="p",
+        extended_id="e",
+        uri="http://a",
+        description="d",
+        service_id=1,
+    )
+    assert repr(item) == f"<MSTrack 'Caf? title' at {hex(id(item))}>"
+    assert str(item) == repr(item)
+    item.content["title"] = None
+    assert repr(item).startswith("<MSTrack '{'")

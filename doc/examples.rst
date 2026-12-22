@@ -213,7 +213,7 @@ Getting the queue is done with the :meth:`~soco.core.SoCo.get_queue` method::
 
   >>> queue = device.get_queue()
   >>> queue
-  Queue(items=[<DidlMusicTrack 'b'Blackened'' at 0x7f2237006dd8>, ..., <DidlMusicTrack 'b'Dyers Eve'' at 0x7f2237006828>])
+  Queue(items=[<DidlMusicTrack 'Blackened' at 0x7f2237006dd8>, ..., <DidlMusicTrack 'Dyers Eve' at 0x7f2237006828>])
 
 The returned :class:`~soco.data_structures.Queue` object is a sequence
 of items from the queue, meaning that it can be iterated over and its
