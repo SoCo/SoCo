@@ -19,6 +19,7 @@ from soco.music_services.browser.catalog import (
 )
 from soco.music_services.browser.transport import _ConfiguredSmapiClient
 from soco.music_services.browser.util import _children, _local_name
+from soco.music_services.music_service import MusicService
 from soco.xml import XML
 
 SMAPI_METADATA = b"""\
@@ -2848,3 +2849,120 @@ def test_search_preserves_provider_returned_index(monkeypatch):
     assert result.index == 4
     envelope = XML.fromstring(session.post_calls[0][1]["data"])
     assert _children(envelope, "index")[0].text == "5"
+
+
+def _real_legacy_descriptor(**kwargs):
+    """Real descriptor behavior with only synthetic local descriptor fields."""
+    service = MusicService.__new__(MusicService)
+    service.__dict__.update(vars(FakeService(**kwargs)))
+    service.manifest_data = None
+    service._search_prefix_map = None
+    return service
+
+
+@pytest.mark.parametrize(
+    "failure", [FakeResponse(503), FakeResponse(content=b"<broken>")]
+)
+def test_search_map_failure_does_not_use_stale_descriptor(monkeypatch, failure):
+    manifest_uri = "https://content.invalid/manifest"
+    current_uri = "https://content.invalid/current-map"
+    old_uri = "https://content.invalid/old-map"
+    service = _real_legacy_descriptor(
+        manifest_uri=manifest_uri, presentation_map_uri=old_uri
+    )
+    session = FakeSession(
+        get_responses=[
+            FakeResponse(json_value={"presentationMap": {"uri": current_uri}}),
+            failure,
+        ]
+    )
+    monkeypatch.setattr(browser, "MusicService", lambda *_a, **_kw: service)
+    bypassed = []
+
+    def old_fetch(url, **kwargs):
+        bypassed.append(url)
+        return FakeResponse(content=PMAP_XML)
+
+    monkeypatch.setattr(browser.requests, "get", old_fetch)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+    with pytest.raises(MusicServiceException, match="presentation map"):
+        _ = music_browser.search_categories
+    assert [url for url, _ in session.get_calls] == [manifest_uri, current_uri]
+    assert bypassed == []
+    assert session.post_calls == []
+
+
+@pytest.mark.parametrize("name", ["Example", "TuneIn"])
+def test_manifest_without_map_does_not_refetch_for_classic_search(monkeypatch, name):
+    manifest_uri = "https://content.invalid/manifest"
+    service = _real_legacy_descriptor(name=name, manifest_uri=manifest_uri)
+    session = FakeSession(
+        get_responses=[FakeResponse(json_value={})],
+        post_responses=[FakeResponse(content=CLASSIC_SEARCH_CATEGORIES)],
+    )
+    monkeypatch.setattr(browser, "MusicService", lambda *_a, **_kw: service)
+    bypassed = []
+
+    def old_fetch(url, **kwargs):
+        bypassed.append(url)
+        return FakeResponse(json_value={})
+
+    monkeypatch.setattr(browser.requests, "get", old_fetch)
+    music_browser = MusicServiceBrowser(
+        name, account=make_account(), device=FakeDevice(), session=session
+    )
+    if name == "TuneIn":
+        assert music_browser.available_search_categories == [
+            "stations",
+            "shows",
+            "hosts",
+        ]
+        assert session.post_calls == []
+    else:
+        assert music_browser.available_search_categories == [
+            "artists",
+            "albums",
+            "tracks",
+        ]
+        assert len(session.post_calls) == 1
+    assert [url for url, _ in session.get_calls] == [manifest_uri]
+    assert bypassed == []
+
+
+@pytest.mark.parametrize("fail_first_page", [False, True])
+def test_classic_search_discovery_fault_does_not_report_empty_categories(
+    monkeypatch, fail_first_page
+):
+    first_page = CLASSIC_SEARCH_CATEGORIES.replace(
+        b"<index>0</index><count>3</count><total>3</total>",
+        b"<index>0</index><count>3</count><total>6</total>",
+    )
+    fault = b"""<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+      <s:Body><s:Fault><faultcode>Client</faultcode>
+        <faultstring>Fixture provider failure</faultstring>
+      </s:Fault></s:Body>
+    </s:Envelope>"""
+    successful = [] if fail_first_page else [FakeResponse(content=first_page)]
+    session = FakeSession(
+        post_responses=successful
+        + [FakeResponse(500, fault)]
+        + [FakeResponse(content=CLASSIC_SEARCH_CATEGORIES)]
+    )
+    service = FakeService(search_variants={})
+    monkeypatch.setattr(browser, "MusicService", lambda *_a, **_kw: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+    with pytest.raises(MusicServiceException, match="Fixture provider failure"):
+        _ = music_browser.available_search_categories
+
+    expected_offsets = ["0"] if fail_first_page else ["0", "3"]
+    actual_offsets = [
+        _children(XML.fromstring(request["data"]), "index")[0].text
+        for _, request in session.post_calls
+    ]
+    assert actual_offsets == expected_offsets
+    assert music_browser.available_search_categories == ["artists", "albums", "tracks"]
+    assert len(session.post_calls) == len(expected_offsets) + 1

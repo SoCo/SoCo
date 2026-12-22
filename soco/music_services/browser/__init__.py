@@ -251,10 +251,7 @@ class MusicServiceBrowser:
         categories = []
         index = 0
         while True:
-            try:
-                page = self._scoped_client().get_metadata("search", index, 100)
-            except MusicServiceException:
-                return []
+            page = self._scoped_client().get_metadata("search", index, 100)
             records = page.get("items", [])
             for record in records:
                 if (
@@ -281,10 +278,7 @@ class MusicServiceBrowser:
 
     def _search_groups(self, resolve_labels=False):
         """Choose one category source for both discovery and searches."""
-        try:
-            presentation_map = self.get_presentation_map()
-        except MusicServiceException:
-            presentation_map = None
+        presentation_map = self.get_presentation_map()
         if presentation_map is not None and presentation_map.search_variants():
             strings = None
             if resolve_labels:
@@ -294,8 +288,11 @@ class MusicServiceBrowser:
                     pass
             return presentation_map.search_categories_resolved(strings, self.language)
 
-        if presentation_map is None:
-            # Preserve legacy service-specific mappings when they are available.
+        if presentation_map is None and (
+            not self.manifest_uri or self.service_name == "TuneIn"
+        ):
+            # Keep legacy service-specific mappings without letting the legacy
+            # fetcher re-read an already-resolved manifest outside our session.
             # pylint: disable=protected-access
             legacy = self.music_service._get_search_variants()
             # pylint: enable=protected-access
