@@ -80,7 +80,6 @@ POLLING_CACHE_TIMEOUT = 5
 NEVER_TIME = -1200.0
 
 ZGS_ATTRIB_MAPPING = {
-    "AirPlayEnabled": "_airplay_enabled",
     "BootSeq": "_boot_seqnum",
     "ChannelMapSet": "_channel_map",
     "HTSatChanMapSet": "_ht_sat_chan_map",
@@ -105,6 +104,9 @@ ZGS_XSLT = """
 ZGS_TRANSFORM = LXML.XSLT(LXML.fromstring(ZGS_XSLT))  # pylint:disable=I1101
 
 _LOG = logging.getLogger(__name__)
+
+
+SUB_CHANNELS = ("SW", "SW,SW")
 
 
 def parse_channel_map(channel_map):
@@ -413,6 +415,10 @@ class ZoneGroupState:
                 zone = config.SOCO_CLASS(ip_addr)
         for key, attrib in ZGS_ATTRIB_MAPPING.items():
             setattr(zone, attrib, member_attribs.get(key))
+
+        capabilities = getattr(zone, "_capabilities", None)
+        if capabilities is not None:
+            capabilities._update_topology(member_attribs)
 
         # Example ChannelMapSet (stereo pair) contents:
         #   RINCON_001XXX1400:LF,LF;RINCON_002XXX1400:RF,RF

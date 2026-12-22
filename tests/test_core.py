@@ -4,7 +4,7 @@ import requests_mock
 
 from conftest import IP_ADDR
 from soco import SoCo
-from soco.core import ARC_ULTRA_PRODUCT_NAME, BEAM_ULTRA_PRODUCT_NAME
+from soco.capabilities import ARC_ULTRA_PRODUCT_NAME, BEAM_ULTRA_PRODUCT_NAME
 from soco.data_structures import DidlMusicTrack, to_didl_string
 from soco.data_structures_entry import from_didl_string
 from soco.exceptions import (
@@ -1722,14 +1722,14 @@ class TestRenderingControl:
         moco.renderingControl.GetSupportsOutputFixed.return_value = {
             "CurrentSupportsFixed": "1"
         }
-        assert moco.supports_fixed_volume
+        assert moco.capabilities.supports_fixed_volume
         moco.renderingControl.GetSupportsOutputFixed.assert_called_with(
             [("InstanceID", 0)]
         )
         moco.renderingControl.GetSupportsOutputFixed.return_value = {
             "CurrentSupportsFixed": "0"
         }
-        assert not moco.supports_fixed_volume
+        assert not moco.capabilities.supports_fixed_volume
         moco.renderingControl.GetSupportsOutputFixed.assert_called_with(
             [("InstanceID", 0)]
         )
@@ -1815,25 +1815,21 @@ class TestRenderingControl:
             moco.renderingControl.SetEQ.reset_mock()
             moco.renderingControl.GetEQ.reset_mock()
 
-        with mock.patch(
-            "soco.SoCo.is_soundbar", new_callable=mock.PropertyMock
-        ) as mock_is_soundbar:
-            mock_is_soundbar = True  # noqa: F841
+        moco._capabilities = mock.Mock(is_home_theater_source=True)
+        if type == bool:
+            for target in [True, False]:
+                _assert_seteq_call(prop, variable, target, type)
 
-            if type == bool:
-                for target in [True, False]:
-                    _assert_seteq_call(prop, variable, target, type)
+        elif type == int:
+            for target in [min, max]:
+                _assert_seteq_call(prop, variable, target, type)
 
-            elif type == int:
-                for target in [min, max]:
-                    _assert_seteq_call(prop, variable, target, type)
+            for target in [min - 5, max + 5]:
+                with pytest.raises(ValueError):
+                    setattr(moco, prop, target)
 
-                for target in [min - 5, max + 5]:
-                    with pytest.raises(ValueError):
-                        setattr(moco, prop, target)
-
-            else:
-                raise Exception("unhandled type %s" % type)
+        else:
+            raise Exception("unhandled type %s" % type)
 
 
 class TestDeviceProperties:
@@ -1937,7 +1933,7 @@ class TestDeviceProperties:
             household_id=moco.household_id,
             channel=None,
             is_satellite=False,
-            is_subwoofer=True,
+            capabilities=mock.Mock(is_subwoofer=True),
         )
         attr = "_ht_sat_chan_map" if theater else "_channel_map"
         setattr(moco, attr, original)
@@ -1947,7 +1943,7 @@ class TestDeviceProperties:
         argument = "HTSatChanMapSet" if theater else "ChannelMapSet"
         add.assert_called_once_with([(argument, expected)])
         setattr(moco, attr, expected)
-        assert moco.has_subwoofer
+        assert moco.capabilities.has_subwoofer
         with pytest.raises(NotSupportedException):
             moco.add_subwoofer(sub)
         with pytest.raises(ValueError):
@@ -1966,8 +1962,8 @@ class TestDeviceProperties:
         requests.get.return_value.content = TestSoco.device_description.replace(
             "0x00006172", "0x00106172"
         )
-        assert moco_zgs.is_subwoofer
-        assert not moco_zgs.has_subwoofer
+        assert moco_zgs.capabilities.is_subwoofer
+        assert not moco_zgs.capabilities.has_subwoofer
 
     def test_reject_invalid_subwoofer_bonds(self, moco):
         """Reject a secondary speaker, another household or an existing bond."""
@@ -1979,7 +1975,7 @@ class TestDeviceProperties:
             household_id="other",
             channel=None,
             is_satellite=False,
-            is_subwoofer=True,
+            capabilities=mock.Mock(is_subwoofer=True),
         )
         with pytest.raises(ValueError):
             moco.add_subwoofer(sub)
