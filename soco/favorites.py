@@ -88,12 +88,7 @@ class Favorites:
             SoCoUPnPException: if the item cannot be added for another
                 reason.
 
-        Example:
-            Add the first track of an album to favorites::
-
-                album = next(device.music_library.get_albums())
-                track = next(album.get_tracks())
-                device.favorites.add(track)
+        See :ref:`examples_favorites` for usage examples.
         """
         if not isinstance(item, DidlObject):
             raise TypeError(f"item must be a DidlObject, got {type(item)!r}")

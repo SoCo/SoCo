@@ -1,12 +1,19 @@
 """Tests for the Favorites class."""
 
+from xml.etree import ElementTree
+
 import pytest
 
 from soco.data_structures import (
+    DidlAudioBroadcast,
     DidlFavorite,
+    DidlMusicAlbum,
     DidlMusicArtist,
     DidlMusicTrack,
     DidlPlaylistContainer,
+    DidlResource,
+    from_didl_string,
+    to_didl_string,
 )
 from soco.exceptions import (
     FavoritesAlreadyAddedError,
@@ -31,6 +38,75 @@ class TestFavorites:
         assert "http://example.com/song.mp3" in args[1][1]
         assert fav.item_id == "FV:2/130"
         assert fav.title == "Song"
+
+    def test_add_first_album_track(self, moco):
+        """Browse the album before adding its first track."""
+        album = DidlMusicAlbum("Album", "A:ALBUM", "A:ALBUM/Album")
+        track = DidlMusicTrack(
+            "Song",
+            album.item_id,
+            "A:TRACKS/song",
+            resources=[DidlResource("http://example.com/song.mp3", "http-get:*:*:*")],
+        )
+        moco.contentDirectory.Browse.side_effect = [
+            {
+                "Result": to_didl_string(item),
+                "NumberReturned": "1",
+                "TotalMatches": "1",
+                "UpdateID": "0",
+            }
+            for item in (album, track)
+        ]
+        moco.contentDirectory.CreateObject.return_value = {"ObjectID": "FV:2/130"}
+
+        first_album = moco.music_library.get_albums(max_items=1)[0]
+        first_track = moco.music_library.browse(first_album, max_items=1)[0]
+        favorite = moco.favorites.add(first_track)
+
+        calls = moco.contentDirectory.Browse.call_args_list
+        assert [dict(call.args[0])["ObjectID"] for call in calls] == [
+            "A:ALBUM",
+            album.item_id,
+        ]
+        assert all(dict(call.args[0])["RequestedCount"] == 1 for call in calls)
+        assert favorite.reference.get_uri() == track.get_uri()
+
+    def test_add_and_remove_custom_radio_station(self, moco):
+        """An audio broadcast stream is stored and removed as a favorite."""
+        uri = "x-rincon-mp3radio://https://example.com/stream.mp3"
+        protocol = "x-rincon-mp3radio:*:*:*"
+        station = DidlAudioBroadcast(
+            title="My Station",
+            parent_id="R:0/0",
+            item_id="R:0/0/my-station",
+            resources=[DidlResource(uri=uri, protocol_info=protocol)],
+        )
+        moco.contentDirectory.CreateObject.return_value = {"ObjectID": "FV:2/130"}
+        favorite = moco.favorites.add(station)
+
+        args = dict(moco.contentDirectory.CreateObject.call_args[0][0])
+        assert args["ContainerID"] == "FV:2"
+        item = ElementTree.fromstring(args["Elements"])[0]
+        assert item.attrib["parentID"] == "FV:2"
+        resource = item.find("{urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/}res")
+        assert resource.text == uri
+        assert resource.attrib["protocolInfo"] == protocol
+        assert (
+            item.findtext("{urn:schemas-rinconnetworks-com:metadata-1-0/}type")
+            == "instantPlay"
+        )
+        (reference,) = from_didl_string(
+            item.findtext("{urn:schemas-rinconnetworks-com:metadata-1-0/}resMD")
+        )
+        assert isinstance(reference, DidlAudioBroadcast)
+        assert reference.item_id == station.item_id
+        assert reference.get_uri() == uri
+        assert favorite.reference.get_uri() == uri
+
+        moco.favorites.remove(favorite)
+        moco.contentDirectory.DestroyObject.assert_called_once_with(
+            [("ObjectID", "FV:2/130")]
+        )
 
     def test_add_with_title_and_description(self, moco):
         moco.contentDirectory.CreateObject.return_value = {"ObjectID": "FV:2/131"}
