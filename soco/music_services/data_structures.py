@@ -160,6 +160,8 @@ def form_uri(item_id, service, is_track):
         uri = service.sonos_uri_from_id(item_id)
     else:
         uri = "x-rincon-cpcontainer:" + item_id
+        if service and service.account_serial:
+            uri += f"?sid={service.service_id}&sn={service.account_serial}"
     return uri
 
 
