@@ -11,10 +11,11 @@ their own together with :meth:`SoCo.play_uri` /
 :meth:`SoCo.add_uri_to_queue`.
 """
 
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, quoteattr
 
 from ...exceptions import MusicServiceException
 from .models import MusicServiceBrowseItem
+from .util import _explicit_bool
 
 # MIME type -> file extension for ``x-sonos-http:`` track URIs.
 _MIME_TO_EXT = {
@@ -312,17 +313,92 @@ def build_metadata(browser, item_id, title, item_type, mime="", uri=""):
     res = ""
     if uri and protocol_info:
         res = f'<res protocolInfo="{protocol_info}">' f"{escape(uri)}</res>"
+    return _didl_metadata(full_id, "1004006c" + provider_id, title, klass, desc, res)
+
+
+def _didl_metadata(item_id, parent_id, title, klass, desc, properties=""):
     return (
         '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
         'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
         'xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" '
         'xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
-        f'<item id="{full_id}" parentID="1004006c{provider_id}" '
+        f"<item id={quoteattr(item_id)} parentID={quoteattr(parent_id)} "
         'restricted="true">'
         f"<dc:title>{escape(title)}</dc:title>"
-        f"<upnp:class>{klass}</upnp:class>"
-        f"{res}"
+        f"<upnp:class>{escape(klass)}</upnp:class>"
+        f"{properties}"
         '<desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:'
         f'metadata-1-0/">{escape(desc)}</desc>'
         "</item></DIDL-Lite>"
     )
+
+
+# Native extended object types for ordinary music-service containers.
+_CONTAINER_TYPES = {
+    "album": (4, "object.container.album.musicAlbum"),
+    "playlist": (6, "object.container.playlistContainer"),
+}
+
+
+def build_container_playback(browser, item):
+    """Return the URI and DIDL for player-side expansion of a playable collection.
+
+    Album and playlist expansion is distinct from single-item AVTransport
+    playback. A typed, explicitly playable provider object is required; an
+    arbitrary navigation container or absent policy is not enough.
+    """
+    if item.item_type not in _CONTAINER_TYPES or item.can_play is not True:
+        raise MusicServiceException(
+            "Only an explicitly playable album or playlist can be queued as a container"
+        )
+    if not item.item_id:
+        raise MusicServiceException("Music-service container has no item ID")
+
+    # The native extended identifier combines the object type and item policy
+    # flags. 0x40 denotes a collection and 0x08 indicates canPlay.
+    flags = 0x48
+    if item.can_enumerate is True:
+        flags |= 0x04
+    if item.can_add_to_favorites is True:
+        flags |= {True: 0x2000, False: 0x20, None: 0x2020}[item.is_favorite]
+    if item.can_skip is False:
+        flags |= 0x80
+    if _explicit_bool(item.raw.get("hasOutOfBandMetadata")) is True:
+        flags |= 0x100
+    if item.is_ephemeral is True:
+        flags |= 0x1000
+    if item.can_resume is True:
+        flags |= 0x4000
+    if item.can_seek is False:
+        flags |= 0x8000
+    if item.is_explicit is True:
+        flags |= 0x10000
+
+    type_code, klass = _CONTAINER_TYPES[item.item_type]
+    full_id = f"{0x10000000 | (type_code << 16) | flags:08x}{escape_id(item.item_id)}"
+    uri = _uri(
+        "x-rincon-cpcontainer:",
+        full_id,
+        "",
+        browser.service_id,
+        flags,
+        browser.account.serial_number,
+    )
+    if item.display_type:
+        klass += ".#" + item.display_type
+    properties = "".join(
+        f"<{tag}>{escape(value)}</{tag}>"
+        for tag, value in (
+            ("upnp:album", item.album),
+            ("dc:creator", item.artist),
+            ("upnp:albumArtURI", item.album_art_uri),
+            ("r:albumArtist", item.album_artist),
+            ("r:description", item.summary),
+        )
+        if value
+    )
+    # The native container enqueue contract carries the URI separately, without
+    # a <res> element; the player expands and builds the individual resources.
+    desc = browser.account.udn or browser.music_service.desc
+    metadata = _didl_metadata(full_id, "", item.title, klass, desc, properties)
+    return uri, metadata

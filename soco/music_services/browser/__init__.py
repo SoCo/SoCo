@@ -15,9 +15,9 @@ hands them to :meth:`SoCo.play_uri`. :meth:`~MusicServiceBrowser.sonos_uri_from_
 exposes the lower-level URI builder for callers that only need a URI.
 
 Favorites store a res URI. Radio and track URIs can be handed to a player;
-container URIs (``x-rincon-cpcontainer:``) cannot be played raw - decode the
-embedded item id, then browse to a playable item with
-:meth:`~MusicServiceBrowser.get_metadata` and play that. Track URIs can
+container URIs (``x-rincon-cpcontainer:``) cannot be played raw with
+SetAVTransportURI. Use :meth:`~MusicServiceBrowser.play_container` to expand
+an explicitly playable album or playlist into the physical queue. Track URIs can
 carry signed URLs that expire; re-resolving the embedded id through the
 player is the reliable fallback.
 
@@ -67,7 +67,7 @@ from .models import (
     MusicServiceBrowseResult,
     MusicServiceBrowseSection,
 )
-from .playback import build_metadata, build_uri, resolve_item
+from .playback import build_container_playback, build_metadata, build_uri, resolve_item
 from .transport import _BrowseSoapFault, _ConfiguredSmapiClient
 from .util import _as_list, _as_mapping, _as_string, _explicit_bool
 
@@ -160,7 +160,8 @@ class MusicServiceBrowser:
         self.music_service = MusicService(service_name, device=self.device)
         if is_disabled_service(self.music_service.uri, self.music_service.secure_uri):
             raise MusicServiceDisabledException(
-                "This service is no longer available. Please remove it from your Sonos app."
+                "This service is no longer available. "
+                "Please remove it from your Sonos app."
             )
         self.session = session or requests.Session()
         self.credential_provider = credential_provider
@@ -1038,6 +1039,85 @@ class MusicServiceBrowser:
         uri = build_uri(self, item_id, item_type, mime)
         metadata = build_metadata(self, item_id, title, item_type, mime=mime, uri=uri)
         return player.play_uri(uri, meta=metadata, **kwargs)
+
+    def _playable_container(self, item):
+        if not isinstance(item, MusicServiceBrowseItem) or item.item_type not in (
+            "album",
+            "playlist",
+        ):
+            raise MusicServiceException("Select a provider album or playlist")
+        if item.can_play is None:
+            primary = self.get_extended_metadata(item)["primary"]
+            if (
+                primary is None
+                or primary.item_id != item.item_id
+                or primary.item_type != item.item_type
+            ):
+                raise MusicServiceException(
+                    "Provider returned different container metadata"
+                )
+            item = primary
+        if item.can_play is not True:
+            raise MusicServiceException("Provider container is not explicitly playable")
+        return item
+
+    def add_container_to_queue(self, item, device=None, position=0, **kwargs):
+        """Ask the player to expand a playable album or playlist into its queue.
+
+        A missing play policy is resolved from the same provider item's extended
+        metadata. ``position`` is the 1-based insertion position (0 appends).
+        Returns the player's 1-based first-track position and number added.
+        The existing queue and transport are not cleared or started.
+        """
+        player = device or self.device
+        if not player.is_coordinator:
+            raise MusicServiceException("Queue playback requires the group coordinator")
+        if self.auth_type == "Anonymous" and not self.account.udn:
+            raise MusicServiceException(
+                f"{self.service_name} is not added to this household"
+            )
+        uri, metadata = build_container_playback(self, self._playable_container(item))
+        response = player.avTransport.AddURIToQueue(
+            [
+                ("InstanceID", 0),
+                ("EnqueuedURI", uri),
+                ("EnqueuedURIMetaData", metadata),
+                ("DesiredFirstTrackNumberEnqueued", position),
+                ("EnqueueAsNext", 0),
+            ],
+            **kwargs,
+        )
+        first = int(response["FirstTrackNumberEnqueued"])
+        count = int(response["NumTracksAdded"])
+        if first < 1 or count < 1:
+            raise MusicServiceException(
+                "Provider container did not add playable tracks"
+            )
+        return first, count
+
+    def play_container(self, item, device=None, *, replace_queue=False, shuffle=None):
+        """Expand and play a provider album or playlist using the physical queue.
+
+        Existing tracks are retained unless ``replace_queue`` is explicitly
+        true. Replacement removes the old range only after successful expansion
+        and verifies the queue size before removing anything. ``shuffle`` is
+        optional and changes only shuffle, preserving the device's repeat mode.
+        Returns the number of tracks added.
+        """
+        player = device or self.device
+        old_count = player.queue_size if replace_queue else 0
+        first, count = self.add_container_to_queue(item, device=player)
+        if replace_queue:
+            queue = player.get_queue(max_items=1)
+            if first != old_count + 1 or queue.total_matches != old_count + count:
+                raise MusicServiceException("Queue changed during collection expansion")
+            if old_count:
+                player.remove_range_from_queue(0, old_count, update_id=queue.update_id)
+            first = 1
+        if shuffle is not None:
+            player.shuffle = shuffle
+        player.play_from_queue(first - 1)
+        return count
 
     def get_extended_metadata(self, item):
         """Return the primary resource, typed relations and text descriptors."""

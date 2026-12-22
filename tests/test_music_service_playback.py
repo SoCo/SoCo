@@ -1,12 +1,14 @@
 """Tests for music-service playback URI and DIDL metadata builders."""
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 from soco.exceptions import MusicServiceException
 from soco.music_services.browser import MusicServiceBrowseItem, MusicServiceBrowser
 from soco.music_services.browser.playback import (
+    build_container_playback,
     build_metadata,
     build_uri,
     escape_id,
@@ -530,3 +532,147 @@ def test_play_spotify_item_and_id_use_same_provider_resource(monkeypatch):
     for _uri, metadata, _kwargs in calls:
         assert '<res protocolInfo="sonos.com-spotify:*:audio/x-spotify:*">' in metadata
         assert ">SA_RINCON3079_X_#Svc3079-bf7d4d9f-Token</desc>" in metadata
+
+
+@pytest.mark.parametrize(
+    "kind, prefix, klass",
+    [
+        ("album", "10040048", "object.container.album.musicAlbum"),
+        ("playlist", "10060048", "object.container.playlistContainer"),
+    ],
+)
+def test_build_container_playback(kind, prefix, klass):
+    item = MusicServiceBrowseItem(
+        item_id="example:a/b",
+        title="A & B",
+        kind="mediaCollection",
+        item_type=kind,
+        can_play=True,
+        display_type="ExampleView",
+    )
+    uri, metadata = build_container_playback(make_browser(), item)
+    assert uri == f"x-rincon-cpcontainer:{prefix}example%3aa%2fb?sid=204&flags=72&sn=3"
+    assert f'id="{prefix}example%3aa%2fb"' in metadata
+    assert f"<upnp:class>{klass}.#ExampleView</upnp:class>" in metadata
+    assert "<dc:title>A &amp; B</dc:title>" in metadata
+    assert "<res" not in metadata
+
+
+def test_container_policy_matches_native_playlist_capture():
+    item = MusicServiceBrowseItem(
+        item_id="catalog/playlists/example/#prime_playlist",
+        title="Playlist",
+        kind="mediaCollection",
+        item_type="playlist",
+        can_play=True,
+        can_enumerate=True,
+        can_add_to_favorites=True,
+    )
+    uri, _ = build_container_playback(make_browser(service_id=201), item)
+    assert uri == (
+        "x-rincon-cpcontainer:1006206ccatalog%2fplaylists%2fexample%2f%23prime_playlist"
+        "?sid=201&flags=8300&sn=3"
+    )
+
+
+def make_collection_browser():
+    browser = object.__new__(MusicServiceBrowser)
+    browser.music_service = SimpleNamespace(
+        service_id=204, service_name="Example", auth_type="AppLink", desc="unused"
+    )
+    browser.account = SimpleNamespace(serial_number=3, udn="example-cdudn")
+    browser.device = Mock()
+    browser.device.is_coordinator = True
+    browser.device.avTransport.AddURIToQueue.return_value = {
+        "FirstTrackNumberEnqueued": "3",
+        "NumTracksAdded": "5",
+    }
+    browser.get_extended_metadata = Mock()
+    return browser
+
+
+def make_collection(can_play=True, item_id="album:1"):
+    return MusicServiceBrowseItem(
+        item_id=item_id,
+        title="Album",
+        kind="mediaCollection",
+        item_type="album",
+        can_play=can_play,
+    )
+
+
+def test_enqueue_container_expands_with_provider_uri_and_no_transport_writes():
+    browser = make_collection_browser()
+    assert browser.add_container_to_queue(make_collection()) == (3, 5)
+    fields = dict(browser.device.avTransport.AddURIToQueue.call_args.args[0])
+    assert (
+        fields["EnqueuedURI"]
+        == "x-rincon-cpcontainer:10040048album%3a1?sid=204&flags=72&sn=3"
+    )
+    assert fields["DesiredFirstTrackNumberEnqueued"] == 0
+    browser.device.play_from_queue.assert_not_called()
+    browser.device.clear_queue.assert_not_called()
+
+
+def test_container_policy_hydrates_only_matching_provider_identity():
+    browser = make_collection_browser()
+    browser.get_extended_metadata.return_value = {"primary": make_collection()}
+    assert browser.add_container_to_queue(make_collection(None)) == (3, 5)
+    browser.device.avTransport.AddURIToQueue.reset_mock()
+    browser.get_extended_metadata.return_value = {
+        "primary": make_collection(item_id="album:other")
+    }
+    with pytest.raises(MusicServiceException, match="different container"):
+        browser.add_container_to_queue(make_collection(None))
+    browser.device.avTransport.AddURIToQueue.assert_not_called()
+    browser.get_extended_metadata.reset_mock()
+    with pytest.raises(MusicServiceException, match="not explicitly playable"):
+        browser.add_container_to_queue(make_collection(False))
+    browser.get_extended_metadata.assert_not_called()
+
+
+def test_play_container_preserves_existing_queue_by_default():
+    browser = make_collection_browser()
+    assert browser.play_container(make_collection()) == 5
+    browser.device.play_from_queue.assert_called_once_with(2)
+    browser.device.remove_range_from_queue.assert_not_called()
+    browser.device.clear_queue.assert_not_called()
+
+
+def test_play_container_explicit_replace_after_successful_expansion():
+    browser = make_collection_browser()
+    browser.device.queue_size = 2
+    browser.device.get_queue.return_value = SimpleNamespace(
+        total_matches=7, update_id=19
+    )
+    assert (
+        browser.play_container(make_collection(), replace_queue=True, shuffle=True) == 5
+    )
+    browser.device.remove_range_from_queue.assert_called_once_with(0, 2, update_id=19)
+    browser.device.play_from_queue.assert_called_once_with(0)
+    assert browser.device.shuffle is True
+
+
+def test_play_container_queue_changed_never_removes_previous_items():
+    browser = make_collection_browser()
+    browser.device.queue_size = 2
+    browser.device.get_queue.return_value = SimpleNamespace(
+        total_matches=8, update_id=20
+    )
+    with pytest.raises(MusicServiceException, match="Queue changed"):
+        browser.play_container(make_collection(), replace_queue=True)
+    browser.device.remove_range_from_queue.assert_not_called()
+    browser.device.play_from_queue.assert_not_called()
+
+
+def test_play_container_failed_expansion_never_removes_previous_items():
+    browser = make_collection_browser()
+    browser.device.queue_size = 2
+    browser.device.avTransport.AddURIToQueue.return_value = {
+        "FirstTrackNumberEnqueued": "0",
+        "NumTracksAdded": "0",
+    }
+    with pytest.raises(MusicServiceException, match="did not add"):
+        browser.play_container(make_collection(), replace_queue=True)
+    browser.device.remove_range_from_queue.assert_not_called()
+    browser.device.play_from_queue.assert_not_called()
