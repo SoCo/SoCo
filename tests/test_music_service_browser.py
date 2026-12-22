@@ -1,6 +1,7 @@
-"""Tests for read-only configured music-service browsing."""
+"""Tests for configured music-service browsing."""
 
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -11,6 +12,10 @@ from soco.music_services.browser import (
     ConfiguredMusicServiceAccount,
     MusicServiceBrowseItem,
     MusicServiceBrowser,
+)
+from soco.music_services.browser.catalog import (
+    parse_presentation_map,
+    parse_string_tables,
 )
 from soco.music_services.browser.transport import _ConfiguredSmapiClient
 from soco.music_services.browser.util import _children, _local_name
@@ -248,6 +253,16 @@ def test_content_item_prefers_track_and_reads_content_type():
                     "name": "Song",
                     "contentType": "track",
                     "canEnumerate": False,
+                    "canPlay": True,
+                    "canResume": False,
+                    "isEphemeral": True,
+                    "duration": 180,
+                    "isFavorite": True,
+                    "isExplicit": False,
+                    "canSeek": True,
+                    "canSkip": False,
+                    "releaseDate": "2024-01-01",
+                    "mimeType": "audio/mpeg",
                 },
                 "container": {"name": "Album", "contentType": "album"},
             },
@@ -257,6 +272,16 @@ def test_content_item_prefers_track_and_reads_content_type():
     assert item.title == "Song"
     assert item.item_type == "track"
     assert item.kind == "mediaMetadata"
+    assert item.can_play is True
+    assert item.can_resume is False
+    assert item.is_ephemeral is True
+    assert item.duration == 180
+    assert item.is_favorite is True
+    assert item.is_explicit is False
+    assert item.can_seek is True
+    assert item.can_skip is False
+    assert item.release_date == "2024-01-01"
+    assert item.mime_type == "audio/mpeg"
 
     container = _content_item(
         {
@@ -266,6 +291,80 @@ def test_content_item_prefers_track_and_reads_content_type():
     )
     assert container.item_type == "album"
     assert container.kind == "mediaCollection"
+
+
+def test_content_item_reads_browse_policies_and_tags():
+    from soco.music_services.browser.content import _content_item
+
+    item = _content_item(
+        {
+            "id": {"objectId": "album:1"},
+            "content": {
+                "container": {
+                    "name": "Album",
+                    "type": "album",
+                    "tags": ["explicit"],
+                }
+            },
+            "browsePolicies": {
+                "canPlay": True,
+                "canEnumerate": False,
+                "canAddToFavorites": True,
+                "isEphemeral": True,
+                "isFavorite": False,
+            },
+        }
+    )
+
+    assert item.kind == "mediaCollection"
+    assert item.can_play is True
+    assert item.can_enumerate is False
+    assert item.can_browse is False
+    assert item.can_add_to_favorites is True
+    assert item.is_ephemeral is True
+    assert item.is_favorite is False
+    assert item.is_explicit is True
+
+
+def test_legacy_item_normalizes_soap_policies_and_metadata():
+    from soco.music_services.browser.models import _legacy_item
+
+    item = _legacy_item(
+        {
+            "id": "track:1",
+            "itemType": "track",
+            "title": "Song",
+            "canPlay": "true",
+            "canEnumerate": "false",
+            "canSkip": "true",
+            "canAddToFavorites": "true",
+            "isExplicit": "false",
+            "duration": "180",
+            "releaseDate": "2024-01-01",
+            "trackMetadata": {
+                "artist": "Artist",
+                "album": "Album",
+                "albumArtist": "Album Artist",
+                "artistId": "artist:1",
+                "albumId": "album:1",
+                "trackNumber": "3",
+                "mimeType": "audio/mpeg",
+            },
+        }
+    )
+
+    assert item.can_play is True
+    assert item.can_enumerate is False
+    assert item.can_skip is True
+    assert item.can_add_to_favorites is True
+    assert item.is_explicit is False
+    assert item.duration == "180"
+    assert item.release_date == "2024-01-01"
+    assert item.album_artist == "Album Artist"
+    assert item.artist_id == "artist:1"
+    assert item.album_id == "album:1"
+    assert item.track_number == "3"
+    assert item.mime_type == "audio/mpeg"
 
 
 def test_smapi_get_metadata_preserves_provider_quirks_and_artwork():
@@ -391,7 +490,11 @@ def test_manifest_root_returns_sections_and_embedded_items(monkeypatch):
         ]
     }
     session = FakeSession(
-        get_responses=[FakeResponse(json_value=manifest), FakeResponse(json_value=page)]
+        get_responses=[
+            FakeResponse(json_value=manifest),
+            FakeResponse(json_value=page),
+        ],
+        post_responses=[FakeResponse(content=SMAPI_METADATA)],
     )
     service = FakeService(manifest_uri="https://content.invalid/manifest.json")
     monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
@@ -401,15 +504,23 @@ def test_manifest_root_returns_sections_and_embedded_items(monkeypatch):
     )
     root = music_browser.get_metadata()
     library = root.items[0]
-    embedded = music_browser.get_metadata(library)
+    subpage = music_browser.get_metadata(library)
 
     assert music_browser.root_transport == "content"
     assert root.transport == "content"
     assert library.source_transport == "content-section"
-    assert embedded.items[0].item_id == "album:1"
-    assert embedded.items[0].album_art_uri == "https://img/400/400/1x1"
+    assert len(root.sections) == 1
+    assert root.sections[0].section_id == "library"
+    assert root.sections[0].items[0].item_id == "album:1"
+    assert root.sections[0].items[0].album_art_uri == "https://img/400/400/1x1"
+    assert subpage.transport == "smapi"
+    assert subpage.items[0].item_id == "library"
+    assert len(subpage.items) == 2
+    _soap_url, soap_request = session.post_calls[0]
+    envelope = XML.fromstring(soap_request["data"])
+    assert _children(envelope, "id")[0].text == "library"
     _url, request = session.get_calls[1]
-    assert request["headers"]["X-Sonos-Device-Id"] == "Sonos_household_00abcdef"
+    assert request["headers"]["X-Sonos-Device-Id"] == "Sonos_household_abcdef"
     assert request["headers"]["Authorization"] == "Bearer token-value"
 
 
@@ -436,7 +547,7 @@ def test_content_child_switches_to_smapi_with_account_scoped_household(monkeypat
     assert child.items[0].source_transport == "content"
     _url, request = session.post_calls[0]
     envelope = XML.fromstring(request["data"])
-    assert _children(envelope, "householdId")[0].text == ("Sonos_household_00abcdef")
+    assert _children(envelope, "householdId")[0].text == ("Sonos_household_abcdef")
 
 
 def test_manifest_without_browse_endpoint_falls_back_to_smapi(monkeypatch):
@@ -476,7 +587,7 @@ def test_search_uses_existing_music_service_category_map(monkeypatch):
     # Search runs under the account's OAuth device identity, not the bare
     # household ID: Apple rejects SMAPI calls under the plain household
     # identity with InvalidTokenException.
-    assert _children(envelope, "householdId")[0].text == ("Sonos_household_00abcdef")
+    assert _children(envelope, "householdId")[0].text == ("Sonos_household_abcdef")
 
 
 def test_search_combines_all_variants_and_labels_items(monkeypatch):
@@ -511,9 +622,7 @@ def test_search_combines_all_variants_and_labels_items(monkeypatch):
     assert len(session.post_calls) == 2
     for _url, request in session.post_calls:
         envelope = XML.fromstring(request["data"])
-        assert _children(envelope, "householdId")[0].text == (
-            "Sonos_household_00abcdef"
-        )
+        assert _children(envelope, "householdId")[0].text == ("Sonos_household_abcdef")
     _url, first = session.post_calls[0]
     _url, second = session.post_calls[1]
     first_envelope = XML.fromstring(first["data"])
@@ -620,7 +729,7 @@ def test_get_media_metadata_is_read_only(monkeypatch):
     # SMAPI providers reject the plain household identity (InvalidToken);
     # get_media_metadata must use the account-scoped device identity.
     household = _children(envelope, "householdId")
-    assert household and household[0].text == "Sonos_household_00abcdef"
+    assert household and household[0].text == "Sonos_household_abcdef"
 
 
 def test_sonos_uri_from_id_encodes_account_serial(monkeypatch):
@@ -633,8 +742,7 @@ def test_sonos_uri_from_id_encodes_account_serial(monkeypatch):
     uri = music_browser.sonos_uri_from_id("spotify:track:2qs5ZcLByNTctJKbhAZ9JE")
 
     assert uri == (
-        "x-sonosapi-stream:spotify%3Atrack%3A2qs5ZcLByNTctJKbhAZ9JE"
-        "?sid=204&flags=32&sn=3"
+        "x-sonosapi-stream:spotify:track:2qs5ZcLByNTctJKbhAZ9JE" "?sid=204&flags=0&sn=3"
     )
 
 
@@ -660,7 +768,7 @@ def test_sonos_uri_from_id_spotify_track_string_maps_to_spotify_resource(
 
     uri = music_browser.sonos_uri_from_id("spotify:track:7azylXFRsebfrIoAtwfjaB")
 
-    assert uri.startswith("x-sonos-spotify:spotify%3atrack%3a7azylXFRsebfrIoAtwfjaB?")
+    assert uri.startswith("x-sonos-spotify:spotify:track:7azylXFRsebfrIoAtwfjaB?")
     assert "sid=12" in uri
     assert "flags=8224" in uri
     assert "sn=3" in uri
@@ -682,7 +790,7 @@ def test_sonos_uri_from_id_spotify_legacy_service_id(monkeypatch):
 
     uri = music_browser.sonos_uri_from_id("spotify:track:7azylXFRsebfrIoAtwfjaB")
 
-    assert uri.startswith("x-sonos-spotify:spotify%3atrack%3a7azylXFRsebfrIoAtwfjaB?")
+    assert uri.startswith("x-sonos-spotify:spotify:track:7azylXFRsebfrIoAtwfjaB?")
     assert "sid=9" in uri
     assert "flags=8224" in uri
 
@@ -763,42 +871,6 @@ def test_get_last_update_returns_change_timestamps(monkeypatch):
     _url, request = session.post_calls[0]
     envelope = XML.fromstring(request["data"])
     assert _children(envelope, "getLastUpdate")
-
-
-def test_get_metadata_sends_sort_params(monkeypatch):
-    session = FakeSession(post_responses=[FakeResponse(content=SMAPI_METADATA)])
-    service = FakeService()
-    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
-    music_browser = MusicServiceBrowser(
-        "Example", account=make_account(), device=FakeDevice(), session=session
-    )
-
-    music_browser.get_metadata("library", sort_order="Artist", sort_ascending=False)
-
-    _url, request = session.post_calls[0]
-    envelope = XML.fromstring(request["data"])
-    op = _children(envelope, "getMetadata")[0]
-    fields = {_local_name(node.tag): node.text or "" for node in op}
-    assert fields["sortOrder"] == "Artist"
-    assert fields["sortAscending"] == "false"
-
-
-def test_get_metadata_omits_sort_params_when_unset(monkeypatch):
-    session = FakeSession(post_responses=[FakeResponse(content=SMAPI_METADATA)])
-    service = FakeService()
-    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
-    music_browser = MusicServiceBrowser(
-        "Example", account=make_account(), device=FakeDevice(), session=session
-    )
-
-    music_browser.get_metadata("library")
-
-    _url, request = session.post_calls[0]
-    envelope = XML.fromstring(request["data"])
-    op = _children(envelope, "getMetadata")[0]
-    fields = {_local_name(node.tag): node.text or "" for node in op}
-    assert "sortOrder" not in fields
-    assert "sortAscending" not in fields
 
 
 def test_available_search_variants_delegates_to_legacy(monkeypatch):
@@ -901,6 +973,81 @@ def test_session_id_invalid_fault_triggers_device_link_retry():
 
     assert result["items"]
     assert len(session.post_calls) == 2
+
+
+def test_device_cert_headers_and_credentials():
+    account = ConfiguredMusicServiceAccount(
+        204,
+        3,
+        "SA_RINCON52231_X_#Svc204-00abcdef-Token",
+        token="token-value",
+        key="key-value",
+        device_cert="device-cert",
+        ms_sig="ms-signature",
+    )
+    session = FakeSession(post_responses=[FakeResponse(content=SMAPI_METADATA)])
+    client = _ConfiguredSmapiClient(
+        FakeService(capabilities=str((1 << 17) | (1 << 18))),
+        account,
+        FakeDevice(),
+        FakeDevice.household_id,
+        "player-device-id",
+        "controller-id",
+        "UTC",
+        session=session,
+    )
+
+    client.get_metadata()
+
+    _url, request = session.post_calls[0]
+    assert request["headers"]["X-Sonos-DeviceCert"] == "device-cert"
+    assert request["headers"]["X-Sonos-MS-Sig"] == "ms-signature"
+    assert request["headers"]["Connection"] == "close"
+    assert request["headers"]["Accept-Encoding"] == "gzip"
+    assert request["headers"]["SOAPACTION"].startswith(
+        '"http://www.sonos.com/Services/1.1#'
+    )
+    envelope = XML.fromstring(request["data"])
+    assert _children(envelope, "deviceCert")[0].text == "device-cert"
+    assert _children(envelope, "zonePlayerId")[0].text == FakeDevice.uid
+
+
+def test_get_session_id_omits_zone_player_id():
+    session_response = b"""\
+    <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+      <s:Body>
+        <getSessionIdResponse xmlns="http://www.sonos.com/Services/1.1">
+          <getSessionIdResult>session-123</getSessionIdResult>
+        </getSessionIdResponse>
+      </s:Body>
+    </s:Envelope>
+    """
+    account = ConfiguredMusicServiceAccount(
+        204,
+        3,
+        "SA_RINCON52231_X_#Svc204-00abcdef-Token",
+        username="user",
+        password="password",
+    )
+    session = FakeSession(post_responses=[FakeResponse(content=session_response)])
+    client = _ConfiguredSmapiClient(
+        FakeService(auth_type="DeviceLink", capabilities=str(1 << 18)),
+        account,
+        FakeDevice(),
+        FakeDevice.household_id,
+        "player-device-id",
+        "controller-id",
+        "UTC",
+        session=session,
+    )
+
+    client.get_session_id()
+
+    _url, request = session.post_calls[0]
+    envelope = XML.fromstring(request["data"])
+    assert _children(envelope, "deviceId")
+    assert not _children(envelope, "zonePlayerId")
+    assert request["timeout"] == 40
 
 
 def test_user_id_password_credentials_stay_in_soap():
@@ -1381,6 +1528,154 @@ def test_presentation_map_resolves_string_ids(monkeypatch):
     assert rating["raw_on_success_string_id"] == "VoteUpSuccess"
 
 
+def test_string_tables_fallback_prefers_base_language_and_formats():
+    tables = browser.StringTables(
+        tables={
+            "zh-CN": {"Greeting": "你好"},
+            "en-US": {"Greeting": "Hello {name}", "Pair": "{artist} - {album}"},
+        }
+    )
+
+    assert tables.localized("en-GB") == tables.localized("en-US")
+    assert tables.format("Hello {name}", {"name": "Miles"}) == "Hello Miles"
+    assert tables.format("{artist} - {album}", {"artist": "Miles"}) == "Miles"
+
+
+def test_presentation_map_layout_for_item_resolves_lines_and_templates():
+    pmap = parse_presentation_map(PMAP_XML)
+    strings = parse_string_tables(STRINGS_XML)
+    item = MusicServiceBrowseItem(
+        "track:1",
+        "So What",
+        "mediaMetadata",
+        artist="Miles Davis",
+        album="Kind of Blue",
+        display_type="TitleWithArtist",
+    )
+
+    layout = pmap.layout_for(item, strings, "en-US")
+
+    assert layout["id"] == "TitleWithArtist"
+    assert layout["display_mode"] == ""
+    assert layout["item_thumbnails"] == "albumArtUri"
+    assert layout["lines"][0] == {"token": "title", "value": "So What"}
+    assert layout["lines"][1]["text"] == "Miles Davis - Kind of Blue"
+    assert layout["lines"][1]["raw_id"] == "Artist_And_Album"
+
+
+def test_presentation_map_search_categories_resolved_labels():
+    pmap = parse_presentation_map(PMAP_XML)
+    strings = browser.StringTables(
+        tables={
+            "en-US": {
+                "SearchTitle": "Apple Music",
+                "LibrarySearchTitle": "My Library",
+                "radioShows": "Radio Shows",
+            }
+        }
+    )
+
+    variants = pmap.search_categories_resolved(strings, "en-US")
+
+    assert variants[0]["label"] == "Apple Music"
+    assert variants[0]["categories"][0]["label"] == "Artists"
+    assert variants[0]["categories"][2]["label"] == "Radio Shows"
+    assert variants[1]["label"] == "My Library"
+
+
+def test_attach_presentation_sets_item_and_result_layouts(monkeypatch):
+    session = FakeSession(
+        get_responses=[
+            FakeResponse(content=PMAP_XML),
+            FakeResponse(content=STRINGS_XML),
+        ]
+    )
+    service = FakeService(
+        presentation_map_uri="https://content.invalid/pmap.xml",
+        strings_uri="https://content.invalid/strings.xml",
+    )
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+    item = MusicServiceBrowseItem(
+        "track:1",
+        "So What",
+        "mediaMetadata",
+        artist="Miles Davis",
+        album="Kind of Blue",
+        display_type="TitleWithArtist",
+    )
+    result = browser.MusicServiceBrowseResult([item], raw={"displayType": "GridView"})
+
+    music_browser.attach_presentation(result)
+
+    assert item.layout["lines"][1]["text"] == "Miles Davis - Kind of Blue"
+    assert result.layout["display_mode"] == "GRID"
+    assert result.presentation["page_size"] == 100
+    assert (
+        result.presentation["display_types"]["TitleWithArtist"]["lines"][1]["text"]
+        == "{artist} - {album}"
+    )
+
+
+def test_local_time_zone_uses_signed_offset():
+    from soco.music_services.browser.credentials import _local_time_zone
+
+    assert re.fullmatch(r"[+-]\d{2}:\d{2}", _local_time_zone())
+
+
+def test_attach_presentation_uses_root_node_for_modern_root(monkeypatch):
+    session = FakeSession(
+        get_responses=[
+            FakeResponse(content=PMAP_XML),
+            FakeResponse(content=STRINGS_XML),
+        ]
+    )
+    service = FakeService(
+        presentation_map_uri="https://content.invalid/pmap.xml",
+        strings_uri="https://content.invalid/strings.xml",
+    )
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+    result = browser.MusicServiceBrowseResult(
+        [], requested_id="root", raw={"displayType": "displayRootBrowse", "views": []}
+    )
+
+    music_browser.attach_presentation(result)
+
+    assert result.layout["id"] == "__root__"
+    assert result.layout["display_mode"] == "BRAND"
+
+
+def test_get_presentation_data_returns_resolved_map(monkeypatch):
+    session = FakeSession(
+        get_responses=[
+            FakeResponse(content=PMAP_XML),
+            FakeResponse(content=STRINGS_XML),
+        ]
+    )
+    service = FakeService(
+        presentation_map_uri="https://content.invalid/pmap.xml",
+        strings_uri="https://content.invalid/strings.xml",
+    )
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    data = music_browser.get_presentation_data()
+
+    assert data["page_size"] == 100
+    assert data["display_types"]["TitleWithArtist"]["lines"][1]["text"] == (
+        "{artist} - {album}"
+    )
+    assert data["search_categories"][0]["id"] == "SearchTitle"
+    assert music_browser.page_size == 100
+
+
 def test_get_manifest_returns_parsed_json_and_caches(monkeypatch):
     manifest = {
         "endpoints": [{"type": "browse", "uri": "https://content.invalid/browse/v1"}],
@@ -1399,7 +1694,7 @@ def test_get_manifest_returns_parsed_json_and_caches(monkeypatch):
     assert music_browser.get_manifest() == manifest
     assert music_browser.manifest_data == manifest
     assert music_browser.root_transport == "content"
-    # The manifest is fetched once during construction and cached afterwards.
+    # The manifest is fetched once on demand and cached afterwards.
     assert len(session.get_calls) == 1
 
 
@@ -1484,16 +1779,22 @@ def test_get_presentation_map_parses_all_blocks(monkeypatch):
         }
     ]
     assert pmap.stream_quality_badges == {"16bit": "Lossless"}
+    assert pmap.quality_badge_flags == {
+        "16bit": {"track_enabled": None, "program_enabled": None}
+    }
     assert pmap.now_playing_ratings == [
         {
             "propname": "vote",
             "value": "0",
             "type": None,
+            "state": None,
             "rating": {
                 "id": "1",
                 "string_id": "VoteUp",
                 "auto_skip": "NEVER",
                 "on_success_string_id": "VoteUpSuccess",
+                "on_failure_string_id": "",
+                "on_skip_limit_reached_string_id": "",
                 "type": None,
                 "state": None,
                 "icons": {
@@ -1668,3 +1969,833 @@ def test_set_played_seconds_requires_integer_seconds(monkeypatch):
 
     with pytest.raises(ValueError, match="invalid literal"):
         music_browser.set_played_seconds("track:1", "not-a-number")
+
+
+def test_manifest_schema_version_is_validated_when_present(monkeypatch):
+    manifest = {
+        "schemaVersion": "2.0",
+        "endpoints": [{"type": "browse", "uri": "https://content.invalid/browse/v1"}],
+    }
+    session = FakeSession(
+        get_responses=[
+            FakeResponse(json_value=manifest),
+            FakeResponse(json_value=manifest),
+        ]
+    )
+    service = FakeService(manifest_uri="https://content.invalid/manifest.json")
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    with pytest.raises(MusicServiceException, match="unsupported"):
+        music_browser.get_manifest()
+
+
+def test_manifest_schema_version_accepts_live_1_0_manifest(monkeypatch):
+    manifest = {
+        "schemaVersion": "1.0",
+        "endpoints": [{"type": "browse", "uri": "https://content.invalid/browse/v1"}],
+    }
+    session = FakeSession(get_responses=[FakeResponse(json_value=manifest)])
+    service = FakeService(manifest_uri="https://content.invalid/manifest.json")
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    assert music_browser.get_manifest() == manifest
+    assert music_browser.root_transport == "content"
+
+
+def test_manifest_artifact_uris_win_over_descriptor(monkeypatch):
+    manifest = {
+        "schemaVersion": "1.0",
+        "endpoints": [{"type": "browse", "uri": "https://content.invalid/browse/v1"}],
+        "presentationMap": {"uri": "https://content.invalid/manifest-pmap.xml"},
+        "strings": {"uri": "https://content.invalid/manifest-strings.xml"},
+    }
+    session = FakeSession(
+        get_responses=[
+            FakeResponse(json_value=manifest),
+            FakeResponse(content=PMAP_XML),
+            FakeResponse(content=STRINGS_XML),
+        ]
+    )
+    service = FakeService(
+        manifest_uri="https://content.invalid/manifest.json",
+        presentation_map_uri="https://content.invalid/legacy-pmap.xml",
+        strings_uri="https://content.invalid/legacy-strings.xml",
+    )
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    assert music_browser.presentation_map_uri == (
+        "https://content.invalid/manifest-pmap.xml"
+    )
+    assert music_browser.strings_uri == "https://content.invalid/manifest-strings.xml"
+    assert music_browser.get_presentation_map().uri == (
+        "https://content.invalid/manifest-pmap.xml"
+    )
+    assert music_browser.get_strings().uri == (
+        "https://content.invalid/manifest-strings.xml"
+    )
+    assert [url for url, _kwargs in session.get_calls] == [
+        "https://content.invalid/manifest.json",
+        "https://content.invalid/manifest-pmap.xml",
+        "https://content.invalid/manifest-strings.xml",
+    ]
+
+
+def test_line_string_id_wins_over_token():
+    pmap = parse_presentation_map(b"""\
+        <Presentation>
+          <PresentationMap type="DisplayType">
+            <DisplayType id="Both">
+              <Lines><Line token="title" stringId="Artist_And_Album"/></Lines>
+            </DisplayType>
+          </PresentationMap>
+        </Presentation>
+        """)
+    strings = parse_string_tables(STRINGS_XML)
+    item = MusicServiceBrowseItem(
+        "track:1",
+        "Raw title",
+        "mediaMetadata",
+        artist="Miles Davis",
+        album="Kind of Blue",
+        display_type="Both",
+    )
+
+    layout = pmap.layout_for(item, strings, "en-US")
+
+    assert layout["lines"] == [
+        {
+            "string_id": "Artist_And_Album",
+            "text": "Miles Davis - Kind of Blue",
+            "raw_id": "Artist_And_Album",
+        }
+    ]
+
+
+EXTENDED_PRIMARY_TRACK = b"""\
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+  <s:Body>
+    <getExtendedMetadataResponse xmlns="http://www.sonos.com/Services/1.1">
+      <getExtendedMetadataResult>
+        <mediaMetadata>
+          <id>track:1</id><itemType>track</itemType><title>Track</title>
+          <dynamicProperty>rating-value</dynamicProperty>
+        </mediaMetadata>
+        <relatedBrowse>
+          <id>related:1</id><type>ARTIST_BIO</type><title>Biography</title>
+        </relatedBrowse>
+        <relatedText>
+          <id>artist:1</id><type>ARTIST_BIO</type><text></text>
+        </relatedText>
+      </getExtendedMetadataResult>
+    </getExtendedMetadataResponse>
+  </s:Body>
+</s:Envelope>
+"""
+
+EXTENDED_TEXT = b"""\
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+  <s:Body>
+    <getExtendedMetadataTextResponse xmlns="http://www.sonos.com/Services/1.1">
+      <getExtendedMetadataTextResult>
+        Artist biography body
+      </getExtendedMetadataTextResult>
+    </getExtendedMetadataTextResponse>
+  </s:Body>
+</s:Envelope>
+"""
+
+
+def test_get_extended_metadata_preserves_primary_and_typed_relations(monkeypatch):
+    session = FakeSession(post_responses=[FakeResponse(content=EXTENDED_PRIMARY_TRACK)])
+    service = FakeService()
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    data = music_browser.get_extended_metadata("track:1")
+
+    assert data["primary"].item_id == "track:1"
+    assert data["primary"].raw["dynamicProperty"] == "rating-value"
+    assert data["items"] == []
+    assert data["relations"]["browse"] == [
+        {"id": "related:1", "type": "ARTIST_BIO", "title": "Biography"}
+    ]
+    assert data["relations"]["text"] == [
+        {"id": "artist:1", "type": "ARTIST_BIO", "text": ""}
+    ]
+    assert data["text"] == [{"id": "artist:1", "type": "ARTIST_BIO", "text": ""}]
+
+
+def test_get_extended_metadata_text_uses_declared_id_and_type(monkeypatch):
+    session = FakeSession(post_responses=[FakeResponse(content=EXTENDED_TEXT)])
+    service = FakeService()
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    text = music_browser.get_extended_metadata_text("artist:1", "ARTIST_BIO")
+
+    assert text == "Artist biography body"
+    _url, request = session.post_calls[0]
+    envelope = XML.fromstring(request["data"])
+    op = _children(envelope, "getExtendedMetadataText")[0]
+    fields = {_local_name(node.tag): node.text or "" for node in op}
+    assert fields == {"id": "artist:1", "type": "ARTIST_BIO"}
+
+
+def test_get_extended_metadata_text_requires_type(monkeypatch):
+    session = FakeSession()
+    service = FakeService()
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    with pytest.raises(MusicServiceException, match="metadata_type"):
+        music_browser.get_extended_metadata_text("artist:1", "")
+
+
+SCROLL_INDICES_TEXT = b"""\
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+  <s:Body>
+    <getScrollIndicesResponse xmlns="http://www.sonos.com/Services/1.1">
+      <getScrollIndicesResult>A,0,B,10,C,10</getScrollIndicesResult>
+    </getScrollIndicesResponse>
+  </s:Body>
+</s:Envelope>
+"""
+
+
+def test_get_scroll_indices_parses_standard_text_pairs(monkeypatch):
+    session = FakeSession(post_responses=[FakeResponse(content=SCROLL_INDICES_TEXT)])
+    service = FakeService()
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    data = music_browser.get_scroll_indices("albums")
+
+    assert data == {
+        "total": 3,
+        "indices": [
+            {"title": "A", "index": "0"},
+            {"title": "B", "index": "10"},
+            {"title": "C", "index": "10"},
+        ],
+    }
+
+
+def test_get_scroll_indices_rejects_malformed_text_pairs(monkeypatch):
+    malformed = SCROLL_INDICES_TEXT.replace(b"A,0,B,10,C,10", b"A,0,B")
+    session = FakeSession(post_responses=[FakeResponse(content=malformed)])
+    service = FakeService()
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    with pytest.raises(MusicServiceException, match="malformed"):
+        music_browser.get_scroll_indices("albums")
+
+
+def test_get_scroll_indices_respects_explicit_capability(monkeypatch):
+    session = FakeSession()
+    service = FakeService()
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+    item = MusicServiceBrowseItem(
+        "albums", "Albums", "mediaCollection", can_scroll=False
+    )
+
+    with pytest.raises(MusicServiceException, match="does not support scroll"):
+        music_browser.get_scroll_indices(item)
+    assert session.post_calls == []
+
+
+def test_failed_manifest_does_not_freeze_content_endpoint(monkeypatch):
+    manifest = {
+        "endpoints": [{"type": "browse", "uri": "https://content.invalid/browse/v1"}]
+    }
+    page = {"views": []}
+    session = FakeSession(
+        get_responses=[
+            FakeResponse(status_code=500),
+            FakeResponse(json_value=manifest),
+            FakeResponse(json_value=page),
+        ]
+    )
+    service = FakeService(manifest_uri="https://content.invalid/manifest.json")
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    with pytest.raises(MusicServiceException, match="manifest request failed"):
+        music_browser.get_metadata()
+    assert session.post_calls == []
+    root = music_browser.get_metadata()
+    assert music_browser.get_manifest() == manifest
+    assert music_browser.root_transport == "content"
+    assert root.transport == "content"
+    assert len(session.get_calls) == 3
+
+
+def test_section_enumeration_uses_smapi_in_both_modes(monkeypatch):
+    manifest = {
+        "endpoints": [{"type": "browse", "uri": "https://content.invalid/browse/v1"}]
+    }
+    page = {
+        "views": [
+            {
+                "id": {"objectId": "library"},
+                "displayType": "grid",
+                "content": {"container": {"name": "Library"}},
+                "total": 1,
+                "items": [
+                    {
+                        "id": {"objectId": "album:1"},
+                        "content": {"container": {"name": "Album"}},
+                    }
+                ],
+            }
+        ]
+    }
+    session = FakeSession(
+        get_responses=[
+            FakeResponse(json_value=manifest),
+            FakeResponse(json_value=page),
+        ],
+        post_responses=[
+            FakeResponse(content=SMAPI_METADATA),
+            FakeResponse(content=SMAPI_METADATA),
+        ],
+    )
+    service = FakeService(manifest_uri="https://content.invalid/manifest.json")
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+    root = music_browser.get_metadata()
+    section = root.items[0]
+
+    normal = music_browser.get_metadata(section)
+    recursive = music_browser.get_metadata(section, recursive=True)
+
+    assert normal.transport == "smapi"
+    assert recursive.transport == "smapi"
+    assert len(session.post_calls) == 2
+    for recursive_expected, (_url, request) in zip((False, True), session.post_calls):
+        envelope = XML.fromstring(request["data"])
+        assert _children(envelope, "id")[0].text == "library"
+        assert bool(_children(envelope, "recursive")) == recursive_expected
+
+
+def test_root_content_presentation_is_isolated_per_request(monkeypatch):
+    manifest = {
+        "endpoints": [{"type": "browse", "uri": "https://content.invalid/browse/v1"}],
+        "presentationMap": {"uri": "https://content.invalid/pmap.xml"},
+        "strings": {"uri": "https://content.invalid/strings.xml"},
+    }
+    page = {
+        "views": [
+            {
+                "id": {"objectId": "library"},
+                "displayType": "GreetingView",
+                "content": {"container": {"name": "Library"}},
+                "total": 1,
+                "items": [
+                    {
+                        "id": {"objectId": "album:1"},
+                        "displayType": "GreetingView",
+                        "content": {"container": {"name": "Album"}},
+                    }
+                ],
+            }
+        ]
+    }
+    pmap = b"""\
+    <Presentation>
+      <PresentationMap type="DisplayType">
+        <DisplayType id="GreetingView">
+          <Lines><Line stringId="Greeting"/></Lines>
+        </DisplayType>
+      </PresentationMap>
+    </Presentation>
+    """
+    strings = b"""\
+    <stringtables xmlns="http://sonos.com/sonosapi">
+      <stringtable xml:lang="en-US">
+        <string stringId="Greeting">Hello</string>
+      </stringtable>
+      <stringtable xml:lang="de-DE">
+        <string stringId="Greeting">Hallo</string>
+      </stringtable>
+    </stringtables>
+    """
+    session = FakeSession(
+        get_responses=[
+            FakeResponse(json_value=manifest),
+            FakeResponse(json_value=page),
+            FakeResponse(content=pmap),
+            FakeResponse(content=strings),
+            FakeResponse(json_value=page),
+            FakeResponse(json_value=page),
+        ]
+    )
+    service = FakeService(manifest_uri="https://content.invalid/manifest.json")
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+    english = music_browser.get_metadata(include_presentation=True, lang="en-US")
+    plain = music_browser.get_metadata(include_presentation=False)
+    german = music_browser.get_metadata(include_presentation=True, lang="de-DE")
+
+    assert english.sections[0].items[0].layout["lines"][0]["text"] == "Hello"
+    assert plain.sections[0].items[0].layout == {}
+    assert german.sections[0].items[0].layout["lines"][0]["text"] == "Hallo"
+    assert english.sections[0].items[0].layout["lines"][0]["text"] == "Hello"
+
+
+def test_search_uses_presentation_map_variants(monkeypatch):
+    manifest = {
+        "endpoints": [{"type": "browse", "uri": "https://content.invalid/browse/v1"}],
+        "presentationMap": {"uri": "https://content.invalid/pmap.xml"},
+    }
+    session = FakeSession(
+        get_responses=[
+            FakeResponse(json_value=manifest),
+            FakeResponse(content=PMAP_XML),
+        ],
+        post_responses=[FakeResponse(content=SEARCH_RESPONSE)],
+    )
+    service = FakeService(
+        manifest_uri="https://content.invalid/manifest.json",
+        search_variants={"tracks": [("Legacy", "legacy:track")]},
+    )
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    result = music_browser.search("tracks", "hello")
+
+    assert result.items[0].item_id == "track:1"
+    _url, request = session.post_calls[0]
+    envelope = XML.fromstring(request["data"])
+    assert _children(envelope, "id")[0].text == "song"
+    assert music_browser.available_search_categories == [
+        "artists",
+        "tracks",
+        "radioShows",
+    ]
+
+
+def test_multi_variant_search_exposes_per_variant_pages(monkeypatch):
+    session = FakeSession(
+        post_responses=[
+            FakeResponse(content=SEARCH_RESPONSE),
+            FakeResponse(content=SEARCH_RESPONSE.replace(b"track:1", b"track:9")),
+        ]
+    )
+    service = FakeService(
+        search_variants={
+            "tracks": [
+                ("SearchTitle", "search:track"),
+                ("LibrarySearchTitle", "librarytrack"),
+            ]
+        }
+    )
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    result = music_browser.search("tracks", "hello", index=10, count=5)
+
+    assert [page["variant"] for page in result.variant_pages] == [
+        "SearchTitle",
+        "LibrarySearchTitle",
+    ]
+    assert [page["mapped_id"] for page in result.variant_pages] == [
+        "search:track",
+        "librarytrack",
+    ]
+    assert [page["count"] for page in result.variant_pages] == [1, 1]
+    assert [page["total"] for page in result.variant_pages] == [1, 1]
+    assert [
+        item.item_id for page in result.variant_pages for item in page["items"]
+    ] == ["track:1", "track:9"]
+
+
+def test_invalidate_caches_refreshes_manifest_and_endpoint(monkeypatch):
+    manifest = {
+        "endpoints": [{"type": "browse", "uri": "https://content.invalid/browse/v1"}]
+    }
+    session = FakeSession(
+        get_responses=[
+            FakeResponse(json_value=manifest),
+            FakeResponse(json_value={"views": []}),
+            FakeResponse(json_value=manifest),
+            FakeResponse(json_value={"views": []}),
+        ]
+    )
+    service = FakeService(manifest_uri="https://content.invalid/manifest.json")
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    assert music_browser.get_metadata().transport == "content"
+    music_browser.invalidate_caches()
+    assert music_browser.get_metadata().transport == "content"
+    assert music_browser.root_transport == "content"
+    assert len(session.get_calls) == 4
+    assert session.post_calls == []
+
+
+CLASSIC_SEARCH_CATEGORIES = b"""\
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+  <s:Body>
+    <getMetadataResponse xmlns="http://www.sonos.com/Services/1.1">
+      <getMetadataResult>
+        <index>0</index><count>3</count><total>3</total>
+        <mediaCollection>
+          <id>artist</id><title>Artist</title><itemType>search</itemType>
+        </mediaCollection>
+        <mediaCollection>
+          <id>album</id><title>Album</title><itemType>search</itemType>
+        </mediaCollection>
+        <mediaCollection>
+          <id>track</id><title>Track</title><itemType>search</itemType>
+        </mediaCollection>
+      </getMetadataResult>
+    </getMetadataResponse>
+  </s:Body>
+</s:Envelope>
+"""
+
+EMPTY_METADATA = b"""\
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+  <s:Body>
+    <getMetadataResponse xmlns="http://www.sonos.com/Services/1.1">
+      <getMetadataResult>
+        <index>0</index><count>0</count><total>0</total>
+      </getMetadataResult>
+    </getMetadataResponse>
+  </s:Body>
+</s:Envelope>
+"""
+
+
+def test_classic_search_discovery_supplies_categories_and_mapped_ids(monkeypatch):
+    session = FakeSession(
+        post_responses=[
+            FakeResponse(content=CLASSIC_SEARCH_CATEGORIES),
+            FakeResponse(content=SEARCH_RESPONSE),
+        ]
+    )
+    service = FakeService(search_variants={})
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    assert music_browser.available_search_categories == [
+        "artists",
+        "albums",
+        "tracks",
+    ]
+    assert music_browser.search_categories == [
+        {
+            "id": "classic",
+            "label": "Search",
+            "categories": [
+                {
+                    "id": "artists",
+                    "label": "Artist",
+                    "mapped_id": "artist",
+                    "custom": False,
+                },
+                {
+                    "id": "albums",
+                    "label": "Album",
+                    "mapped_id": "album",
+                    "custom": False,
+                },
+                {
+                    "id": "tracks",
+                    "label": "Track",
+                    "mapped_id": "track",
+                    "custom": False,
+                },
+            ],
+        }
+    ]
+    result = music_browser.search("tracks", "hello")
+    assert result.items[0].item_id == "track:1"
+    _url, request = session.post_calls[1]
+    envelope = XML.fromstring(request["data"])
+    assert _children(envelope, "id")[0].text == "track"
+
+
+def test_presentation_map_search_categories_win_when_both_sources_exist(monkeypatch):
+    manifest = {
+        "endpoints": [{"type": "browse", "uri": "https://content.invalid/browse/v1"}],
+        "presentationMap": {"uri": "https://content.invalid/pmap.xml"},
+    }
+    session = FakeSession(
+        get_responses=[
+            FakeResponse(json_value=manifest),
+            FakeResponse(content=PMAP_XML),
+        ],
+        post_responses=[FakeResponse(content=CLASSIC_SEARCH_CATEGORIES)],
+    )
+    service = FakeService(manifest_uri="https://content.invalid/manifest.json")
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    assert music_browser.available_search_categories == [
+        "artists",
+        "tracks",
+        "radioShows",
+    ]
+    assert session.post_calls == []
+
+
+def test_no_search_categories_are_not_fabricated(monkeypatch):
+    session = FakeSession(post_responses=[FakeResponse(content=EMPTY_METADATA)])
+    service = FakeService(search_variants={})
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    assert music_browser.available_search_categories == []
+    assert music_browser.search_categories == []
+
+
+def test_transport_search_preserves_requested_count_and_total(monkeypatch):
+    response = SEARCH_RESPONSE.replace(
+        b"<count>1</count><total>1</total>", b"<count>100</count><total>1500</total>"
+    )
+    session = FakeSession(post_responses=[FakeResponse(content=response)])
+    service = FakeService()
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    client = _ConfiguredSmapiClient(
+        service,
+        make_account(),
+        FakeDevice(),
+        FakeDevice.household_id,
+        "player-device-id",
+        "controller-id",
+        "UTC",
+        session=session,
+    )
+
+    result = client.search("song", "hello", index=950, count=100)
+
+    assert result["total"] == 1500
+    _url, request = session.post_calls[0]
+    envelope = XML.fromstring(request["data"])
+    assert _children(envelope, "count")[0].text == "100"
+    assert _children(envelope, "index")[0].text == "950"
+
+
+def test_multi_variant_search_accepts_per_variant_indexes(monkeypatch):
+    session = FakeSession(
+        post_responses=[
+            FakeResponse(content=SEARCH_RESPONSE),
+            FakeResponse(content=SEARCH_RESPONSE.replace(b"track:1", b"track:9")),
+        ]
+    )
+    service = FakeService(
+        search_variants={
+            "tracks": [
+                ("SearchTitle", "search:track"),
+                ("LibrarySearchTitle", "librarytrack"),
+            ]
+        }
+    )
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    result = music_browser.search(
+        "tracks",
+        "hello",
+        count=50,
+        variant_indices={"SearchTitle": 0, "LibrarySearchTitle": 100},
+    )
+
+    assert [page["index"] for page in result.variant_pages] == [0, 100]
+    for expected, (_url, request) in zip([0, 100], session.post_calls):
+        envelope = XML.fromstring(request["data"])
+        assert _children(envelope, "index")[0].text == str(expected)
+
+
+@pytest.mark.parametrize(
+    "version, accepted",
+    [
+        ("1.0", True),
+        ("1.1", False),
+        ("2.0", False),
+        (None, True),
+        ("1", False),
+        ("x.y", False),
+        ("0.9", True),
+        ("-1.0", False),
+    ],
+)
+def test_manifest_schema_version_boundaries(monkeypatch, version, accepted):
+    manifest = {
+        "endpoints": [{"type": "browse", "uri": "https://content.invalid/browse/v1"}]
+    }
+    if version is not None:
+        manifest["schemaVersion"] = version
+    session = FakeSession(
+        get_responses=[
+            FakeResponse(json_value=manifest),
+            FakeResponse(json_value=manifest),
+        ]
+    )
+    service = FakeService(manifest_uri="https://content.invalid/manifest.json")
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    if accepted:
+        assert music_browser.get_manifest() == manifest
+    else:
+        with pytest.raises(MusicServiceException, match="schemaVersion"):
+            music_browser.get_manifest()
+
+
+def test_classic_discovery_does_not_advertise_non_search_containers(monkeypatch):
+    session = FakeSession(post_responses=[FakeResponse(content=SMAPI_METADATA)])
+    service = FakeService(search_variants={})
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    assert music_browser.available_search_categories == []
+    assert music_browser.search_categories == []
+    assert len(session.post_calls) == 1
+
+
+def test_legacy_search_groups_match_backend_and_keep_variant_ids(monkeypatch):
+    session = FakeSession(post_responses=[FakeResponse(content=SEARCH_RESPONSE)])
+    service = FakeService(
+        search_variants={
+            "tracks": [
+                ("catalog", "search:track"),
+                ("library", "librarytrack"),
+            ],
+            "artists": [("catalog", "search:artist")],
+        }
+    )
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    groups = music_browser.search_categories
+    assert [group["id"] for group in groups] == ["catalog", "library"]
+    assert [item["id"] for item in groups[0]["categories"]] == ["tracks", "artists"]
+    assert music_browser.available_search_variants["tracks"] == ["catalog", "library"]
+    assert session.post_calls == []
+    result = music_browser.search("tracks", "hello", variant=groups[1]["id"])
+    assert result.items[0].item_id == "track:1"
+    envelope = XML.fromstring(session.post_calls[0][1]["data"])
+    assert _children(envelope, "id")[0].text == "librarytrack"
+
+
+@pytest.mark.parametrize(
+    "source_transport, expected_mode",
+    [
+        ("smapi", "GRID"),
+        ("content", "GRID"),
+        ("content-section", None),
+    ],
+)
+def test_browse_result_uses_parent_declared_display_not_root_view_preview(
+    monkeypatch, source_transport, expected_mode
+):
+    session = FakeSession(
+        get_responses=[FakeResponse(content=PMAP_XML)],
+        post_responses=[FakeResponse(content=SMAPI_METADATA)],
+    )
+    service = FakeService(presentation_map_uri="https://content.invalid/pmap.xml")
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+    parent = MusicServiceBrowseItem(
+        "library",
+        "Library",
+        "mediaCollection",
+        source_transport=source_transport,
+        display_type="GridView",
+    )
+    result = music_browser.get_metadata(parent, include_presentation=True)
+
+    assert result.transport == "smapi"
+    assert result.layout.get("display_mode") == expected_mode
+
+
+def test_same_variant_distinct_search_routes_have_independent_indexes(monkeypatch):
+    pmap = PMAP_XML.replace(
+        b'<Category id="tracks" mappedId="song"/>',
+        b'<Category id="tracks" mappedId="song"/>'
+        b'<Category id="tracks" mappedId="live_song"/>'
+        b'<Category id="tracks" mappedId="song"/>',
+    )
+    session = FakeSession(
+        get_responses=[FakeResponse(content=pmap)],
+        post_responses=[
+            FakeResponse(content=SEARCH_RESPONSE),
+            FakeResponse(content=SEARCH_RESPONSE),
+        ],
+    )
+    service = FakeService(presentation_map_uri="https://content.invalid/pmap.xml")
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    offsets = {
+        json.dumps(["SearchTitle", "song"], separators=(",", ":")): 0,
+        json.dumps(["SearchTitle", "live_song"], separators=(",", ":")): 100,
+    }
+    result = music_browser.search(
+        "tracks", "hello", variant="SearchTitle", variant_indices=offsets
+    )
+
+    assert [page["route_key"] for page in result.variant_pages] == list(offsets)
+    assert [page["index"] for page in result.variant_pages] == [0, 100]
+    assert len(session.post_calls) == 2
+    for mapped_id, expected_index, (_url, request) in zip(
+        ["song", "live_song"], [0, 100], session.post_calls
+    ):
+        envelope = XML.fromstring(request["data"])
+        assert _children(envelope, "id")[0].text == mapped_id
+        assert _children(envelope, "index")[0].text == str(expected_index)

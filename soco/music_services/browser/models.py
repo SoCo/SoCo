@@ -1,6 +1,12 @@
 """Normalized browse models for configured music-service browsing."""
 
-from .util import _artwork_uri, _as_mapping, _as_string
+from .util import (
+    _artwork_uri,
+    _as_mapping,
+    _as_string,
+    _explicit_bool,
+    _explicit_from_tags,
+)
 
 
 class MusicServiceBrowseItem:
@@ -13,12 +19,31 @@ class MusicServiceBrowseItem:
         kind,
         item_type="",
         artist="",
+        album="",
+        album_artist="",
+        artist_id="",
+        album_id="",
+        track_number=None,
         summary="",
         album_art_uri="",
         source_transport="smapi",
         section="",
         display_type="",
         variant="",
+        can_play=None,
+        can_enumerate=None,
+        can_resume=None,
+        can_add_to_favorites=None,
+        is_ephemeral=None,
+        duration=None,
+        is_favorite=None,
+        is_explicit=None,
+        can_seek=None,
+        can_skip=None,
+        can_scroll=None,
+        release_date="",
+        mime_type="",
+        layout=None,
         raw=None,
     ):
         self.item_id = item_id
@@ -26,12 +51,31 @@ class MusicServiceBrowseItem:
         self.kind = kind
         self.item_type = item_type
         self.artist = artist
+        self.album = album
+        self.album_artist = album_artist
+        self.artist_id = artist_id
+        self.album_id = album_id
+        self.track_number = track_number
         self.summary = summary
         self.album_art_uri = album_art_uri
         self.source_transport = source_transport
         self.section = section
         self.display_type = display_type
         self.variant = variant
+        self.can_play = can_play
+        self.can_enumerate = can_enumerate
+        self.can_resume = can_resume
+        self.can_add_to_favorites = can_add_to_favorites
+        self.is_ephemeral = is_ephemeral
+        self.duration = duration
+        self.is_favorite = is_favorite
+        self.is_explicit = is_explicit
+        self.can_seek = can_seek
+        self.can_skip = can_skip
+        self.can_scroll = can_scroll
+        self.release_date = release_date
+        self.mime_type = mime_type
+        self.layout = layout or {}
         self.raw = raw or {}
 
     def __repr__(self):
@@ -43,7 +87,47 @@ class MusicServiceBrowseItem:
     @property
     def can_browse(self):
         """bool: Whether selecting this item should request child metadata."""
+        if self.can_enumerate is not None:
+            return self.can_enumerate
         return self.kind == "mediaCollection"
+
+
+class MusicServiceBrowseSection:
+    """One ordered modern-root view with its embedded child items."""
+
+    def __init__(
+        self,
+        section_id,
+        title,
+        display_type="",
+        items=None,
+        total=None,
+        can_enumerate=None,
+        can_play=None,
+        can_add_to_favorites=None,
+        is_ephemeral=None,
+        is_favorite=None,
+        layout=None,
+        raw=None,
+    ):
+        self.section_id = section_id
+        self.title = title
+        self.display_type = display_type
+        self.items = list(items or [])
+        self.total = len(self.items) if total is None else int(total)
+        self.can_enumerate = can_enumerate
+        self.can_play = can_play
+        self.can_add_to_favorites = can_add_to_favorites
+        self.is_ephemeral = is_ephemeral
+        self.is_favorite = is_favorite
+        self.layout = layout or {}
+        self.raw = raw or {}
+
+    def __repr__(self):
+        return (
+            f"<{self.__class__.__name__} {self.title!r} "
+            f"({self.section_id}) items={len(self.items)} at {hex(id(self))}>"
+        )
 
 
 class MusicServiceBrowseResult:
@@ -57,15 +141,25 @@ class MusicServiceBrowseResult:
         transport="smapi",
         requested_id="root",
         endpoint="",
+        layout=None,
+        presentation=None,
+        presentation_error="",
+        sections=None,
+        variant_pages=None,
         raw=None,
     ):
         self.items = list(items)
+        self.sections = list(sections or [])
         self.index = int(index)
         self.count = len(self.items)
         self.total = self.count if total is None else int(total)
         self.transport = transport
         self.requested_id = requested_id
         self.endpoint = endpoint
+        self.layout = layout or {}
+        self.presentation = presentation
+        self.presentation_error = presentation_error
+        self.variant_pages = list(variant_pages or [])
         self.raw = raw
 
     def __repr__(self):
@@ -79,17 +173,50 @@ class MusicServiceBrowseResult:
 def _legacy_item(record, source_transport="smapi"):
     """Normalize one legacy SMAPI record."""
     metadata = _as_mapping(record.get("trackMetadata") or record.get("streamMetadata"))
-    artist = _as_string(metadata.get("artist", record.get("artist", "")))
+
+    def field(key, default=None):
+        if key in metadata:
+            return metadata[key]
+        return record.get(key, default)
+
+    artist = _as_string(field("artist", ""))
+    album_value = field("album", "")
+    album = _as_string(album_value) or _as_string(_as_mapping(album_value).get("name"))
+    album_artist = _as_string(field("albumArtist", ""))
+    artist_id = _as_string(field("artistId", ""))
+    album_id = _as_string(field("albumId", ""))
+    track_number = field("trackNumber")
     title = record.get("title") or record.get("name") or record.get("id", "")
+    explicit = _explicit_bool(field("isExplicit"))
+    if explicit is None:
+        explicit = _explicit_from_tags(record.get("tags"))
     return MusicServiceBrowseItem(
         item_id=str(record.get("id", "")),
         title=title,
         kind=record.get("kind", record.get("provider_kind", "mediaMetadata")),
         item_type=str(record.get("itemType", "")),
         artist=artist,
+        album=album,
+        album_artist=album_artist,
+        artist_id=artist_id,
+        album_id=album_id,
+        track_number=track_number,
         summary=str(record.get("summary", "")),
         album_art_uri=_artwork_uri(record),
         source_transport=source_transport,
         display_type=str(record.get("displayType", "")),
+        can_play=_explicit_bool(record.get("canPlay")),
+        can_enumerate=_explicit_bool(record.get("canEnumerate")),
+        can_resume=_explicit_bool(record.get("canResume")),
+        can_add_to_favorites=_explicit_bool(record.get("canAddToFavorites")),
+        is_ephemeral=_explicit_bool(record.get("isEphemeral")),
+        duration=field("duration"),
+        is_favorite=_explicit_bool(record.get("isFavorite")),
+        is_explicit=explicit,
+        can_seek=_explicit_bool(record.get("canSeek")),
+        can_skip=_explicit_bool(record.get("canSkip")),
+        can_scroll=_explicit_bool(record.get("canScroll")),
+        release_date=_as_string(field("releaseDate", "")),
+        mime_type=_as_string(field("mimeType", "")),
         raw=dict(record),
     )

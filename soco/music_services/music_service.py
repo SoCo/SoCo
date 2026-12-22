@@ -190,7 +190,21 @@ class MusicServiceSoapClient:
             ) from exc
         except SoapFault as exc:
             # Guard against faults with no code (eg Atmosphere)
-            if exc.faultcode and "Client.AuthTokenExpired" in exc.faultcode:
+            auth_faults = (
+                "AuthTokenExpired",
+                "LoginInvalid",
+                "LoginDisabled",
+                "LoginUnauthorized",
+                "LoginUnsupported",
+                "DeviceLimit",
+                "UnsupportedTerritory",
+                "SessionIdInvalid",
+                "DeviceCertRequired",
+                "DeviceCertInvalid",
+                "DeviceCertExpired",
+                "DeviceCertRevoked",
+            )
+            if exc.faultcode and any(fault in exc.faultcode for fault in auth_faults):
                 raise MusicServiceAuthException(
                     f"Authorization for {self.music_service.service_name} "
                     "expired, is invalid or has not yet been completed: "
@@ -560,15 +574,13 @@ class MusicService:
             auth = auth_element.attrib
             result_value.update(auth)
 
-            # Get presentation map
+            # Get presentation map and strings document
             presentation_element = service.find(".//PresentationMap")
             if presentation_element is not None:
                 result_value["PresentationMapUri"] = presentation_element.get("Uri")
-                # FIXME these strings seem to have definitions of
-                # custom search categories, check whether it is
-                # implemented
-                # FIXME is this right, or are we getting the same element twice?
-                result_value["StringsUri"] = presentation_element.get("Uri")
+            strings_element = service.find(".//Strings")
+            if strings_element is not None:
+                result_value["StringsUri"] = strings_element.get("Uri")
 
             # Get manifest information if available
             manifest_element = service.find("Manifest")
@@ -624,10 +636,9 @@ class MusicService:
         """Fetch and parse the service search categories, keeping every variant.
 
         A presentation map may declare several ``<SearchCategories>`` blocks
-        for the same logical category, each scoping the search differently.
-        Apple Music, for example, declares ``SearchTitle`` (the whole catalog)
-        and ``LibrarySearchTitle`` (only the user's saved library) with
-        distinct mapped ids (``artist`` vs ``libraryartist``).
+        for the same logical category, each scoping the search differently,
+        for example a whole-catalog search and a saved-library search with
+        distinct mapped ids.
 
         Returns:
             dict: Each key is a search category (eg ``'artists'``) and each
@@ -639,9 +650,7 @@ class MusicService:
         # Is it already cached? If so, return it
         if self._search_prefix_map is not None:
             return self._search_prefix_map
-        # Not cached. Fetch and parse presentation map
-        self._search_prefix_map = {}
-        # TuneIn does not have a pmap. Its search keys are is search:station,
+        # TuneIn does not have a pmap. Its search keys are search:station,
         # search:show, search:host
         if self.service_name == "TuneIn":
             self._search_prefix_map = {
@@ -666,6 +675,7 @@ class MusicService:
                 self.presentation_map_uri = pmap_element.get("uri")
         if self.presentation_map_uri is None:
             # Assume not searchable?
+            self._search_prefix_map = {}
             return self._search_prefix_map
         log.debug("Fetching presentation map from %s", self.presentation_map_uri)
         pmap = requests.get(self.presentation_map_uri, timeout=9)
@@ -681,6 +691,7 @@ class MusicService:
         # eg 'SearchTitle' for the catalog and 'LibrarySearchTitle' for the
         # user's library). Entries for the same category across blocks are all
         # preserved so callers can choose which variant to search.
+        variants = {}
         for block in pmap_root.findall(".//SearchCategories"):
             variant = block.get("stringId", "default")
             for category in block.findall(".//Category"):
@@ -690,13 +701,12 @@ class MusicService:
                 # other services. Reference:
                 # https://github.com/SoCo/SoCo/pull/869#issuecomment-991353397
                 mapped_id = category.get("mappedId") or category.get("id")
-                self._search_prefix_map.setdefault(category.get("id"), []).append(
-                    (variant, mapped_id)
-                )
+                variants.setdefault(category.get("id"), []).append((variant, mapped_id))
             for category in block.findall(".//CustomCategory"):
-                self._search_prefix_map.setdefault(category.get("stringId"), []).append(
+                variants.setdefault(category.get("stringId"), []).append(
                     (variant, category.get("mappedId"))
                 )
+        self._search_prefix_map = variants
         return self._search_prefix_map
 
     def _get_search_prefix_map(self):
@@ -723,12 +733,11 @@ class MusicService:
     def available_search_variants(self):
         """dict: Every search variant offered per category.
 
-        Some services scope a search category in more than one way. Apple
-        Music, for example, offers ``'SearchTitle'`` (the whole catalog) and
-        ``'LibrarySearchTitle'`` (the user's saved library) for the same
+        Some services scope a search category in more than one way, for
+        example a whole-catalog search and a saved-library search for the same
         categories. This maps each category to its list of variant names:
 
-        >>> print(apple_music.available_search_variants)
+        >>> print(service.available_search_variants)
         {'artists': ['SearchTitle', 'LibrarySearchTitle'], ...}
 
         Services with a single search mode map each category to ``['default']``.
@@ -904,15 +913,7 @@ class MusicService:
     #    search(xs:string id, xs:string term, xs:string index, xs:int count)
     #    setPlayedSeconds(xs:string id, xs:int seconds)
 
-    def get_metadata(
-        self,
-        item="root",
-        index=0,
-        count=100,
-        recursive=False,
-        sort_order=None,
-        sort_ascending=None,
-    ):
+    def get_metadata(self, item="root", index=0, count=100, recursive=False):
         """Get metadata for a container or item.
 
         Args:
@@ -923,10 +924,6 @@ class MusicService:
             count (int): The maximum number of items to return. Default 100.
             recursive (bool): Whether the browse should recurse into sub-items
                 (Does not always work). Defaults to `False`.
-            sort_order (str, optional): A provider-supported sort key such as
-                ``'Artist'`` or ``'Album'``. Only sent when provided.
-            sort_ascending (bool, optional): Whether the sort is ascending.
-                Only sent when provided.
 
         Returns:
             ~collections.OrderedDict: The item or container's metadata,
@@ -941,17 +938,15 @@ class MusicService:
             item_id = item.id  # pylint: disable=no-member
         else:
             item_id = item
-        args = [
-            ("id", item_id),
-            ("index", index),
-            ("count", count),
-            ("recursive", 1 if recursive else 0),
-        ]
-        if sort_order:
-            args.append(("sortOrder", sort_order))
-        if sort_ascending is not None:
-            args.append(("sortAscending", 1 if sort_ascending else 0))
-        response = self.soap_client.call("getMetadata", args)
+        response = self.soap_client.call(
+            "getMetadata",
+            [
+                ("id", item_id),
+                ("index", index),
+                ("count", count),
+                ("recursive", 1 if recursive else 0),
+            ],
+        )
         return parse_response(self, response, "browse")
 
     def search(self, category, term="", index=0, count=100, variant=None):

@@ -5,10 +5,8 @@ from collections.abc import Mapping
 SOAP_ENV = "http://schemas.xmlsoap.org/soap/envelope/"
 SMAPI_NS = "http://www.sonos.com/Services/1.1"
 
-# This is the user agent used by the desktop-controller flow on which the
-# implementation is based. Some music services are surprisingly strict
-# about Sonos controller identity strings, so this should not be replaced
-# with requests' default user agent merely for tidiness.
+# User agent used for Sonos controller-style requests. Keep it explicit
+# rather than relying on requests' default user agent.
 DESKTOP_USER_AGENT = (
     "Linux UPnP/1.0 Sonos/90.0-77070 (WDCR:Microsoft Windows NT 10.0.19045 64-bit)"
 )
@@ -84,6 +82,25 @@ def _explicit_bool(value):
     return None
 
 
+def _explicit_from_tags(tags):
+    """Return an explicit flag from a provider tags mapping or list."""
+    if isinstance(tags, Mapping):
+        for key in ("explicit", "TAG_EXPLICIT", "isExplicit"):
+            if key in tags:
+                return _explicit_bool(tags[key])
+        return None
+    if isinstance(tags, list):
+        for tag in tags:
+            if isinstance(tag, str) and tag.lower() in ("explicit", "tag_explicit"):
+                return True
+            if isinstance(tag, Mapping):
+                value = _explicit_from_tags(tag)
+                if value is not None:
+                    return value
+        return False
+    return None
+
+
 def _artwork_uri(record):
     """Resolve the artwork shapes used by legacy SMAPI and content JSON."""
     record = _as_mapping(record)
@@ -114,13 +131,11 @@ def _artwork_uri(record):
 
 
 def _legacy_item_kind(provider_kind, record):
-    """Mirror the desktop controller's canPush distinction for SMAPI items.
+    """Normalize SMAPI mediaCollection items into containers or playable items.
 
     A provider ``mediaCollection`` element is a container unless it declares
-    ``canEnumerate=false`` (a playable item the provider wrapped in a
-    collection element, eg a Pandora station). ``itemType`` is not a reliable
-    signal either way: JazzGroove sends its browsable playlists as
-    ``mediaCollection`` with ``itemType=program`` and no ``canEnumerate``.
+    ``canEnumerate=false`` (a playable item wrapped in a collection element).
+    ``itemType`` is not a reliable signal either way.
     """
     if provider_kind != "mediaCollection":
         return provider_kind

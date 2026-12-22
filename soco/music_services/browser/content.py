@@ -14,17 +14,44 @@ from .util import (
     _as_mapping,
     _as_string,
     _explicit_bool,
+    _explicit_from_tags,
 )
 
 
-def _service_manifest(music_service, session):
+def _validate_manifest_schema(manifest, service_name):
+    """Accept schema versions through 1.0, matching native compatibility.
+
+    Older descriptors can omit the version; retain that backward-compatible
+    exception rather than accepting unsupported future schema versions.
+    """
+    version = manifest.get("schemaVersion")
+    if version is None:
+        return
+    parts = str(version).split(".")
+    if len(parts) != 2:
+        raise MusicServiceException(
+            f"{service_name} manifest has invalid schemaVersion {version!r}"
+        )
+    try:
+        major, minor = map(int, parts)
+    except ValueError as error:
+        raise MusicServiceException(
+            f"{service_name} manifest has invalid schemaVersion {version!r}"
+        ) from error
+    if min(major, minor) < 0 or (major, minor) > (1, 0):
+        raise MusicServiceException(
+            f"{service_name} manifest schemaVersion {version!r} is unsupported"
+        )
+
+
+def _service_manifest(music_service, session, language="en-US"):
     """Fetch and decode the manifest advertised by ListAvailableServices."""
     if not music_service.manifest_uri:
         return {}
     try:
         response = session.get(
             music_service.manifest_uri,
-            headers={"Accept": "application/json", "Accept-Language": "en-US"},
+            headers={"Accept": "application/json", "Accept-Language": language},
             timeout=20,
         )
         response.raise_for_status()
@@ -42,17 +69,20 @@ def _service_manifest(music_service, session):
         raise MusicServiceException(
             f"{music_service.service_name} manifest root was not an object"
         )
+    _validate_manifest_schema(manifest, music_service.service_name)
     return manifest
 
 
-def _content_endpoint(music_service, session, endpoint_type="browse", manifest=None):
+def _content_endpoint(
+    music_service, session, endpoint_type="browse", manifest=None, language="en-US"
+):
     """Return a manifest content endpoint of the requested type.
 
     ``manifest`` may be passed when it has already been fetched (and cached)
     by the caller; otherwise it is downloaded here.
     """
     if manifest is None:
-        manifest = _service_manifest(music_service, session)
+        manifest = _service_manifest(music_service, session, language=language)
     for endpoint_value in _as_list(manifest.get("endpoints")):
         endpoint = _as_mapping(endpoint_value)
         if endpoint.get("type") != endpoint_type:
@@ -60,9 +90,7 @@ def _content_endpoint(music_service, session, endpoint_type="browse", manifest=N
         uri = _as_string(endpoint.get("uri"))
         if uri:
             return uri
-    raise MusicServiceException(
-        f"{music_service.service_name} manifest has no {endpoint_type} endpoint"
-    )
+    return ""
 
 
 def _content_headers(
@@ -72,15 +100,17 @@ def _content_headers(
     controller_id,
     time_zone,
     explicit_content,
+    language="en-US",
 ):
     headers = {
-        "Accept-Language": "en-US",
-        "X-Sonos-Device-Id": device_id,
+        "Accept-Language": language,
         "X-Sonos-Corr-Id": str(uuid.uuid4()),
         "X-Sonos-Controller-ID": controller_id,
         "User-Agent": DESKTOP_USER_AGENT,
         "Connection": "keep-alive",
     }
+    if device_id:
+        headers["X-Sonos-Device-Id"] = device_id
     if account.token:
         headers["Authorization"] = f"Bearer {account.token}"
     capabilities = int(music_service.capabilities)
@@ -88,6 +118,8 @@ def _content_headers(
         headers["X-Sonos-Context-TimeZone"] = time_zone
     if capabilities & (1 << 21) and explicit_content:
         headers["X-Sonos-Context-ContentFiltering"] = "explicit"
+    if capabilities & (1 << 22) and getattr(account, "device_cert", ""):
+        headers["X-Sonos-DeviceCert"] = account.device_cert
     return headers
 
 
@@ -109,23 +141,51 @@ def _content_item(item, section=""):
         return None
 
     item_type = str(record.get("contentType") or record.get("type") or content_kind)
-    can_enumerate = _explicit_bool(record.get("canEnumerate"))
-    kind = (
-        "mediaCollection"
-        if content_kind == "container" and can_enumerate is not False
-        else "mediaMetadata"
-    )
-    artist_name = _as_string(_as_mapping(record.get("artist")).get("name"))
+    policies = _as_mapping(item.get("browsePolicies"))
+
+    def policy(key):
+        if key in policies:
+            return _explicit_bool(policies.get(key))
+        return _explicit_bool(record.get(key))
+
+    kind = "mediaCollection" if content_kind == "container" else "mediaMetadata"
+    explicit = _explicit_bool(record.get("isExplicit"))
+    if explicit is None:
+        explicit = _explicit_from_tags(record.get("tags"))
+    artist = _as_mapping(record.get("artist"))
+    album = _as_mapping(record.get("album"))
+    artist_name = _as_string(artist.get("name"))
+    album_name = _as_string(album.get("name"))
+    artist_id = _as_string(_as_mapping(artist.get("id")).get("objectId"))
+    album_id = _as_string(_as_mapping(album.get("id")).get("objectId"))
     return MusicServiceBrowseItem(
         item_id=object_id,
         title=record.get("name", object_id),
         kind=kind,
         item_type=item_type,
         artist=artist_name,
+        album=album_name,
+        album_artist=_as_string(record.get("albumArtist")),
+        artist_id=artist_id,
+        album_id=album_id,
+        track_number=record.get("trackNumber"),
         summary=record.get("summary", ""),
         album_art_uri=_artwork_uri(record),
         source_transport="content",
         section=section,
         display_type=item.get("displayType", ""),
+        can_play=policy("canPlay"),
+        can_enumerate=policy("canEnumerate"),
+        can_resume=policy("canResume"),
+        can_add_to_favorites=policy("canAddToFavorites"),
+        is_ephemeral=policy("isEphemeral"),
+        duration=record.get("duration"),
+        is_favorite=policy("isFavorite"),
+        is_explicit=explicit,
+        can_seek=policy("canSeek"),
+        can_skip=policy("canSkip"),
+        can_scroll=policy("canScroll"),
+        release_date=_as_string(record.get("releaseDate")),
+        mime_type=_as_string(record.get("mimeType")),
         raw=dict(item),
     )

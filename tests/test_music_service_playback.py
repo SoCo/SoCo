@@ -58,7 +58,7 @@ def test_build_uri_track_apple_music_flags_override():
     browser = make_browser(service_id="204")
     uri = build_uri(browser, "song:1844932150", "track", "audio/aac")
 
-    assert uri == ("x-sonos-http:song%3a1844932150.mp4?sid=204&flags=8224&sn=3")
+    assert uri == ("x-sonos-http:song:1844932150.mp4?sid=204&flags=8224&sn=3")
 
 
 def test_build_uri_track_generic_mime_extension_and_flags():
@@ -76,14 +76,13 @@ def test_build_uri_track_generic_mime_extension_and_flags():
 
 def test_build_uri_track_special_mime_types():
     browser = make_browser(service_id="12")
-    # Spotify tracks map to x-sonos-spotify with the player-verified flags
-    # (8224), never the x-sonosapi-stream radio scheme (review regression
-    # test: Spotify audio/x-spotify maps to a Spotify resource).
+    # Spotify tracks map to x-sonos-spotify with the 0x2020 prefix flags,
+    # never the x-sonosapi-stream radio scheme.
     assert build_uri(browser, "spotify:track:1", "track", "audio/x-spotify") == (
-        "x-sonos-spotify:spotify%3atrack%3a1?sid=12&flags=8224&sn=3"
+        "x-sonos-spotify:spotify:track:1?sid=12&flags=8224&sn=3"
     )
     assert build_uri(browser, "track:1", "track", "audio/flac") == (
-        "x-sonos-http:track%3a1.flac?sid=12&flags=0&sn=3"
+        "x-sonos-http:track:1.flac?sid=12&flags=8224&sn=3"
     )
 
 
@@ -102,45 +101,45 @@ def test_build_uri_track_binary_mime_mappings():
         ".unknown?sid=201&flags=32&sn=3"
     )
     assert build_uri(browser, "song:1", "track", "audio/x-ms-wma") == (
-        "x-sonos-mms:song%3a1?sid=201&flags=32&sn=3"
+        "x-sonos-mms:song:1?sid=201&flags=32&sn=3"
     )
     assert build_uri(browser, "song:1", "program", "audio/x-ms-wma") == (
-        "x-sonosprog-mms:song%3a1?sid=201&flags=32&sn=3"
+        "x-sonosapi-radio:song:1?sid=201&flags=104&sn=3"
     )
 
 
 def test_build_uri_stream_variants():
     browser = make_browser(service_id="254")
     assert build_uri(browser, "s49815", "stream", "") == (
-        "x-sonosapi-stream:s49815?sid=254&flags=32&sn=3"
+        "x-sonosapi-stream:s49815?sid=254&flags=0&sn=3"
     )
     assert build_uri(browser, "s49815", "stream", "audio/aac") == (
-        "x-sonosapi-stream:s49815?sid=254&flags=8224&sn=3"
+        "x-sonosapi-stream:s49815?sid=254&flags=0&sn=3"
     )
     assert build_uri(browser, "s1", "stream", "application/x-mpegurl") == (
-        "x-sonosapi-hls-static:s1?sid=254&flags=288&sn=3"
+        "x-sonosapi-hls:s1?sid=254&flags=0&sn=3"
     )
     assert build_uri(browser, "s1", "stream", "audio/mpegurl") == (
-        "x-sonosapi-hls-static:s1?sid=254&flags=288&sn=3"
+        "x-sonosapi-hls:s1?sid=254&flags=0&sn=3"
     )
     assert build_uri(browser, "s1", "stream", "audio/x-mpegurl") == (
-        "x-sonosapi-hls:s1?sid=254&flags=288&sn=3"
+        "x-sonosapi-stream:s1?sid=254&flags=0&sn=3"
     )
     assert build_uri(browser, "s1", "stream", "audio/vnd.radiotime") == (
-        "x-sonosapi-rtrecent:s1?sid=254&flags=32&sn=3"
+        "x-sonosapi-stream:s1?sid=254&flags=0&sn=3"
     )
 
 
 def test_build_uri_program_show_audiobook():
     browser = make_browser(service_id="314")
     assert build_uri(browser, "Playlist:mix1", "program") == (
-        "x-sonosapi-radio:Playlist%3amix1?sid=314&flags=104&sn=3"
+        "x-sonosapi-radio:Playlist:mix1?sid=314&flags=104&sn=3"
     )
-    assert build_uri(browser, "show:1", "show") == (
-        "x-sonosapi-hls-static:show%3a1?sid=314&flags=24616&sn=3"
+    assert build_uri(browser, "show:1", "show", "audio/mpeg") == (
+        "x-sonos-http:show:1.mp3?sid=314&flags=24872&sn=3"
     )
     assert build_uri(browser, "book:1", "audiobook") == (
-        "x-rincon-cpcontainer:101340c8book%3a1?sid=314&flags=16584&sn=3"
+        "x-rincon-cpcontainer:101340c8book:1?sid=314&flags=16584&sn=3"
     )
 
 
@@ -154,14 +153,14 @@ def test_build_uri_normalizes_compound_type():
     browser = make_browser(service_id="303")
     uri = build_uri(browser, "sonos:2997", "trackList.program")
 
-    assert uri == "x-sonosapi-radio:sonos%3a2997?sid=303&flags=104&sn=3"
+    assert uri == "x-sonosapi-radio:sonos:2997?sid=303&flags=104&sn=3"
 
 
 def test_build_metadata_contains_desc_class_and_item_id():
     browser = make_browser()
     metadata = build_metadata(browser, "song:1", "Title", "track")
 
-    assert 'id="10030020song%3a1"' in metadata
+    assert 'id="10032020song:1"' in metadata
     assert "<upnp:class>object.item.audioItem.musicTrack</upnp:class>" in metadata
     assert ">SA_RINCON52231_X_#Svc204-00abcdef-Token</desc>" in metadata
     assert "<res" not in metadata
@@ -375,7 +374,7 @@ def test_play_sends_built_uri_and_metadata(monkeypatch):
 
     assert result == "played"
     assert captured["uri"] == (
-        "x-sonos-http:song%3a1844932150.mp4?sid=204&flags=8224&sn=35"
+        "x-sonos-http:song:1844932150.mp4?sid=204&flags=8224&sn=35"
     )
     assert ">SA_RINCON52231_X_#Svc52231-bf7d4d9f-Token</desc>" in captured["meta"]
     assert "object.item.audioItem.musicTrack" in captured["meta"]
@@ -493,7 +492,7 @@ def test_play_spotify_item_and_id_use_same_provider_resource(monkeypatch):
     assert len(calls) == 2
     assert calls[0][0] == calls[1][0]
     assert calls[0][0].startswith(
-        "x-sonos-spotify:spotify%3atrack%3a7azylXFRsebfrIoAtwfjaB?"
+        "x-sonos-spotify:spotify:track:7azylXFRsebfrIoAtwfjaB?"
     )
     assert "flags=8224" in calls[0][0]
     for _uri, metadata, _kwargs in calls:

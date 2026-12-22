@@ -235,6 +235,7 @@ def test_initialise_services():
         deezer["PresentationMapUri"]
         == "http://sonos-pmap.ws.sonos.com/deezer_pmap.4.xml"
     )
+    assert deezer["StringsUri"] == "http://static.deezer.sonos-ws-us.com/strings.xml"
     assert deezer["ServiceType"] == "519"
 
 
@@ -355,6 +356,33 @@ def test_search_variants_keep_every_pmap_block(monkeypatch):
     }
 
 
+def test_search_variants_retry_after_transient_map_failure(monkeypatch):
+    apple = _apple_music_service(monkeypatch)
+    original_get = soco.music_services.music_service.requests.get
+    calls = {"pmap": 0}
+
+    def flaky_get(url, timeout=9):
+        if url == "https://cf.ws.sonos.com/p/p/mock":
+            calls["pmap"] += 1
+            if calls["pmap"] == 1:
+                raise RuntimeError("temporary map failure")
+        return original_get(url, timeout=timeout)
+
+    monkeypatch.setattr(soco.music_services.music_service.requests, "get", flaky_get)
+
+    with pytest.raises(RuntimeError, match="temporary map failure"):
+        apple._get_search_variants()
+    assert apple._search_prefix_map is None
+
+    variants = apple._get_search_variants()
+
+    assert variants["artists"] == [
+        ("SearchTitle", "artist"),
+        ("LibrarySearchTitle", "libraryartist"),
+    ]
+    assert calls["pmap"] == 2
+
+
 def test_search_combines_all_variants(monkeypatch):
     apple = _apple_music_service(monkeypatch)
 
@@ -426,46 +454,6 @@ def test_search_single_variant(monkeypatch):
 
     assert len(result) == 1
     assert result[0].item_id.endswith("artist%3A9")
-
-
-def test_get_metadata_with_sort(monkeypatch):
-    apple = _apple_music_service(monkeypatch)
-
-    def fake_call(method, parameters=None):
-        assert method == "getMetadata"
-        params = dict(parameters or [])
-        assert params["sortOrder"] == "Artist"
-        assert params["sortAscending"] == 0
-        return {
-            "getMetadataResult": {
-                "count": 1,
-                "mediaCollection": [
-                    {"id": "album:1", "itemType": "album", "title": "Album"}
-                ],
-            }
-        }
-
-    apple.soap_client.call = fake_call
-
-    result = apple.get_metadata("root", sort_order="Artist", sort_ascending=False)
-
-    assert len(result) == 1
-
-
-def test_get_metadata_omits_sort_when_unset(monkeypatch):
-    apple = _apple_music_service(monkeypatch)
-
-    def fake_call(method, parameters=None):
-        params = dict(parameters or [])
-        assert "sortOrder" not in params
-        assert "sortAscending" not in params
-        return {"getMetadataResult": {"count": 0, "mediaCollection": []}}
-
-    apple.soap_client.call = fake_call
-
-    result = apple.get_metadata("root")
-
-    assert len(result) == 0
 
 
 def test_search():

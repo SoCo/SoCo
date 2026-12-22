@@ -25,10 +25,12 @@ Support for these services is an ongoing effort. See the project's `GitHub Issue
 Music Services
 --------------
 
-A new read-only music-service browsing API is available alongside the legacy
+A music-service browsing API is available alongside the legacy
 ``MusicService`` API. It supports services which use the newer
 manifest/content-home-page transport as well as legacy SMAPI, and exposes
 catalogue, presentation-map, strings, search and playback-resource helpers.
+It does not modify household account state; optional in-memory token refresh
+is available.
 
 Credentials are supplied by the caller. SoCo does not decrypt or read the
 credentials stored by Sonos; pass an explicit
@@ -73,17 +75,17 @@ callable (or an object with a ``get_accounts`` method) accepting ``device`` and
 
     browser = MusicServiceBrowser("Spotify", credential_provider=credential_provider)
 
-A separate, independently maintained package can implement this hook to supply
-decrypted credentials and account management without putting credential
-decryption in SoCo itself.
+A separate package can implement this hook to supply decrypted credentials
+and account management without putting credential decryption in SoCo itself.
 
 Playback
 ^^^^^^^^
 
 ``MusicServiceBrowser.play`` plays the *player-resolved* way for most services:
-streams are resolved by the player itself from the item's type and MIME, so no
-credentials ever leave the household (``x-sonosapi-stream:``, ``x-sonos-http:``,
-``x-sonosapi-hls-static:``, ...).
+streams are resolved by the player itself from the item's type and MIME, so
+the player does not receive provider credentials (``x-sonosapi-stream:``,
+``x-sonos-http:``, ``x-sonosapi-hls:``, ...). The browser still authenticates
+its own provider requests.
 
 Spotify tracks are resolved MIME-aware to ``x-sonos-spotify:`` resources with
 the Spotify protocol information and selected account UDN in DIDL metadata.
@@ -106,10 +108,10 @@ on one predictable, provider-aware path.
 Presentation map and strings
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Most services advertise an XML presentation map describing search categories,
-display types, artwork sizes, quality badges, ratings and quick-skip rules, and
-(Apple-style services) a JSON manifest that also points at a localized
-``strings`` document.  Both are parsed and exposed read-only:
+Services may advertise an XML presentation map describing search categories,
+display types, artwork sizes, quality badges, ratings and quick-skip rules,
+and a JSON manifest that can also point at a localized ``strings`` document.
+Both are parsed and exposed read-only:
 
 .. code:: python
 
@@ -140,8 +142,8 @@ The new API intentionally does not mirror every legacy ``MusicService`` call:
   URIs.
 
 The legacy ``MusicService`` API remains available for code that depends on it;
-this branch adds search-variant support and clearer provider error handling to
-it.
+the legacy API also gains search-variant support and clearer provider error
+handling.
 
 Installation
 ------------

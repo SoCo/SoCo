@@ -1,19 +1,21 @@
 """Manifest, presentation-map and strings data for configured services.
 
-Every music service advertises a JSON ``manifest`` (when it has one) through
-its descriptor, and most services describe their search, display, artwork,
-ratings and menu rules in an XML presentation map.  The presentation map
-references localized strings by id; the manifest advertises the ``strings``
-document which resolves them.  This module parses all three into usable
-structures.  The browser keeps the parsed results cached in memory, so the
+Services may advertise a JSON ``manifest`` and an XML presentation map
+through their descriptor or manifest. The presentation map references
+localized strings by id; the manifest advertises the ``strings`` document
+which resolves them. This module parses these documents into usable
+structures. The browser keeps the parsed results cached in memory, so the
 documents are only fetched once per :class:`MusicServiceBrowser` instance.
 """
+
+import re
+from collections.abc import Mapping
 
 import requests
 
 from ...exceptions import MusicServiceException
 from ...xml import XML
-from .util import _as_mapping, _as_string, _local_name
+from .util import _as_mapping, _as_string, _explicit_bool, _local_name
 
 
 class StringTables:
@@ -45,14 +47,24 @@ class StringTables:
     def localized(self, lang="en-US"):
         """Return the ``{string_id: text}`` table for a language.
 
-        Falls back to any available table when the requested language is not
-        present.
+        Falls back to a table with the same base language, then ``en-US``,
+        then any available table when the requested language is not present.
         """
         if lang in self.tables:
             return self.tables[lang]
-        if self.tables:
-            return next(iter(self.tables.values()))
-        return {}
+        if not self.tables:
+            return {}
+        if lang:
+            base = lang.split("-", 1)[0].lower()
+            for tag, table in self.tables.items():
+                if tag.split("-", 1)[0].lower() == base:
+                    return table
+        if "en-US" in self.tables:
+            return self.tables["en-US"]
+        for tag, table in self.tables.items():
+            if tag.split("-", 1)[0].lower() == "en":
+                return table
+        return next(iter(self.tables.values()))
 
     def resolve(self, string_id, lang="en-US", default=None):
         """Return the display text for a string id in a language.
@@ -70,6 +82,34 @@ class StringTables:
             return string_id if default is None else default
         return text
 
+    @staticmethod
+    def format(text, values):
+        """Substitute ``{token}`` placeholders in a localized template.
+
+        Missing tokens are replaced with an empty string; when that happens,
+        leading/trailing separators left behind by the substitution are
+        trimmed so a template such as ``{artist} - {album}`` does not render
+        as ``Artist - ``.
+        """
+        if not text or not values:
+            return text
+        missing = False
+
+        def replace(match):
+            nonlocal missing
+            key = match.group(1)
+            value = values.get(key)
+            if value is None or value == "":
+                missing = True
+                return ""
+            return str(value)
+
+        result = re.sub(r"\{([A-Za-z0-9_]+)\}", replace, str(text))
+        result = re.sub(r"\s+", " ", result).strip()
+        if missing:
+            result = result.strip(" -–—/|,;:")
+        return result
+
 
 class PresentationMap:
     """A parsed music-service presentation map.
@@ -77,9 +117,9 @@ class PresentationMap:
     The presentation map is the XML document which tells controllers how to
     present a service: which search categories and variants exist, which
     display types to use for each container, how artwork and browse icons
-    scale, and which quality badges streams may carry.  Every attribute is
-    parsed into plain dicts/lists so the document is easy to inspect and
-    serialize; the original XML is retained in :attr:`raw_xml`.
+    scale, and which quality badges streams may carry. Selected blocks are
+    parsed into plain dicts/lists; the original XML is retained in
+    :attr:`raw_xml`.
     """
 
     def __init__(
@@ -93,8 +133,10 @@ class PresentationMap:
         search_categories=None,
         menu_item_overrides=None,
         stream_quality_badges=None,
+        quality_badge_flags=None,
         now_playing_ratings=None,
         quick_skips=None,
+        list_overlays=None,
         raw_xml="",
     ):
         self.uri = uri
@@ -109,10 +151,12 @@ class PresentationMap:
         }
         self.menu_item_overrides = list(menu_item_overrides or [])
         self.stream_quality_badges = dict(stream_quality_badges or {})
+        self.quality_badge_flags = dict(quality_badge_flags or {})
         self.now_playing_ratings = list(now_playing_ratings or [])
         self.quick_skips = {
             skip_type: dict(entry) for skip_type, entry in (quick_skips or {}).items()
         }
+        self.list_overlays = list(list_overlays or [])
         self.raw_xml = raw_xml
 
     def __repr__(self):
@@ -138,18 +182,184 @@ class PresentationMap:
                 )
         return variants
 
+    def display_type_id(self, item_or_id):
+        """Return the presentation-map display-type id for an item or id."""
+        if isinstance(item_or_id, str):
+            return item_or_id
+        display_type = getattr(item_or_id, "display_type", "") or ""
+        if not display_type:
+            raw = getattr(item_or_id, "raw", None) or {}
+            if isinstance(raw, Mapping):
+                display_type = raw.get("displayType", "") or ""
+        return str(display_type or "")
+
+    def resolve_display_type(
+        self, display_type_id, string_tables=None, lang="en-US", values=None
+    ):
+        """Return one display type with its lines and strings resolved.
+
+        The returned dict always carries ``id``, ``display_mode``,
+        ``item_thumbnails``, ``lines`` and ``header``. Optional theme and
+        colour fields are included when the presentation map defines them.
+        """
+        node = self.display_types.get(display_type_id) or {}
+        result = {
+            "id": display_type_id,
+            "display_mode": node.get("display_mode", ""),
+            "item_thumbnails": node.get("item_thumbnails", ""),
+            "lines": self._resolve_lines(
+                node.get("lines", []), string_tables, lang, values
+            ),
+            "header": self._resolve_lines(
+                node.get("header", []), string_tables, lang, values
+            ),
+        }
+        for key in (
+            "theme",
+            "background_color",
+            "title",
+            "subtitle",
+            "primary",
+            "secondary",
+        ):
+            if node.get(key):
+                result[key] = node[key]
+        return result
+
+    @staticmethod
+    def _resolve_lines(lines, string_tables, lang, values):
+        resolved = []
+        for line in lines:
+            entry = dict(line)
+            if entry.get("string_id"):
+                table = string_tables.localized(lang) if string_tables else {}
+                if entry["string_id"] in table:
+                    text = table[entry["string_id"]]
+                else:
+                    text = entry["string_id"]
+                    entry["unresolved"] = True
+                entry["text"] = StringTables.format(text, values)
+                entry["raw_id"] = entry["string_id"]
+            elif entry.get("token") and values:
+                entry["value"] = values.get(entry["token"], "")
+            resolved.append(entry)
+        return resolved
+
+    def layout_for(self, item_or_id, string_tables=None, lang="en-US"):
+        """Return the resolved layout for an item or display-type id.
+
+        This is the presentation-map contract a controller uses to render an
+        item: the display mode (``GRID``, ``LIST``, ``HERO``, ``EDITORIAL``,
+        ``TABLE``, ``TEXT``, ...), the lines/header to show, whether to show
+        thumbnails, and any theme/colour hints. String-id lines are resolved
+        through ``string_tables`` and interpolated with the item's fields.
+        """
+        display_type_id = self.display_type_id(item_or_id)
+        values = _presentation_values(item_or_id)
+        return self.resolve_display_type(display_type_id, string_tables, lang, values)
+
+    def search_categories_resolved(self, string_tables=None, lang="en-US"):
+        """Return search variants and categories with display labels.
+
+        Each variant carries its resolved label (for example ``SearchTitle``
+        becomes ``Apple Music`` and ``LibrarySearchTitle`` becomes ``My
+        Library``) and its categories with resolved labels. Custom categories
+        use their localized string id; standard categories fall back to a
+        title-cased id.
+        """
+        variants = []
+        for variant, entries in self.search_categories.items():
+            if variant == "default":
+                variant_label = "Search"
+            elif string_tables:
+                variant_label = string_tables.resolve(
+                    variant, lang, default=variant.replace("_", " ")
+                )
+            else:
+                variant_label = variant
+            categories = []
+            for entry in entries:
+                category_id = entry["id"]
+                if string_tables:
+                    category_label = string_tables.resolve(
+                        category_id,
+                        lang,
+                        default=category_id.replace("_", " ").title(),
+                    )
+                else:
+                    category_label = category_id.replace("_", " ").title()
+                categories.append(
+                    {
+                        "id": category_id,
+                        "label": category_label,
+                        "mapped_id": entry["mapped_id"],
+                        "custom": entry.get("custom", False),
+                    }
+                )
+            variants.append(
+                {
+                    "id": variant,
+                    "label": variant_label,
+                    "categories": categories,
+                }
+            )
+        return variants
+
+    def artwork_uri(self, uri, size=400):
+        """Apply the presentation map's artwork size substitution to a URI."""
+        if not uri:
+            return ""
+        substitution = self.artwork_size_map.get(size)
+        if substitution is None and self.artwork_size_map:
+            nearest = min(self.artwork_size_map, key=lambda value: abs(value - size))
+            substitution = self.artwork_size_map[nearest]
+        if not substitution:
+            return uri
+        return (
+            str(uri)
+            .replace("$" + "{width}", str(size))
+            .replace("$" + "{height}", str(size))
+            .replace("$" + "{ratio}", substitution)
+            .replace("{width}", str(size))
+            .replace("{height}", str(size))
+            .replace("{ratio}", substitution)
+        )
+
+    def to_dict(self, string_tables=None, lang="en-US"):
+        """Return a JSON-serializable view of the presentation map."""
+        resolved = self.resolve_strings(string_tables, lang)
+        return {
+            "uri": self.uri,
+            "version": self.version,
+            "page_size": self.page_size,
+            "artwork_size_map": dict(self.artwork_size_map),
+            "browse_icon_size_map": dict(self.browse_icon_size_map),
+            "display_types": resolved["display_types"],
+            "search_categories": resolved["search_categories"],
+            "menu_item_overrides": resolved["menu_item_overrides"],
+            "stream_quality_badges": dict(self.stream_quality_badges),
+            "quality_badge_flags": {
+                key: dict(value) for key, value in self.quality_badge_flags.items()
+            },
+            "now_playing_ratings": resolved["now_playing_ratings"],
+            "quick_skips": {
+                key: dict(value) for key, value in self.quick_skips.items()
+            },
+            "list_overlays": resolved["list_overlays"],
+        }
+
     def resolve_strings(self, string_tables, lang="en-US"):
-        """Return a copy with presentation-map string ids resolved to text.
+        """Return a dict with presentation-map string ids resolved to text.
 
         The presentation map references localized strings by id
         (``StringId``, ``PromptStringId``, ``SuccessStringId``,
-        ``FailureStringId``, ``InProgressStringId`` on menu-item overrides;
-        ``StringId``/``OnSuccessStringId`` on ratings; ``string_id`` on
-        display lines).  This returns a plain dict in the same shape as
-        :attr:`menu_item_overrides`, :attr:`now_playing_ratings` and
-        :attr:`display_types`, with each id resolved into its own text field
-        (``text``, ``prompt_text``, ``success_text``, ``failure_text``,
-        ``in_progress_text``) plus ``raw_<attr>`` keys keeping the original
+        ``FailureStringId``, ``InProgressStringId``, ``OnSuccessStringId``,
+        ``OnFailureStringId`` and ``OnSkipLimitReachedStringId`` on menu-item
+        overrides; ``StringId``/``OnSuccessStringId``/``OnFailureStringId``/
+        ``OnSkipLimitReachedStringId`` on ratings; ``string_id`` on display
+        lines). This returns a plain dict with ``menu_item_overrides``,
+        ``now_playing_ratings`` and ``display_types``, with each id resolved
+        into its own text field plus ``raw_<attr>`` keys keeping the original
         ids.
 
         Args:
@@ -162,6 +372,8 @@ class PresentationMap:
         """
 
         def resolve(string_id):
+            if string_tables is None:
+                return string_id
             return string_tables.resolve(string_id, lang)
 
         # Map a presentation-map string-id attribute to its resolved field
@@ -175,6 +387,7 @@ class PresentationMap:
             "SuccessStringId": "success_text",
             "FailureStringId": "failure_text",
             "InProgressStringId": "in_progress_text",
+            "OnSuccessStringId": "on_success_text",
             "OnFailureStringId": "on_failure_text",
             "OnSkipLimitReachedStringId": "on_skip_limit_reached_text",
         }
@@ -200,6 +413,8 @@ class PresentationMap:
             for raw_key, text_key in (
                 ("string_id", "text"),
                 ("on_success_string_id", "success_text"),
+                ("on_failure_string_id", "failure_text"),
+                ("on_skip_limit_reached_string_id", "skip_limit_text"),
             ):
                 raw_id = rating.get(raw_key)
                 if raw_id:
@@ -209,10 +424,28 @@ class PresentationMap:
 
         def resolved_display_type(node):
             result = dict(node)
-            for line in result.get("lines", []):
-                if line.get("string_id"):
-                    line["text"] = resolve(line["string_id"])
-                    line["raw_id"] = line["string_id"]
+            for key in ("lines", "header"):
+                lines = []
+                for line in result.get(key, []):
+                    entry = dict(line)
+                    if entry.get("string_id"):
+                        table = string_tables.localized(lang) if string_tables else {}
+                        if entry["string_id"] in table:
+                            entry["text"] = table[entry["string_id"]]
+                        else:
+                            entry["text"] = entry["string_id"]
+                            entry["unresolved"] = True
+                        entry["raw_id"] = entry["string_id"]
+                    lines.append(entry)
+                if lines:
+                    result[key] = lines
+            return result
+
+        def resolved_overlay(overlay):
+            result = dict(overlay)
+            for key, value in list(result.items()):
+                if key.lower().endswith("stringid") and value:
+                    result[f"{key}_text"] = resolve(value)
             return result
 
         return {
@@ -226,7 +459,47 @@ class PresentationMap:
                 key: resolved_display_type(node)
                 for key, node in self.display_types.items()
             },
+            "search_categories": self.search_categories_resolved(string_tables, lang),
+            "list_overlays": [
+                resolved_overlay(overlay) for overlay in self.list_overlays
+            ],
         }
+
+
+def _presentation_values(item):
+    """Return the item fields available to presentation-map templates."""
+    if item is None or isinstance(item, str):
+        return {}
+    values = {}
+    for key in (
+        "title",
+        "artist",
+        "album",
+        "summary",
+        "duration",
+        "release_date",
+        "item_type",
+        "kind",
+    ):
+        value = getattr(item, key, None)
+        if value not in (None, ""):
+            values[key] = value
+    raw = getattr(item, "raw", None) or {}
+    if isinstance(raw, Mapping):
+        content = raw.get("content")
+        if isinstance(content, Mapping):
+            record = content.get("track") or content.get("container") or {}
+            if isinstance(record, Mapping):
+                for key in ("name", "title", "summary", "duration", "releaseDate"):
+                    if key not in values and record.get(key) not in (None, ""):
+                        values["title" if key == "name" else key] = record[key]
+                artist = record.get("artist")
+                if isinstance(artist, Mapping) and artist.get("name"):
+                    values.setdefault("artist", artist["name"])
+                album = record.get("album")
+                if isinstance(album, Mapping) and album.get("name"):
+                    values.setdefault("album", album["name"])
+    return values
 
 
 def parse_presentation_map(payload, uri="", version=None):
@@ -247,7 +520,11 @@ def parse_presentation_map(payload, uri="", version=None):
 
     page_size = None
     browse_options = next(
-        (element for element in root if _local_name(element.tag) == "BrowseOptions"),
+        (
+            element
+            for element in root.iter()
+            if _local_name(element.tag) == "BrowseOptions"
+        ),
         None,
     )
     if browse_options is not None and browse_options.get("PageSize"):
@@ -262,10 +539,12 @@ def parse_presentation_map(payload, uri="", version=None):
     search_categories = {}
     menu_item_overrides = []
     stream_quality_badges = {}
+    quality_badge_flags = {}
     now_playing_ratings = []
     quick_skips = {}
+    list_overlays = []
 
-    for block in root:
+    for block in root.iter():
         if _local_name(block.tag) != "PresentationMap":
             continue
         block_type = block.get("type", "")
@@ -281,10 +560,13 @@ def parse_presentation_map(payload, uri="", version=None):
             menu_item_overrides = _parse_menu_item_overrides(block)
         elif block_type == "StreamQualityBadgeDictionary":
             stream_quality_badges = _parse_quality_badges(block)
+            quality_badge_flags = _parse_quality_badge_flags(block)
         elif block_type in ("NowPlayingRatings", "NowPlayingRatings_v2"):
             now_playing_ratings.extend(_parse_now_playing_ratings(block))
         elif block_type == "QuickSkips":
             quick_skips = _parse_quick_skips(block)
+        elif block_type == "ListOverlays":
+            list_overlays = _parse_list_overlays(block)
 
     return PresentationMap(
         uri=uri,
@@ -296,8 +578,10 @@ def parse_presentation_map(payload, uri="", version=None):
         search_categories=search_categories,
         menu_item_overrides=menu_item_overrides,
         stream_quality_badges=stream_quality_badges,
+        quality_badge_flags=quality_badge_flags,
         now_playing_ratings=now_playing_ratings,
         quick_skips=quick_skips,
+        list_overlays=list_overlays,
         raw_xml=payload.decode("utf-8", "replace"),
     )
 
@@ -328,6 +612,8 @@ def _parse_display_types(block):
             result["__root__"] = _parse_display_node(node)
         elif name == "DisplayType" and node.get("id"):
             result[node.get("id")] = _parse_display_node(node)
+        elif name == "Popup":
+            result["__popup__"] = _parse_display_node(node)
     return result
 
 
@@ -349,15 +635,25 @@ def _parse_display_node(node):
                 parsed["lines" if name == "Lines" else "header"] = lines
         elif name == "ItemThumbnails":
             parsed["item_thumbnails"] = child.get("source", "")
+        elif name in (
+            "Theme",
+            "backgroundColor",
+            "TITLE",
+            "SUBTITLE",
+            "PRIMARY",
+            "SECONDARY",
+        ):
+            parsed[name.lower()] = (child.text or "").strip()
     return parsed
 
 
 def _parse_line(line):
-    if line.get("token"):
-        return {"token": line.get("token")}
+    parsed = {}
     if line.get("stringId"):
-        return {"string_id": line.get("stringId")}
-    return None
+        parsed["string_id"] = line.get("stringId")
+    elif line.get("token"):
+        parsed["token"] = line.get("token")
+    return parsed or None
 
 
 def _parse_search_categories(block):
@@ -371,21 +667,27 @@ def _parse_search_categories(block):
         for category in categories:
             name = _local_name(category.tag)
             if name == "Category":
-                entries.append(
-                    {
-                        "id": category.get("id", ""),
-                        "mapped_id": category.get("mappedId") or category.get("id", ""),
-                        "custom": False,
-                    }
-                )
+                category_id = category.get("id", "")
+                mapped_id = category.get("mappedId") or category_id
+                if category_id and mapped_id:
+                    entries.append(
+                        {
+                            "id": category_id,
+                            "mapped_id": mapped_id,
+                            "custom": False,
+                        }
+                    )
             elif name == "CustomCategory":
-                entries.append(
-                    {
-                        "id": category.get("stringId", ""),
-                        "mapped_id": category.get("mappedId", ""),
-                        "custom": True,
-                    }
-                )
+                category_id = category.get("stringId", "")
+                mapped_id = category.get("mappedId", "")
+                if category_id and mapped_id:
+                    entries.append(
+                        {
+                            "id": category_id,
+                            "mapped_id": mapped_id,
+                            "custom": True,
+                        }
+                    )
     return result
 
 
@@ -406,6 +708,22 @@ def _parse_quality_badges(block):
             continue
         if badge.get("id"):
             result[badge.get("id")] = badge.get("text", "")
+    return result
+
+
+def _parse_quality_badge_flags(block):
+    """Parse per-badge track/program enable flags."""
+    result = {}
+    for badge in block.iter():
+        if _local_name(badge.tag) != "QualityBadgeMap":
+            continue
+        badge_id = badge.get("id")
+        if not badge_id:
+            continue
+        result[badge_id] = {
+            "track_enabled": _explicit_bool(badge.get("trackEnabled")),
+            "program_enabled": _explicit_bool(badge.get("programEnabled")),
+        }
     return result
 
 
@@ -435,11 +753,16 @@ def _parse_now_playing_ratings(block):
                     "propname": match.get("propname", ""),
                     "value": match.get("value", ""),
                     "type": match.get("type"),
+                    "state": match.get("state"),
                     "rating": {
                         "id": rating.get("Id", ""),
                         "string_id": rating.get("StringId", ""),
                         "auto_skip": rating.get("AutoSkip", ""),
                         "on_success_string_id": rating.get("OnSuccessStringId", ""),
+                        "on_failure_string_id": rating.get("OnFailureStringId", ""),
+                        "on_skip_limit_reached_string_id": rating.get(
+                            "OnSkipLimitReachedStringId", ""
+                        ),
                         "type": rating.get("Type"),
                         "state": rating.get("State"),
                         "icons": icons,
@@ -447,6 +770,15 @@ def _parse_now_playing_ratings(block):
                 }
             )
     return result
+
+
+def _parse_list_overlays(block):
+    """Parse a ``ListOverlays`` block into a list of overlay dicts."""
+    return [
+        dict(overlay.attrib)
+        for overlay in block.iter()
+        if _local_name(overlay.tag) == "Overlay"
+    ]
 
 
 def _parse_quick_skips(block):
@@ -521,19 +853,20 @@ def parse_string_tables(payload, uri="", version=None):
 def _resolve_strings_uri(music_service, manifest=None):
     """Return the service strings URI, or ``""`` when none exists.
 
-    The descriptor's ``StringsUri`` wins when advertised; otherwise the JSON
-    manifest's ``strings.uri`` entry is used (Apple-style services deliver
-    the strings document only through the manifest).
+    The selected manifest's ``strings.uri`` entry wins when present; the
+    descriptor's ``StringsUri`` is the legacy fallback.
     """
-    if getattr(music_service, "strings_uri", None):
-        return music_service.strings_uri
     if manifest:
         entry = _as_mapping(manifest.get("strings"))
-        return _as_string(entry.get("uri"))
+        uri = _as_string(entry.get("uri"))
+        if uri:
+            return uri
+    if getattr(music_service, "strings_uri", None):
+        return music_service.strings_uri
     return ""
 
 
-def _fetch_string_tables(music_service, session, manifest=None):
+def _fetch_string_tables(music_service, session, manifest=None, language="en-US"):
     """Fetch and parse a service's strings document.
 
     The URI is resolved from the descriptor or the (already fetched)
@@ -545,6 +878,7 @@ def _fetch_string_tables(music_service, session, manifest=None):
         session: The shared requests session.
         manifest (dict, optional): The parsed service manifest, when already
             available.
+        language (str): Value for the ``Accept-Language`` header.
 
     Returns:
         :class:`StringTables` or ``None``.
@@ -559,7 +893,7 @@ def _fetch_string_tables(music_service, session, manifest=None):
     try:
         response = session.get(
             uri,
-            headers={"Accept": "application/xml", "Accept-Language": "en-US"},
+            headers={"Accept": "application/xml", "Accept-Language": language},
             timeout=20,
         )
         response.raise_for_status()
@@ -578,19 +912,20 @@ def _fetch_string_tables(music_service, session, manifest=None):
 def _resolve_presentation_map_uri(music_service, manifest=None):
     """Return the service presentation-map URI, or ``""`` when none exists.
 
-    The descriptor's ``PresentationMapUri`` wins when advertised; otherwise
-    the JSON manifest's ``presentationMap.uri`` entry is used (Apple-style
-    services deliver the presentation map only through the manifest).
+    The selected manifest's ``presentationMap.uri`` entry wins when present;
+    the descriptor's ``PresentationMapUri`` is the legacy fallback.
     """
-    if music_service.presentation_map_uri:
-        return music_service.presentation_map_uri
     if manifest:
         entry = _as_mapping(manifest.get("presentationMap"))
-        return _as_string(entry.get("uri"))
+        uri = _as_string(entry.get("uri"))
+        if uri:
+            return uri
+    if music_service.presentation_map_uri:
+        return music_service.presentation_map_uri
     return ""
 
 
-def _fetch_presentation_map(music_service, session, manifest=None):
+def _fetch_presentation_map(music_service, session, manifest=None, language="en-US"):
     """Fetch and parse a service's presentation map.
 
     The URI is resolved from the descriptor or the (already fetched)
@@ -603,6 +938,7 @@ def _fetch_presentation_map(music_service, session, manifest=None):
         session: The shared requests session.
         manifest (dict, optional): The parsed service manifest, when already
             available.
+        language (str): Value for the ``Accept-Language`` header.
 
     Returns:
         :class:`PresentationMap` or ``None``.
@@ -615,7 +951,11 @@ def _fetch_presentation_map(music_service, session, manifest=None):
         entry = _as_mapping(manifest.get("presentationMap"))
         version = entry.get("version")
     try:
-        response = session.get(uri, headers={"Accept": "application/xml"}, timeout=20)
+        response = session.get(
+            uri,
+            headers={"Accept": "application/xml", "Accept-Language": language},
+            timeout=20,
+        )
         response.raise_for_status()
     except requests.RequestException as error:
         raise MusicServiceException(
