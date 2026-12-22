@@ -46,7 +46,10 @@ class Snapshot:
 
         Warning:
             Restoring replaces a changed queue in batches of up to 16 tracks.
-            The speaker may generate a new shuffle order.
+            If shuffle was enabled when the queue was snapshotted, the saved
+            shuffled order becomes the underlying order when rebuilding the
+            queue. The original unshuffled order is not preserved, and the
+            speaker may generate a new shuffle order.
         """
         # The device that will be snapshotted
         self.device = device
