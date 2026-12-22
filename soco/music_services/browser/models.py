@@ -133,7 +133,13 @@ class MusicServiceBrowseSection:
 
 
 class MusicServiceBrowseResult:
-    """A page of items returned by :class:`MusicServiceBrowser`."""
+    """A page of items returned by :class:`MusicServiceBrowser`.
+
+    ``count`` is the number of normalized items. ``provider_count`` is the
+    consumed SOAP page size for advancing the provider index, or ``None``
+    for a modern root preview or a merged multi-route search. Merged searches
+    carry individual offsets/counts in ``variant_pages``.
+    """
 
     def __init__(
         self,
@@ -149,11 +155,13 @@ class MusicServiceBrowseResult:
         sections=None,
         variant_pages=None,
         raw=None,
+        provider_count=None,
     ):
         self.items = list(items)
         self.sections = list(sections or [])
         self.index = int(index)
         self.count = len(self.items)
+        self.provider_count = provider_count
         self.total = self.count if total is None else int(total)
         self.transport = transport
         self.requested_id = requested_id

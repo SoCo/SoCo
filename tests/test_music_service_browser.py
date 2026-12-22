@@ -509,6 +509,7 @@ def test_manifest_root_returns_sections_and_embedded_items(monkeypatch):
 
     assert music_browser.root_transport == "content"
     assert root.transport == "content"
+    assert root.provider_count is None
     assert library.source_transport == "content-section"
     assert len(root.sections) == 1
     assert root.sections[0].section_id == "library"
@@ -2445,6 +2446,7 @@ def test_multi_variant_search_exposes_per_variant_pages(monkeypatch):
         "search:track",
         "librarytrack",
     ]
+    assert result.provider_count is None
     assert [page["count"] for page in result.variant_pages] == [1, 1]
     assert [page["total"] for page in result.variant_pages] == [1, 1]
     assert [
@@ -3033,3 +3035,47 @@ def test_legacy_track_policy_precedence(kind, top, nested, expected):
         item.can_add_to_favorites,
         item.is_favorite,
     ) == (expected,) * len(keys)
+
+
+@pytest.mark.parametrize("operation", ["getMetadata", "search"])
+@pytest.mark.parametrize(
+    "wire_count, payload, visible_count",
+    [
+        (
+            3,
+            "<mediaMetadata><id>fixture:100</id></mediaMetadata>"
+            "<mediaMetadata/>"
+            "<mediaMetadata><id>fixture:102</id></mediaMetadata>",
+            2,
+        ),
+        (1, "<mediaMetadata><id>fixture:100</id></mediaMetadata>", 1),
+        (1, "<mediaMetadata/>", 0),
+        (0, "", 0),
+    ],
+)
+def test_smapi_page_reports_normalized_and_provider_count(
+    monkeypatch, operation, wire_count, payload, visible_count
+):
+    response = f"""<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+      <s:Body><{operation}Response xmlns="http://www.sonos.com/Services/1.1">
+        <{operation}Result>
+          <index>100</index><count>{wire_count}</count><total>596</total>
+          {payload}
+        </{operation}Result>
+      </{operation}Response></s:Body>
+    </s:Envelope>""".encode()
+    session = FakeSession(post_responses=[FakeResponse(content=response)])
+    monkeypatch.setattr(browser, "MusicService", lambda *_a, **_kw: FakeService())
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+    if operation == "search":
+        result = music_browser.search("tracks", "test", index=100, count=3)
+        assert result.variant_pages[0]["count"] == wire_count
+    else:
+        result = music_browser.get_metadata("songs", index=100, count=3)
+
+    assert result.count == visible_count
+    assert result.provider_count == wire_count
+    assert result.index + result.provider_count == 100 + wire_count
+    assert result.total == 596

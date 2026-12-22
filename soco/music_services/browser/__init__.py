@@ -818,6 +818,7 @@ class MusicServiceBrowser:
             transport="smapi",
             requested_id=object_id,
             raw=page,
+            provider_count=page["count"],
         )
         return (
             self.attach_presentation(
@@ -939,6 +940,9 @@ class MusicServiceBrowser:
             requested_id=category,
             variant_pages=variant_pages,
             raw=raw,
+            provider_count=(
+                variant_pages[0]["count"] if len(variant_pages) == 1 else None
+            ),
         )
         return self.attach_presentation(result) if include_presentation else result
 
