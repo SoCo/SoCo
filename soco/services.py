@@ -515,7 +515,12 @@ class Service:
             if read_only:
                 cache.put(result, action, args, timeout=cache_timeout)
             else:
-                cache.clear()
+                self.cache.clear()
+                if cache is not self.cache:
+                    cache.clear()
+                # AVTransport writes the queues that ContentDirectory browses.
+                if self.service_type == "AVTransport" and "Queue" in action:
+                    self.soco.contentDirectory.cache.clear()
             return result
         elif status == 405:
             raise NotSupportedException(
