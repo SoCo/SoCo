@@ -433,25 +433,6 @@ class TestSoco:
     def test_soco_repr(self, moco):
         assert repr(moco) == f'SoCo("{IP_ADDR}")'
 
-    @pytest.mark.parametrize(
-        "model_name",
-        (
-            ("Play:5", False),
-            ("Sonos One", False),
-            ("PLAYBAR", True),
-            ("Sonos Beam", True),
-            ("Sonos Playbar", True),
-            ("Sonos Playbase", True),
-            ("Sonos Arc", True),
-            ("Sonos Arc SL", True),
-            ("Sonos Arc Ultra", True),
-            ("Sonos Beam Ultra", True),
-        ),
-    )
-    def test_soco_is_soundbar(self, moco, model_name):
-        moco.speaker_info["model_name"] = model_name[0]
-        assert moco.is_soundbar == model_name[1]
-
     @mock.patch("soco.core.requests")
     @pytest.mark.parametrize("refresh", [None, False, True])
     def test_soco_get_speaker_info_speaker_not_set_refresh(
@@ -1696,7 +1677,7 @@ class TestRenderingControl:
                 moco.trueplay = True
 
     def test_soco_soundbar_audio_input_format(self, moco):
-        moco.speaker_info["model_name"] = "Sonos Beam"
+        moco._capabilities = mock.Mock(is_home_theater_source=True)
         moco.deviceProperties.GetZoneInfo.return_value = {"HTAudioIn": "0"}
         assert moco.soundbar_audio_input_format_code == 0
         assert moco.soundbar_audio_input_format == "No input connected"
@@ -1710,19 +1691,19 @@ class TestRenderingControl:
         moco.deviceProperties.GetZoneInfo.return_value = {"HTAudioIn": "12345"}
         assert "Unknown audio input format: 12345" in moco.soundbar_audio_input_format
 
-        moco.speaker_info["model_name"] = "Play:1"
+        moco._capabilities = mock.Mock(is_home_theater_source=False)
         assert moco.soundbar_audio_input_format_code is None
         assert moco.soundbar_audio_input_format is None
 
     def test_soco_audio_delay(self, moco):
-        moco.speaker_info["model_name"] = "Play:1"
+        moco._capabilities = mock.Mock(is_home_theater_source=False)
         assert moco.audio_delay is None
         assert not moco.renderingControl.GetEQ.called
 
         with pytest.raises(NotSupportedException):
             moco.audio_delay = 1
 
-        moco.speaker_info["model_name"] = "Sonos Beam"
+        moco._capabilities = mock.Mock(is_home_theater_source=True)
 
         with pytest.raises(ValueError):
             moco.audio_delay = 6
@@ -1941,10 +1922,15 @@ class TestDeviceProperties:
             (True, "P:LF,RF;A:LR;B:RR", "P:LF,RF;A:LR;B:RR;S:SW"),
         ],
     )
-    def test_subwoofer_bond(self, moco, theater, original, expected):
+    def test_subwoofer_bond(self, moco, requests_mock, theater, original, expected):
         """A round trip retains the other channels and targets the room primary."""
         moco._uid = "P"
-        moco.speaker_info["model_name"] = "Sonos Beam" if theater else "Play:1"
+        requests_mock.get(
+            moco.base_url + "/xml/device_description.xml",
+            text=TestSoco.device_description.replace(
+                "0x00006172", "0x00200000" if theater else "0"
+            ),
+        )
         moco.zone_group_state.poll = mock.Mock()
         sub = mock.Mock(
             uid="S",
@@ -1986,7 +1972,7 @@ class TestDeviceProperties:
     def test_reject_invalid_subwoofer_bonds(self, moco):
         """Reject a secondary speaker, another household or an existing bond."""
         moco._uid = "P"
-        moco.speaker_info["model_name"] = "Unknown"
+        moco._capabilities = mock.Mock(is_home_theater_source=False, is_subwoofer=False)
         moco.zone_group_state.poll = mock.Mock()
         sub = mock.Mock(
             uid="S",
@@ -2010,7 +1996,7 @@ class TestDeviceProperties:
     def test_add_satellite_speakers(self, moco):
         """Test add_satellite_speakers sends the correct ChannelMapSet."""
         moco._uid = "RINCON_000XXX1400"
-        moco.speaker_info["model_name"] = "Sonos Beam"
+        moco._capabilities = mock.Mock(is_home_theater_source=True)
         moco.zone_group_state.poll = mock.Mock()
         moco._ht_sat_chan_map = "RINCON_000XXX1400:LF,RF;SUB:SW"
         left_rear = mock.Mock()
@@ -2029,13 +2015,13 @@ class TestDeviceProperties:
 
     def test_add_satellite_speakers_not_soundbar(self, moco):
         """Test add_satellite_speakers raises NotSupportedException on non-soundbars."""
-        moco.speaker_info["model_name"] = "Play:1"
+        moco._capabilities = mock.Mock(is_home_theater_source=False)
         with pytest.raises(NotSupportedException):
             moco.add_satellite_speakers(mock.Mock(), mock.Mock())
 
     def test_separate_satellite_speakers(self, moco):
         """Remove only this room's rears, leaving the Sub alone."""
-        moco.speaker_info["model_name"] = "Sonos Beam"
+        moco._capabilities = mock.Mock(is_home_theater_source=True)
         moco._uid = "RINCON_000XXX1400"
 
         moco.zone_group_state.poll = mock.Mock()
@@ -2048,7 +2034,7 @@ class TestDeviceProperties:
 
     def test_separate_satellite_speakers_not_soundbar(self, moco):
         """Reject surround removal on a non-soundbar."""
-        moco.speaker_info["model_name"] = "Play:1"
+        moco._capabilities = mock.Mock(is_home_theater_source=False)
         with pytest.raises(NotSupportedException):
             moco.separate_satellite_speakers()
 

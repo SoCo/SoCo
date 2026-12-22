@@ -32,8 +32,8 @@ def player(moco):
     [
         (
             ("0x00008000", "0x30206772", "0x00037008"),
-            "is_home_theater_source supports_button_controls has_status_led "
-            "has_mute_led",
+            "is_home_theater_source is_soundbar supports_button_controls "
+            "has_status_led has_mute_led",
         ),
         (
             (0, "0x07c38b12", "0x07414c8a"),
@@ -66,7 +66,15 @@ def test_capabilities(player, requests_mock, words, expected):
     )
     caps = player.capabilities
     assert isinstance(caps, Capabilities)
-    assert {k for k, v in caps._asdict().items() if v} == set(expected.split())
+    flags = {
+        name
+        for name, field in vars(Capabilities).items()
+        if isinstance(field, property)
+        and not name.startswith("_")
+        and name != "is_airplay_capable"
+        and getattr(caps, name)
+    }
+    assert flags == set(expected.split())
     assert player.is_soundbar == caps.is_home_theater_source
     assert player.is_subwoofer == caps.is_subwoofer
     assert player.capabilities is caps
@@ -74,20 +82,22 @@ def test_capabilities(player, requests_mock, words, expected):
 
 
 def test_refresh(player, requests_mock):
-    """An explicit zero overrides model fallbacks. Play:3 uses zone type 7."""
+    """Refresh a retained view and exercise the Play:3 zone type exception."""
     requests_mock.get(
         player.base_url + "/xml/device_description.xml",
         [
-            {"text": description([], "Sonos Amp")},
+            {"text": description([0x05004001, 0x11218772], "Unknown")},
             {"text": description([0, 0, 0], "Sonos Amp", 7)},
         ],
     )
+    caps = player.capabilities
     assert player.is_soundbar
-    assert player.capabilities.supports_sub_output
+    assert not caps.is_soundbar
+    assert caps.supports_sub_output
     player.get_speaker_info(refresh=True)
     assert not player.is_soundbar
-    assert not player.capabilities.supports_sub_output
-    assert player.capabilities.can_be_surround
+    assert not caps.supports_sub_output
+    assert caps.can_be_surround
 
 
 @pytest.mark.parametrize("feature2, amp", [(0, False), (0x200000, True)])
@@ -102,7 +112,18 @@ def test_wired_output(player, requests_mock, feature2, amp):
     assert not player.is_subwoofer
 
 
-def test_airplay_topology(player):
+@pytest.mark.parametrize("name", ["Sonos Amp", "Sonos Beam Ultra"])
+def test_missing_words(player, requests_mock, name):
+    """A familiar name must never substitute for an absent flag."""
+    requests_mock.get(
+        player.base_url + "/xml/device_description.xml", text=description([], name)
+    )
+    assert not player.is_soundbar
+    assert not player.capabilities.supports_sub_output
+
+
+def test_airplay_topology(player, requests_mock):
+    caps = player.capabilities
     for field, expected in [
         ('AirPlayEnabled="1"', True),
         ('AirPlayEnabled="0"', False),
@@ -115,4 +136,5 @@ def test_airplay_topology(player):
         player.zone_group_state.process_payload(
             payload, source="event", source_ip=player.ip_address
         )
-        assert player.is_airplay_capable is expected
+        assert caps.is_airplay_capable is expected
+    assert not requests_mock.called
