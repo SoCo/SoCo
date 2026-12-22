@@ -71,12 +71,10 @@ def test_capabilities(player, requests_mock, words, expected):
         for name, field in vars(Capabilities).items()
         if isinstance(field, property)
         and not name.startswith("_")
-        and name != "is_airplay_capable"
+        and name not in {"is_airplay_capable", "supports_fixed_volume"}
         and getattr(caps, name)
     }
     assert flags == set(expected.split())
-    assert player.is_soundbar == caps.is_home_theater_source
-    assert player.is_subwoofer == caps.is_subwoofer
     assert player.capabilities is caps
     assert requests_mock.call_count == 1
 
@@ -91,11 +89,11 @@ def test_refresh(player, requests_mock):
         ],
     )
     caps = player.capabilities
-    assert player.is_soundbar
+    assert player.capabilities.is_home_theater_source
     assert not caps.is_soundbar
     assert caps.supports_sub_output
     player.get_speaker_info(refresh=True)
-    assert not player.is_soundbar
+    assert not player.capabilities.is_home_theater_source
     assert not caps.supports_sub_output
     assert caps.can_be_surround
 
@@ -108,8 +106,8 @@ def test_wired_output(player, requests_mock, feature2, amp):
     )
     player.renderingControl.GetEQ.return_value = {"CurrentValue": "80"}
     assert player.sub_crossover == (80 if amp else None)
-    assert player.has_subwoofer is amp
-    assert not player.is_subwoofer
+    assert player.capabilities.has_subwoofer is amp
+    assert not player.capabilities.is_subwoofer
 
 
 @pytest.mark.parametrize("name", ["Sonos Amp", "Sonos Beam Ultra"])
@@ -118,7 +116,7 @@ def test_missing_words(player, requests_mock, name):
     requests_mock.get(
         player.base_url + "/xml/device_description.xml", text=description([], name)
     )
-    assert not player.is_soundbar
+    assert not player.capabilities.is_home_theater_source
     assert not player.capabilities.supports_sub_output
 
 
@@ -138,3 +136,39 @@ def test_airplay_topology(player, requests_mock):
         )
         assert caps.is_airplay_capable is expected
     assert not requests_mock.called
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        ("is_soundbar", "is_home_theater_source"),
+        ("is_subwoofer", "is_subwoofer"),
+        ("has_subwoofer", "has_subwoofer"),
+        ("is_arc_ultra_soundbar", "is_arc_ultra_soundbar"),
+        ("is_ultra_soundbar", "is_ultra_soundbar"),
+        ("supports_fixed_volume", "supports_fixed_volume"),
+    ],
+)
+def test_legacy_aliases(player, old, new):
+    """The old API forwards the result and names its replacement."""
+    for value in (True, False):
+        player._capabilities = Mock(spec=Capabilities, **{new: value})
+        with pytest.warns(UserWarning, match=f"Use capabilities[.]{new} instead"):
+            assert getattr(player, old) is value
+
+
+def test_subwoofer_channel(player):
+    """A bonded Sub can be identified without a device description."""
+    player._channel = "SW,SW"
+    assert player.capabilities.is_subwoofer
+
+
+def test_subwoofer_room(player, requests_mock):
+    requests_mock.get(
+        player.base_url + "/xml/device_description.xml", text=description([0, 0x200000])
+    )
+    player._ht_sat_chan_map = "P:LF,RF;R:LR;S:SW"
+    assert player.capabilities.has_subwoofer
+    assert not player.capabilities.is_subwoofer
+    player._ht_sat_chan_map = "P:LF,RF;R:LR"
+    assert not player.capabilities.has_subwoofer

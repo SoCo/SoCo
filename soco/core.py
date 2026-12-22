@@ -20,8 +20,9 @@ import requests
 from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import ConnectTimeout, ReadTimeout
 
+from . import capabilities as player_capabilities
 from . import config
-from .capabilities import Capabilities
+from .capabilities import Capabilities, only_on_soundbars
 from .data_structures import (
     DidlMusicTrack,
     DidlObject,
@@ -176,22 +177,6 @@ def only_on_master(function):
                 "on the coordinator in a group".format(function.__name__)
             )
             raise SoCoSlaveException(message)
-        return function(self, *args, **kwargs)
-
-    return inner_function
-
-
-def only_on_soundbars(function):
-    """Decorator to raise an exception on soundbar property access on non-soundbars."""
-
-    @wraps(function)
-    def inner_function(self, *args, **kwargs):
-        if not self.is_soundbar:
-            raise NotSupportedException(
-                "The device is not a soundbar and doesn't support %s."
-                % function.__name__
-            )
-
         return function(self, *args, **kwargs)
 
     return inner_function
@@ -412,7 +397,6 @@ class SoCo(_SocoSingletonBase):
         self._satellite_parent = None
         self._channel = None
         self._capabilities = Capabilities(self)
-        self._airplay_enabled = None
         self._voice_config_state = None
         self._mic_enabled = None
         self._player_name = None
@@ -563,37 +547,16 @@ class SoCo(_SocoSingletonBase):
         return self._capabilities
 
     @property
+    @deprecated("0.34", "capabilities.is_subwoofer", alternative_not_referable=True)
     def is_subwoofer(self):
-        """bool: Is this a Sub, including one without a channel assignment?"""
-        return self.channel == "SW" or self.capabilities.is_subwoofer
+        """bool: Is this player a Sub?"""
+        return self.capabilities.is_subwoofer
 
     @property
-    def _has_amp_sub_output(self):
-        """Limit Amp controls to theater sources with a wired Sub output."""
-        caps = self.capabilities
-        return caps.is_home_theater_source and caps.supports_sub_output
-
-    @property
+    @deprecated("0.34", "capabilities.has_subwoofer", alternative_not_referable=True)
     def has_subwoofer(self):
-        """bool: Is this zone configured with a subwoofer?
-
-        Only provides reliable results when called on the soundbar
-        or subwoofer devices if configured in a home theater setup.
-
-        Sonos Amp devices support a directly-connected 3rd party subwoofer
-        connected over RCA. This property is always enabled for those devices.
-        """
-        if self._has_amp_sub_output:
-            return True
-
-        self.zone_group_state.poll(self)
-        channel_map = self._channel_map or self._ht_sat_chan_map
-        if not channel_map:
-            return False
-
-        if ":SW" in channel_map:  # pylint: disable=E1135
-            return True
-        return False
+        """bool: Does this room support Sub controls?"""
+        return self.capabilities.has_subwoofer
 
     @property
     def channel(self):
@@ -610,32 +573,28 @@ class SoCo(_SocoSingletonBase):
         return self._channel
 
     @property
+    @deprecated(
+        "0.34", "capabilities.is_home_theater_source", alternative_not_referable=True
+    )
     def is_soundbar(self):
-        """bool: Is this a home theater source, including Amp for compatibility?
-
-        Use ``capabilities.is_soundbar`` to exclude amplifiers.
-        """
+        """bool: Is this a home theater source, including Amp?"""
         return self.capabilities.is_home_theater_source
 
     @property
+    @deprecated(
+        "0.34", "capabilities.is_arc_ultra_soundbar", alternative_not_referable=True
+    )
     def is_arc_ultra_soundbar(self):
-        """bool: Is this zone an arc ultra sound bar?"""
-        if not self.speaker_info:
-            self.get_speaker_info()
-
-        return self.speaker_info["model_name"].lower().endswith(ARC_ULTRA_PRODUCT_NAME)
+        """bool: Is this player an Arc Ultra?"""
+        return self.capabilities.is_arc_ultra_soundbar
 
     @property
+    @deprecated(
+        "0.34", "capabilities.is_ultra_soundbar", alternative_not_referable=True
+    )
     def is_ultra_soundbar(self):
-        """bool: Is this zone an Ultra sound bar (Arc Ultra, Beam Ultra)?
-
-        Ultra sound bars expose a 5-level dialog level and a separate
-        speech enhancement on/off switch.
-        """
-        if not self.speaker_info:
-            self.get_speaker_info()
-
-        return self.speaker_info["model_name"].lower().endswith(ULTRA_SOUNDBARS)
+        """bool: Is this player an Ultra soundbar?"""
+        return self.capabilities.is_ultra_soundbar
 
     @property
     def play_mode(self):
@@ -1169,7 +1128,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.is_soundbar:
+        if not self.capabilities.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1199,7 +1158,7 @@ class SoCo(_SocoSingletonBase):
 
         Only supported on Amp devices.
         """
-        if not self._has_amp_sub_output:
+        if not self.capabilities.supports_sub_crossover:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1214,7 +1173,7 @@ class SoCo(_SocoSingletonBase):
         :param frequency: Desired subwoofer crossover frequency in Hz
         :type frequency: int
         """
-        if not self._has_amp_sub_output:
+        if not self.capabilities.supports_sub_crossover:
             message = "Subwoofer crossover not supported on this device."
             raise NotSupportedException(message)
 
@@ -1237,7 +1196,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.has_subwoofer:
+        if not self.capabilities.has_subwoofer:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1252,7 +1211,7 @@ class SoCo(_SocoSingletonBase):
         :param enable: Enable or disable the subwoofer
         :type enable: bool
         """
-        if not self.has_subwoofer:
+        if not self.capabilities.has_subwoofer:
             message = "This group does not have a subwoofer"
             raise NotSupportedException(message)
 
@@ -1270,7 +1229,7 @@ class SoCo(_SocoSingletonBase):
 
         Returns the current value or None if not supported.
         """
-        if not self.has_subwoofer:
+        if not self.capabilities.has_subwoofer:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1285,7 +1244,7 @@ class SoCo(_SocoSingletonBase):
         :param level: Desired subwoofer gain level (-15 to 15)
         :type level: int
         """
-        if not self.has_subwoofer:
+        if not self.capabilities.has_subwoofer:
             raise NotSupportedException("This group does not have a subwoofer")
 
         if not -15 <= level <= 15:
@@ -1350,7 +1309,7 @@ class SoCo(_SocoSingletonBase):
 
         Returns the current value or None if not supported.
         """
-        if not self.is_soundbar:
+        if not self.capabilities.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1368,7 +1327,7 @@ class SoCo(_SocoSingletonBase):
         :raises NotSupportedException: If device does not support audio delay.
         :raises ValueError: If provided delay is not an acceptable value.
         """
-        if not self.is_soundbar:
+        if not self.capabilities.is_home_theater_source:
             message = "This device does not support audio delay"
             raise NotSupportedException(message)
 
@@ -1389,7 +1348,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.is_soundbar:
+        if not self.capabilities.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1421,7 +1380,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.is_soundbar:
+        if not self.capabilities.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1456,7 +1415,7 @@ class SoCo(_SocoSingletonBase):
 
         Note: does not apply to TV playback.
         """
-        if not self.is_soundbar:
+        if not self.capabilities.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1495,7 +1454,7 @@ class SoCo(_SocoSingletonBase):
     def surround_volume_tv(self):
         """Get the relative volume for surround speakers in TV
         playback mode. Ranges from -15 to +15."""
-        if not self.is_soundbar:
+        if not self.capabilities.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1535,7 +1494,7 @@ class SoCo(_SocoSingletonBase):
         """Return the relative volume for surround speakers in music mode,
         in the range -15 to +15.
         """
-        if not self.is_soundbar:
+        if not self.capabilities.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1585,7 +1544,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.is_ultra_soundbar:
+        if not self.capabilities.is_ultra_soundbar:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1602,7 +1561,7 @@ class SoCo(_SocoSingletonBase):
         :raises NotSupportedException: If the device does not support
         speech enhancement.
         """
-        if not self.is_ultra_soundbar:
+        if not self.capabilities.is_ultra_soundbar:
             raise NotSupportedException(
                 "The device is not an Ultra soundbar and doesn't support "
                 "speech_enhance_enabled."
@@ -1626,7 +1585,7 @@ class SoCo(_SocoSingletonBase):
         Note that setting `dialog_mode` or `dialog_level` to True sets
         this level to 1.
         """
-        if not self.is_ultra_soundbar:
+        if not self.capabilities.is_ultra_soundbar:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1644,7 +1603,7 @@ class SoCo(_SocoSingletonBase):
         speech enhancement levels.
         :raises ValueError: If the level is out of range.
         """
-        if not self.is_ultra_soundbar:
+        if not self.capabilities.is_ultra_soundbar:
             raise NotSupportedException(
                 "The device is not an Ultra soundbar and doesn't support "
                 "speech_enhance_level."
@@ -1717,7 +1676,7 @@ class SoCo(_SocoSingletonBase):
         See also :func:`soundbar_audio_input_format` for obtaining a
         human-readable description of the format.
         """
-        if not self.is_soundbar:
+        if not self.capabilities.is_home_theater_source:
             return None
 
         response = self.deviceProperties.GetZoneInfo()
@@ -1734,7 +1693,7 @@ class SoCo(_SocoSingletonBase):
 
         See also :func:`soundbar_audio_input_format_code` for the raw value.
         """
-        if not self.is_soundbar:
+        if not self.capabilities.is_home_theater_source:
             return None
 
         format_code = self.soundbar_audio_input_format_code
@@ -1747,11 +1706,12 @@ class SoCo(_SocoSingletonBase):
         return AUDIO_INPUT_FORMATS[format_code]
 
     @property
+    @deprecated(
+        "0.34", "capabilities.supports_fixed_volume", alternative_not_referable=True
+    )
     def supports_fixed_volume(self):
-        """bool: Whether the device supports fixed volume output."""
-
-        response = self.renderingControl.GetSupportsOutputFixed([("InstanceID", 0)])
-        return response["CurrentSupportsFixed"] == "1"
+        """bool: Does this player support fixed volume?"""
+        return self.capabilities.supports_fixed_volume
 
     @property
     def fixed_volume(self):
@@ -3455,9 +3415,10 @@ SOURCES = {
     r"^x-sonos-vli:.*,spotify:": MUSIC_SRC_SPOTIFY_CONNECT,
 }
 
-ARC_ULTRA_PRODUCT_NAME = "arc ultra"
-BEAM_ULTRA_PRODUCT_NAME = "beam ultra"
-ULTRA_SOUNDBARS = (ARC_ULTRA_PRODUCT_NAME, BEAM_ULTRA_PRODUCT_NAME)
+# Preserve imports from soco.core for existing callers.
+ARC_ULTRA_PRODUCT_NAME = player_capabilities.ARC_ULTRA_PRODUCT_NAME
+BEAM_ULTRA_PRODUCT_NAME = player_capabilities.BEAM_ULTRA_PRODUCT_NAME
+ULTRA_SOUNDBARS = player_capabilities.ULTRA_SOUNDBARS
 
 if config.SOCO_CLASS is None:
     config.SOCO_CLASS = SoCo

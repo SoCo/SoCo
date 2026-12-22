@@ -1,7 +1,31 @@
 # pylint: disable=protected-access
 """Capabilities reported by a Sonos player."""
 
+from functools import wraps
 from typing import Optional
+
+from .exceptions import NotSupportedException
+from .zonegroupstate import SUB_CHANNELS, parse_channel_map
+
+ARC_ULTRA_PRODUCT_NAME = "arc ultra"
+BEAM_ULTRA_PRODUCT_NAME = "beam ultra"
+ULTRA_SOUNDBARS = (ARC_ULTRA_PRODUCT_NAME, BEAM_ULTRA_PRODUCT_NAME)
+
+
+def only_on_soundbars(function):
+    """Decorator to raise an exception on soundbar property access on non-soundbars."""
+
+    @wraps(function)
+    def inner_function(self, *args, **kwargs):
+        if not self.capabilities.is_home_theater_source:
+            raise NotSupportedException(
+                "The device is not a soundbar and doesn't support %s."
+                % function.__name__
+            )
+
+        return function(self, *args, **kwargs)
+
+    return inner_function
 
 
 def _word(device, name):
@@ -33,6 +57,12 @@ class Capabilities:
     def __init__(self, player):
         self._player = player
         self._words = None
+        self._airplay_enabled = None
+
+    def _update_topology(self, attributes):
+        """Clear the cached value if the player stops reporting AirPlay."""
+        value = attributes.get("AirPlayEnabled")
+        self._airplay_enabled = None if value is None else value == "1"
 
     def _update(self, device):
         """Replace all words together when the device description is refreshed."""
@@ -54,7 +84,7 @@ class Capabilities:
     supports_sub_output = _flag("feature1", 1 << 26, "Wired subwoofer output.")
     supports_usb_ethernet = _flag("feature2", 1 << 11, "USB Ethernet adapter support.")
     supports_button_controls = _flag("feature2", 0x15000, "Physical button controls.")
-    is_subwoofer = _flag("feature2", 1 << 20, "The player is a Sonos Sub.")
+    _is_sub_hardware = _flag("feature2", 1 << 20, "The player is a Sonos Sub.")
     is_home_theater_source = _flag(
         "feature2",
         1 << 21,
@@ -95,7 +125,8 @@ class Capabilities:
     def can_be_surround(self) -> bool:
         """Whether this player can be a rear speaker, including Play:3 (zone 7)."""
         return self._features.get("zoneType") == 7 or (
-            not self.is_subwoofer and bool(self._features.get("feature3", 0) & (1 << 2))
+            not self._is_sub_hardware
+            and bool(self._features.get("feature3", 0) & (1 << 2))
         )
 
     @property
@@ -107,5 +138,53 @@ class Capabilities:
     def is_airplay_capable(self) -> Optional[bool]:
         """Current AirPlay availability, or None if absent from the topology."""
         self._player.zone_group_state.poll(self._player)
-        value = self._player._airplay_enabled
-        return None if value is None else value == "1"
+        return self._airplay_enabled
+
+    @property
+    def is_subwoofer(self) -> bool:
+        """A bonded Sub or a player that advertises Sub hardware."""
+        return self._player.channel == "SW" or self._is_sub_hardware
+
+    @property
+    def supports_sub_crossover(self) -> bool:
+        """Home theater source with adjustable wired subwoofer output."""
+        return self.is_home_theater_source and self.supports_sub_output
+
+    @property
+    def has_subwoofer(self) -> bool:
+        """Whether the room has a bonded Sub or supports Amp sub controls.
+
+        Check the room primary. Amp reports support even without an RCA cable.
+        """
+        if self.supports_sub_crossover:
+            return True
+        player = self._player
+        player.zone_group_state.poll(player)
+        return any(
+            role in SUB_CHANNELS
+            for mapping in (player._channel_map, player._ht_sat_chan_map)
+            for role in parse_channel_map(mapping).values()
+        )
+
+    @property
+    def supports_fixed_volume(self) -> bool:
+        """Query the current fixed volume support via RenderingControl."""
+        response = self._player.renderingControl.GetSupportsOutputFixed(
+            [("InstanceID", 0)]
+        )
+        return response["CurrentSupportsFixed"] == "1"
+
+    @property
+    def is_arc_ultra_soundbar(self) -> bool:
+        """Whether the device is an Arc Ultra."""
+        return self._model_name.endswith(ARC_ULTRA_PRODUCT_NAME)
+
+    @property
+    def is_ultra_soundbar(self) -> bool:
+        """Ultra models with a separate speech switch and multilevel dialog."""
+        return self._model_name.endswith(ULTRA_SOUNDBARS)
+
+    @property
+    def _model_name(self):
+        info = self._player.get_speaker_info()
+        return (info.get("model_name") or "").lower() if info else ""
