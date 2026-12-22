@@ -58,7 +58,7 @@ def test_build_uri_track_apple_music_flags_override():
     browser = make_browser(service_id="204")
     uri = build_uri(browser, "song:1844932150", "track", "audio/aac")
 
-    assert uri == ("x-sonos-http:song:1844932150.mp4?sid=204&flags=8224&sn=3")
+    assert uri == ("x-sonos-http:song%3a1844932150.mp4?sid=204&flags=8224&sn=3")
 
 
 def test_build_uri_track_generic_mime_extension_and_flags():
@@ -82,7 +82,7 @@ def test_build_uri_track_special_mime_types():
         "x-sonos-spotify:spotify:track:1?sid=12&flags=8224&sn=3"
     )
     assert build_uri(browser, "track:1", "track", "audio/flac") == (
-        "x-sonos-http:track:1.flac?sid=12&flags=8224&sn=3"
+        "x-sonos-http:track%3a1.flac?sid=12&flags=8224&sn=3"
     )
 
 
@@ -136,7 +136,7 @@ def test_build_uri_program_show_audiobook():
         "x-sonosapi-radio:Playlist:mix1?sid=314&flags=104&sn=3"
     )
     assert build_uri(browser, "show:1", "show", "audio/mpeg") == (
-        "x-sonos-http:show:1.mp3?sid=314&flags=24872&sn=3"
+        "x-sonos-http:show%3a1.mp3?sid=314&flags=24872&sn=3"
     )
     assert build_uri(browser, "book:1", "audiobook") == (
         "x-rincon-cpcontainer:101340c8book:1?sid=314&flags=16584&sn=3"
@@ -164,6 +164,38 @@ def test_build_metadata_contains_desc_class_and_item_id():
     assert "<upnp:class>object.item.audioItem.musicTrack</upnp:class>" in metadata
     assert ">SA_RINCON52231_X_#Svc204-00abcdef-Token</desc>" in metadata
     assert "<res" not in metadata
+
+
+@pytest.mark.parametrize(
+    "service_id, item_id, mime, escaped_id, extension, prefix, flags",
+    [
+        (
+            204,
+            "librarytrack:i.example",
+            "audio/aac",
+            "librarytrack%3ai.example",
+            "mp4",
+            "10032020",
+            8224,
+        ),
+        (268, "pe:123:456", "audio/mp3", "pe%3a123%3a456", "mp3", "10030020", 32),
+        (268, "pe%3a123%3a456", "audio/mp3", "pe%3a123%3a456", "mp3", "10030020", 32),
+    ],
+)
+def test_http_playback_escapes_provider_ids(
+    service_id, item_id, mime, escaped_id, extension, prefix, flags
+):
+    """Real players reject raw-colon x-sonos-http URI/DIDL with UPnP 800."""
+    browser = make_browser(service_id=service_id)
+    uri = build_uri(browser, item_id, "track", mime)
+    assert (
+        uri
+        == f"x-sonos-http:{escaped_id}.{extension}?sid={service_id}&flags={flags}&sn=3"
+    )
+    metadata = build_metadata(browser, item_id, "Track", "track", mime=mime, uri=uri)
+    assert f'id="{prefix}{escaped_id}"' in metadata
+    assert f'parentID="1004006c{escaped_id}"' in metadata
+    assert uri.replace("&", "&amp;") in metadata
 
 
 def test_build_metadata_spotify_has_protocol_info_and_udn():
@@ -374,7 +406,7 @@ def test_play_sends_built_uri_and_metadata(monkeypatch):
 
     assert result == "played"
     assert captured["uri"] == (
-        "x-sonos-http:song:1844932150.mp4?sid=204&flags=8224&sn=35"
+        "x-sonos-http:song%3a1844932150.mp4?sid=204&flags=8224&sn=35"
     )
     assert ">SA_RINCON52231_X_#Svc52231-bf7d4d9f-Token</desc>" in captured["meta"]
     assert "object.item.audioItem.musicTrack" in captured["meta"]

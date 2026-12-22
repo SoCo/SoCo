@@ -87,8 +87,8 @@ _TRACK_PREFIX_OVERRIDES = {9: "10032020", 12: "10032020", 204: "10032020"}
 def escape_id(item_id):
     """Percent-encode punctuation in a provider item id.
 
-    Kept for callers that build their own URIs. The playback builders copy
-    item ids verbatim, matching the player's own URI parser.
+    The x-sonos-http URI and its DIDL item identifiers require embedded
+    provider punctuation to be escaped, as emitted by the native controller.
     """
     return (
         str(item_id)
@@ -268,7 +268,7 @@ def build_uri(browser, item_id, item_type, mime=""):
         )
     return _uri(
         "x-sonos-http:",
-        provider_id,
+        escape_id(provider_id),
         f".{extension}",
         service_id,
         flags,
@@ -304,6 +304,8 @@ def build_metadata(browser, item_id, title, item_type, mime="", uri=""):
     item_type = normalize_item_type(item_type)
     klass = _ITEM_CLASSES.get(item_type, _ITEM_CLASSES["track"])
     prefix, provider_id = _prefix_for(browser, item_id, item_type)
+    if uri.startswith("x-sonos-http:"):
+        provider_id = escape_id(provider_id)
     full_id = prefix + provider_id
     desc = browser.account.udn or browser.music_service.desc
     protocol_info = _protocol_info(item_type, mime)
