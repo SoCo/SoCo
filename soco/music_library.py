@@ -197,9 +197,14 @@ class MusicLibrary:
             get_music_library_information('artists', search_term='Metallica')
 
         will return the artists that match the term 'Metallica'. The matching
-        is done by the Sonos speaker, not by SoCo. Pass ``search_term`` as a
-        keyword argument, as shown: in the ``get_artists``, ``get_albums``
-        etc. shortcuts, the first positional argument is ``start``.
+        is done by the Sonos speaker, not by SoCo. It is a case- and
+        accent-insensitive substring match anywhere in the name, so e.g.
+        'lock' matches 'A Flock Of Seagulls' and 'andre' matches 'André
+        Previn'. It is not a fuzzy search: misspellings and reordered words
+        don't match. (Checked on S1 and S2 software.) Pass ``search_term``
+        as a keyword argument, as shown: in the ``get_artists``,
+        ``get_albums`` etc. shortcuts, the first positional argument is
+        ``start``.
 
         Using the ``subcategories`` argument, will jump directly into that
         subcategory of the search and return results from there. So e.g.
@@ -253,7 +258,8 @@ class MusicLibrary:
                 the IP address). Default `False`.
             search_term (str, optional):
                 a string used to limit the results to matching items. The
-                matching is done by the Sonos speaker. If used in combination
+                Sonos speaker matches it as a case- and accent-insensitive
+                substring of the name. If used in combination
                 with subcategories, the search is performed in the
                 subcategory.
             subcategories (list, optional):
@@ -355,7 +361,8 @@ class MusicLibrary:
             full_album_art_uri (bool): whether the album art URI should be
                 fully qualified with the relevant IP address.
             search_term (str): A string used to limit the results to matching
-                items. The matching is done by the Sonos speaker. If used in
+                items. The Sonos speaker matches it as a case- and
+                accent-insensitive substring of the name. If used in
                 combination with subcategories, the search is performed on
                 the subcategory. Note: Searching will not work if ``ml_item`` is
                 `None`.
