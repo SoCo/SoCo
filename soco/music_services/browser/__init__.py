@@ -569,6 +569,7 @@ class MusicServiceBrowser:
 
     def attach_presentation(self, result, lang=None, parent_item=None):
         """Attach presentation-map layouts to a browse result and its items."""
+        result.presentation_error = ""
         try:
             presentation_map = self.get_presentation_map()
         except MusicServiceException as error:
@@ -578,7 +579,8 @@ class MusicServiceBrowser:
             return result
         try:
             strings = self.get_strings()
-        except MusicServiceException:
+        except MusicServiceException as error:
+            result.presentation_error = str(error)
             strings = None
         language = lang or self.language
         for item in result.items:

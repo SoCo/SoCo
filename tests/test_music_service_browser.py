@@ -1630,6 +1630,50 @@ def test_attach_presentation_sets_item_and_result_layouts(monkeypatch):
     )
 
 
+def test_attach_presentation_reports_strings_failure_and_recovers(monkeypatch):
+    session = FakeSession(
+        get_responses=[
+            FakeResponse(content=PMAP_XML),
+            FakeResponse(status_code=503),
+            FakeResponse(content=STRINGS_XML),
+        ]
+    )
+    service = FakeService(
+        presentation_map_uri="https://content.invalid/pmap.xml",
+        strings_uri="https://content.invalid/strings.xml",
+    )
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+    item = MusicServiceBrowseItem(
+        "track:1", "So What", "mediaMetadata", display_type="TitleWithArtist"
+    )
+    result = browser.MusicServiceBrowseResult([item], raw={"displayType": "GridView"})
+
+    music_browser.attach_presentation(result)
+    assert result.items == [item]
+    assert result.layout["display_mode"] == "GRID"
+    assert result.presentation["page_size"] == 100
+    assert "strings request failed" in result.presentation_error
+
+    music_browser.attach_presentation(result)
+    assert not result.presentation_error
+
+
+def test_attach_presentation_without_advertised_strings_is_not_an_error(monkeypatch):
+    session = FakeSession(get_responses=[FakeResponse(content=PMAP_XML)])
+    service = FakeService(presentation_map_uri="https://content.invalid/pmap.xml")
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    music_browser = MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+    result = browser.MusicServiceBrowseResult([], raw={"displayType": "GridView"})
+    music_browser.attach_presentation(result)
+    assert result.layout["display_mode"] == "GRID"
+    assert not result.presentation_error
+
+
 def test_local_time_zone_uses_signed_offset():
     from soco.music_services.browser.credentials import _local_time_zone
 
