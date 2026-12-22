@@ -15,7 +15,8 @@ Warning:
     one use.
 """
 
-from .exceptions import SoCoSlaveException, SoCoUPnPException
+from .data_structures import playlist_track_from_queue
+from .exceptions import SoCoException, SoCoSlaveException, SoCoUPnPException
 
 
 class Snapshot:
@@ -43,9 +44,8 @@ class Snapshot:
                 Defaults to `False`.
 
         Warning:
-            Only snapshot the queue if needed. Restoring replaces the current
-            queue and sends up to 16 tracks per request. The speaker may
-            generate a new shuffle order.
+            Restoring replaces a changed queue in batches of up to 16 tracks.
+            The speaker may generate a new shuffle order.
         """
         # The device that will be snapshotted
         self.device = device
@@ -75,6 +75,7 @@ class Snapshot:
         # For all coordinator zones
         self.transport_state = None
 
+        self._queue_update_id = None
         self.queue = None
         # Only set the queue as a list if we are going to save it
         if snapshot_queue:
@@ -214,10 +215,6 @@ class Snapshot:
                 self._pause_or_stop()
 
         restore_track = self.is_playing_queue and self.playlist_position
-        # Browse returns the shuffled order. Adding those tracks while
-        # shuffle is enabled would shuffle them again before the seek.
-        if restore_track and self.queue and self.device.shuffle:
-            self.device.play_mode = "NORMAL"
         try:
             self._restore_queue()
             if restore_track:
@@ -278,32 +275,46 @@ class Snapshot:
                 self.device.volume = self.volume
 
     def _save_queue(self):
-        """Save the current state of the queue."""
-        if self.queue is not None:
-            # Maximum batch is 486, anything larger will still only
-            # return 486
-            batch_size = 400
-            total = 0
-            num_return = batch_size
+        """Save every page from a single queue revision."""
+        if self.queue is None:
+            return
 
-            # Need to get all the tracks in batches, but only get the next
-            # batch if all the items requested were in the last batch
-            while num_return == batch_size:
-                queue_items = self.device.get_queue(total, batch_size)
-                # Check how many entries were returned
-                num_return = len(queue_items)
-                # Make sure the queue is not empty
-                if num_return > 0:
-                    self.queue.append(queue_items)
-                # Update the total that have been processed
-                total = total + num_return
+        start = 0
+        while True:
+            page = self.device.get_queue(start, 400)
+            if start and page.update_id != self._queue_update_id:
+                raise SoCoException("Queue changed while reading snapshot")
+            self._queue_update_id = page.update_id
+            if page:
+                self.queue.append(page)
+            start += len(page)
+            if start >= page.total_matches:
+                return
+            if not page:
+                raise SoCoException("Incomplete queue returned by speaker")
 
     def _restore_queue(self):
-        """Replace the queue in batches, retaining the saved track metadata."""
-        if self.queue is not None:
-            self.device.clear_queue()
-            for queue_group in self.queue:
-                self.device.add_multiple_to_queue(queue_group)
+        """Leave an unchanged queue intact, otherwise rebuild it in batches."""
+        if self.queue is None:
+            return
+        if self._queue_update_id is not None:
+            if self.device.get_queue_info()["update_id"] == self._queue_update_id:
+                return
+
+        # Keep the saved track at its browsed position until the seek.
+        if (
+            self.is_playing_queue
+            and self.playlist_position
+            and self.queue
+            and self.device.shuffle
+        ):
+            self.device.play_mode = "NORMAL"
+        self.device.clear_queue()
+        for page in self.queue:
+            # The batch parser accepts the same metadata as saved playlists.
+            self.device.add_multiple_to_queue(
+                [playlist_track_from_queue(item, "SQ:0") for item in page]
+            )
 
     def __enter__(self):
         self.snapshot()

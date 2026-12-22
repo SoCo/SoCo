@@ -4,8 +4,8 @@ from unittest.mock import MagicMock, PropertyMock, call, patch
 
 import pytest
 
-from soco.data_structures import DidlMusicTrack, DidlResource, to_didl_string
-from soco.exceptions import SoCoSlaveException, SoCoUPnPException
+from soco.data_structures import DidlMusicTrack, DidlResource, Queue, to_didl_string
+from soco.exceptions import SoCoException, SoCoSlaveException, SoCoUPnPException
 from soco.snapshot import Snapshot
 
 QUEUE_URI = "x-rincon-queue:RINCON_000XXX1400#0"
@@ -76,6 +76,46 @@ def test_restore_empty_queue(moco, saved):
     snap._restore_queue()
     assert moco.avTransport.RemoveAllTracksFromQueue.call_count == int(saved)
     moco.avTransport.AddMultipleURIsToQueue.assert_not_called()
+
+
+def test_restore_queue_metadata(moco):
+    track = make_track("x-sonos-http:librarytrack%3ai.abc.mp4?sid=204&sn=2")
+    track.tags = "5"
+    snap = Snapshot(moco, snapshot_queue=True)
+    snap.queue = [[track]]
+    snap._restore_queue()
+    args = dict(moco.avTransport.AddMultipleURIsToQueue.call_args[0][0])
+    assert args["EnqueuedURIs"] == track.get_uri()
+    assert ":ATest%20Track,,,0000000000,5" in args["EnqueuedURIsMetaData"]
+    assert track.item_id == "Q:0/1"
+
+
+def test_unchanged_queue(moco):
+    moco.contentDirectory.Browse.return_value = {
+        "Result": (
+            '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
+            '<container childCount="1"/></DIDL-Lite>'
+        ),
+        "UpdateID": "7",
+    }
+    snap = Snapshot(moco, snapshot_queue=True)
+    with patch.object(
+        moco, "get_queue", return_value=Queue([make_track("a")], 1, 1, 7)
+    ):
+        snap._save_queue()
+        snap._restore_queue()
+    moco.avTransport.RemoveAllTracksFromQueue.assert_not_called()
+    moco.avTransport.AddMultipleURIsToQueue.assert_not_called()
+
+
+def test_queue_paging():
+    device = MagicMock()
+    snap = Snapshot(device, snapshot_queue=True)
+    page = Queue([make_track("a")], 1, 2, 41)
+    device.get_queue.side_effect = [page, Queue([make_track("b")], 1, 2, 42)]
+    with pytest.raises(SoCoException, match="changed"):
+        snap._save_queue()
+    device.get_queue.assert_called_with(1, 400)
 
 
 @pytest.mark.parametrize("fail", [True, False])
