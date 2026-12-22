@@ -22,6 +22,127 @@ Sonos has changed the way music service authentication works, and **a number of 
 
 Support for these services is an ongoing effort. See the project's `GitHub Issues <https://github.com/SoCo/SoCo/issues>`_ for current status.
 
+Music Services
+--------------
+
+A new read-only music-service browsing API is available alongside the legacy
+``MusicService`` API. It supports services which use the newer
+manifest/content-home-page transport as well as legacy SMAPI, and exposes
+catalogue, presentation-map, strings, search and playback-resource helpers.
+
+Credentials are supplied by the caller. SoCo does not decrypt or read the
+credentials stored by Sonos; pass an explicit
+``ConfiguredMusicServiceAccount`` or a ``credential_provider`` hook.
+
+.. code:: python
+
+    from soco.music_services import ConfiguredMusicServiceAccount, MusicServiceBrowser
+
+    account = ConfiguredMusicServiceAccount(
+        service_id=9,
+        serial_number=1,
+        udn="SA_RINCON2311_X_#Svc2311-00abcdef-Token",
+        token="...",
+        key="...",
+    )
+    browser = MusicServiceBrowser("Spotify", account=account)
+
+    root = browser.get_metadata()       # the root container
+    for item in root.items:             # MusicServiceBrowseItem objects
+        print(item.title, item.item_id)
+
+    child = browser.get_metadata(root.items[0])   # browse into an item
+    tracks = browser.search("tracks", "miles davis")
+    for track in tracks.items:
+        print(track.title, track.artist)
+
+    browser.play(track)                # play a browsed item
+
+Credential provider hook
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+Instead of passing an account directly, pass a ``credential_provider``
+callable (or an object with a ``get_accounts`` method) accepting ``device`` and
+``timeout`` keyword arguments and returning
+``ConfiguredMusicServiceAccount`` records:
+
+.. code:: python
+
+    def credential_provider(device=None, timeout=8):
+        return [account]
+
+    browser = MusicServiceBrowser("Spotify", credential_provider=credential_provider)
+
+A separate, independently maintained package can implement this hook to supply
+decrypted credentials and account management without putting credential
+decryption in SoCo itself.
+
+Playback
+^^^^^^^^
+
+``MusicServiceBrowser.play`` plays the *player-resolved* way for most services:
+streams are resolved by the player itself from the item's type and MIME, so no
+credentials ever leave the household (``x-sonosapi-stream:``, ``x-sonos-http:``,
+``x-sonosapi-hls-static:``, ...).
+
+Spotify tracks are resolved MIME-aware to ``x-sonos-spotify:`` resources with
+the Spotify protocol information and selected account UDN in DIDL metadata.
+This is the same ordinary resource path whether ``play`` receives a browsed
+item or its raw item id, so equivalent calls do not silently choose different
+transport mechanisms::
+
+    browser.play(track)
+    browser.play(track.item_id)
+
+This helper does **not** implement Spotify Connect/DirectControl virtual-line-in
+(``x-sonos-vli:``) playback. DirectControl has its own session lifecycle and
+protocol handling beyond ordinary music-service URI playback, so it is kept
+separate from this high-level playback path for now.
+
+Playable service containers must still be browsed into until a normal
+player-resolvable item is reached. This keeps the high-level playback helper
+on one predictable, provider-aware path.
+
+Presentation map and strings
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Most services advertise an XML presentation map describing search categories,
+display types, artwork sizes, quality badges, ratings and quick-skip rules, and
+(Apple-style services) a JSON manifest that also points at a localized
+``strings`` document.  Both are parsed and exposed read-only:
+
+.. code:: python
+
+    pmap = browser.get_presentation_map()     # None if not advertised
+    print(pmap.search_variants())             # {category: [(variant, id)]}
+    print(pmap.artwork_size_map, pmap.display_types)
+
+    strings = browser.get_strings()           # localized string tables
+    print(strings.localized("en-US")["StartStation"])
+    # "Start Station"
+
+    resolved = pmap.resolve_strings(strings)  # StringIds -> display text
+    print(resolved["menu_item_overrides"])
+
+Not a drop-in replacement
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The new API intentionally does not mirror every legacy ``MusicService`` call:
+
+- Browsing returns the new ``MusicServiceBrowseItem`` / result models rather
+  than the legacy ``MusicService`` data structures.
+- When a service has several configured accounts you must pick one explicitly
+  (``MusicServiceBrowser(service, account=...)``); the browser no longer
+  guesses which account to use.
+- Playback of browsed content goes through ``play()``, which builds the
+  player-resolved ``x-sonos-http:``/``x-sonosapi-stream:`` URI and DIDL
+  metadata from the item's type and MIME type rather than the legacy stream
+  URIs.
+
+The legacy ``MusicService`` API remains available for code that depends on it;
+this branch adds search-variant support and clearer provider error handling to
+it.
+
 Installation
 ------------
 
@@ -144,7 +265,7 @@ SoCo supports the following controls amongst others:
 -  Search for and play music items:
 
    -  Local music library
-   -  Webradio via TuneIn and music services (note: some services have known issues — see Warning above)
+   -  Webradio via TuneIn and music services (see the `Music Services`_ section above for current status)
    -  Saved Sonos favorites, favorite radio stations and shows
 
 -  Switch the speaker’s source to line-in or TV input (if the Zone Player
