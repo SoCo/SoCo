@@ -1076,6 +1076,7 @@ class DidlFavorite(DidlItem):
             "type": ("r", "type"),
             "description": ("r", "description"),
             "favorite_nr": ("r", "ordinal"),
+            "play_mode": ("r", "playmode"),
             "resource_meta_data": ("r", "resMD"),
         }
     )
