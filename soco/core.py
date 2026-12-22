@@ -27,6 +27,7 @@ from .data_structures import (
     DidlPlaylistContainer,
     DidlResource,
     Queue,
+    playlist_track_from_queue,
     to_didl_string,
 )
 from .data_structures_entry import from_didl_string
@@ -2920,7 +2921,9 @@ class SoCo(_SocoSingletonBase):
         update_id = response["UpdateID"]
 
         # Form the metadata for queueable_item
-        metadata = to_didl_string(queueable_item)
+        metadata = to_didl_string(
+            playlist_track_from_queue(queueable_item, sonos_playlist.item_id)
+        )
 
         # Make the request
         self.avTransport.AddURIToSavedQueue(
