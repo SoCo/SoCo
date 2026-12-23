@@ -627,6 +627,26 @@ def make_collection_browser():
     return browser
 
 
+@pytest.mark.parametrize("can_play", [False, True, None])
+def test_play_respects_explicit_provider_policy(can_play):
+    browser = make_collection_browser()
+    item = MusicServiceBrowseItem(
+        "song:1",
+        "Track",
+        "mediaMetadata",
+        "track",
+        can_play=can_play,
+        mime_type="audio/mpeg",
+    )
+    if can_play is False:
+        with pytest.raises(MusicServiceException, match="not playable"):
+            browser.play(item)
+        browser.device.play_uri.assert_not_called()
+    else:
+        browser.play(item)
+        browser.device.play_uri.assert_called_once()
+
+
 def make_collection(can_play=True, item_id="album:1"):
     return MusicServiceBrowseItem(
         item_id=item_id,

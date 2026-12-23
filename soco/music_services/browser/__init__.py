@@ -1022,6 +1022,8 @@ class MusicServiceBrowser:
                 f"{self.service_name} is not added to this household, so its "
                 "content cannot be played; add the service first"
             )
+        if isinstance(item, MusicServiceBrowseItem) and item.can_play is False:
+            raise MusicServiceException("Provider item is not playable")
         item_id, item_type, mime, title = resolve_item(self, item)
         uri = build_uri(self, item_id, item_type, mime)
         metadata = build_metadata(self, item_id, title, item_type, mime=mime, uri=uri)
