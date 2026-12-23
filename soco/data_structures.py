@@ -27,7 +27,7 @@ helpful.
 # http://upnp.org/specs/av/UPnP-av-ContentDirectory-v2-Service.pdf
 
 
-from copy import copy
+from copy import copy, deepcopy
 from functools import lru_cache
 import logging
 import textwrap
@@ -182,7 +182,6 @@ _OFFICIAL_CLASSES = {
 }
 
 
-@lru_cache()
 def from_didl_string(string):
     """Convert a unicode xml string to a list of `DIDLObjects <DidlObject>`.
 
@@ -194,6 +193,14 @@ def from_didl_string(string):
     Returns:
         list: A list of one or more instances of `DidlObject` or a subclass
     """
+    # Parsed objects and their resources are mutable. Keep the cached
+    # originals private so callers can safely modify their own results.
+    return deepcopy(_parse_didl_string(string))
+
+
+@lru_cache()
+def _parse_didl_string(string):
+    """Parse and cache a private copy of the DIDL metadata."""
     items = []
     parser = ET.XMLParser(recover=True, encoding="utf-8")
     root = ET.fromstring(string.encode("utf-8"), parser=parser)
