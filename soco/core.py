@@ -1998,7 +1998,15 @@ class SoCo(_SocoSingletonBase):
 
     @property
     def line_in_level(self):
-        """tuple: Left and right line-in gain levels."""
+        """tuple: Left and right line-in gain levels.
+
+        Each level is an integer from 0 to 12. Setting a level outside that
+        range raises `ValueError`.
+
+        Only players with a line-in input support this. On other players
+        the request fails, for example with a connection error or an
+        `UnknownSoCoException`.
+        """
         response = self.audioIn.GetLineInLevel()
         return (
             int(response["CurrentLeftLineInLevel"]),
@@ -2007,8 +2015,10 @@ class SoCo(_SocoSingletonBase):
 
     @line_in_level.setter
     def line_in_level(self, levels):
-        """Set the left and right line-in gain levels."""
+        """Set the left and right line-in gain levels (0 to 12)."""
         left, right = levels
+        if not (0 <= left <= 12 and 0 <= right <= 12):
+            raise ValueError("Line-in levels must be between 0 and 12")
         self.audioIn.SetLineInLevel(
             [
                 ("DesiredLeftLineInLevel", int(left)),
@@ -2018,7 +2028,12 @@ class SoCo(_SocoSingletonBase):
 
     @property
     def line_in_attributes(self):
-        """tuple: The line-in source name and icon."""
+        """tuple: The line-in source name and icon.
+
+        Only players with a line-in input support this. On other players
+        the request fails, for example with a connection error or an
+        `UnknownSoCoException`.
+        """
         response = self.audioIn.GetAudioInputAttributes()
         return response["CurrentName"], response["CurrentIcon"]
 
@@ -2035,7 +2050,9 @@ class SoCo(_SocoSingletonBase):
 
         Pass "Line" for line-in or "TV" for television audio. Some players
         also support individual input identifiers such as "RCA", "LINEIN0"
-        and "LINEIN1". The source must be supported by the player.
+        and "LINEIN1". The player may not reject a source it does not have:
+        on S1, "TV" on a player without a TV input gave the same values as
+        "Line".
         """
         response = self.deviceProperties.GetAutoplayRoomUUID([("Source", source)])
         return response["RoomUUID"]

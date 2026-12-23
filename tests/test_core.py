@@ -2050,6 +2050,24 @@ class TestDeviceProperties:
             [("DesiredLeftLineInLevel", 2), ("DesiredRightLineInLevel", 5)]
         )
 
+    @pytest.mark.parametrize("levels", [(0, 0), (12, 12), (3, 8)])
+    def test_line_in_level_range(self, moco, levels):
+        moco.audioIn = mock.Mock()
+        moco.line_in_level = levels
+        moco.audioIn.SetLineInLevel.assert_called_once_with(
+            [
+                ("DesiredLeftLineInLevel", levels[0]),
+                ("DesiredRightLineInLevel", levels[1]),
+            ]
+        )
+
+    @pytest.mark.parametrize("levels", [(-1, 0), (0, -1), (13, 0), (0, 13)])
+    def test_line_in_level_invalid(self, moco, levels):
+        moco.audioIn = mock.Mock()
+        with pytest.raises(ValueError):
+            moco.line_in_level = levels
+        moco.audioIn.SetLineInLevel.assert_not_called()
+
     def test_line_in_attributes(self, moco):
         moco.audioIn = mock.Mock()
         moco.audioIn.GetAudioInputAttributes.return_value = {
