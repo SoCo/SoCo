@@ -218,6 +218,10 @@ class Alarms(_SocoSingletonBase):
                     )
 
             if int(alarm_list_id) <= self.last_id:
+                # A speaker may have returned without the list changing
+                if self.alarms_skipped:
+                    for known_zone in zone.all_zones:
+                        self.update_skipped(known_zone)
                 return
 
         self.last_alarm_list_version = current_alarm_list_version
@@ -232,6 +236,8 @@ class Alarms(_SocoSingletonBase):
                 existing_alarm.update(**kwargs)
                 existing_alarm._alarms = self  # pylint: disable=protected-access
                 if existing_alarm.zone is None:
+                    # The alarm's speaker is no longer known, e.g. unplugged
+                    self.alarms.pop(alarm_id, None)
                     self.alarms_skipped[alarm_id] = existing_alarm
                 else:
                     self.alarms[alarm_id] = existing_alarm
