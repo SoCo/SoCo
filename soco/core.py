@@ -2472,6 +2472,10 @@ class SoCo(_SocoSingletonBase):
     @property
     def queue_size(self):
         """int: Size of the queue."""
+        return self.get_queue_info()["queue_size"]
+
+    def get_queue_info(self):
+        """Return queue_size and update_id without loading track metadata."""
         response = self.contentDirectory.Browse(
             [
                 ("ObjectID", "Q:0"),
@@ -2491,7 +2495,7 @@ class SoCo(_SocoSingletonBase):
             if child_count is not None:
                 queue_size = int(child_count)
 
-        return queue_size
+        return {"queue_size": queue_size, "update_id": int(response["UpdateID"])}
 
     def get_sonos_playlists(self, *args, **kwargs):
         """Convenience method for calling
