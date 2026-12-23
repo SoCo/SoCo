@@ -4,6 +4,7 @@ import pytest
 
 from soco.data_structures_entry import from_didl_string
 from soco.data_structures import (
+    to_didl_string,
     DidlMusicTrack,
     DidlMusicArtist,
     DidlMusicGenre,
@@ -12,6 +13,7 @@ from soco.data_structures import (
     DidlMusicAlbum,
     DidlPerson,
     DidlAudioBroadcast,
+    DidlPodcast,
 )
 
 
@@ -28,6 +30,7 @@ TEST_ITEMS_DATA = (
     (DidlContainer, *DATA_LOADER.load_xml_and_json("share")),
     (DidlPlaylistContainer, *DATA_LOADER.load_xml_and_json("playlist")),
     (DidlAudioBroadcast, *DATA_LOADER.load_xml_and_json("audio_broadcast")),
+    (DidlPodcast, *DATA_LOADER.load_xml_and_json("podcast")),
 )
 
 
@@ -127,6 +130,16 @@ def test_vendor_extended_didl_class(class_name, base_class, didl_xml_string, dat
     assert item.__class__.__name__ == class_name
     assert base_class is item.__class__.__bases__[0]
     assert base_class._translation == item._translation
+
+
+def test_podcast_round_trip():
+    """Test that a podcast's Sonos-specific fields survive conversion to DIDL
+    and back."""
+    item = from_didl_string(DATA_LOADER.load_xml("podcast.xml"))[0]
+    copy = from_didl_string(to_didl_string(item))[0]
+    assert copy.__class__ is DidlPodcast
+    assert copy.podcast == "A Charles Paris Mystery"
+    assert copy.release_date == "2026-11-02T00:00:00Z"
 
 
 def test_from_didl_string_missing_upnp_class_raises():
