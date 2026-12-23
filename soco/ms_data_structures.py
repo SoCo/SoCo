@@ -192,9 +192,11 @@ class MusicServiceItem:
         # 40 originates from terminal width (78) - (15) for address part and
         # (19) for the longest class name and a little left for buffer
         if self.content.get("title") is not None:
-            middle = self.content["title"].encode("ascii", "replace")[0:40]
+            middle = (
+                self.content["title"].encode("ascii", "replace")[0:40].decode("ascii")
+            )
         else:
-            middle = str(self.content).encode("ascii", "replace")[0:40]
+            middle = str(self.content).encode("ascii", "replace")[0:40].decode("ascii")
         return f"<{self.__class__.__name__} '{middle}' at {hex(id(self))}>"
 
     def __str__(self):

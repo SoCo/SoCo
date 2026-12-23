@@ -27,17 +27,22 @@ helpful.
 # http://upnp.org/specs/av/UPnP-av-ContentDirectory-v2-Service.pdf
 
 
+from copy import copy
+from functools import lru_cache
+import logging
 import textwrap
+from urllib.parse import quote
 import warnings
+
+import lxml.etree as ET
 
 from .exceptions import DIDLMetadataError
 from .utils import really_unicode, first_cap
 from .xml import XML, ns_tag
 from .data_structure_quirks import apply_object_quirks, apply_resource_quirks
 
-# Due to cyclic import problems, we only import from_didl_string at runtime.
-# from data_structures_entry import from_didl_string
-_FROM_DIDL_STRING_FUNCTION = None
+_LOG = logging.getLogger(__name__)
+_LOG.addHandler(logging.NullHandler())
 
 
 ###############################################################################
@@ -68,6 +73,65 @@ def to_didl_string(*args):
     for arg in args:
         didl.append(arg.to_element())
     return XML.tostring(didl, encoding="unicode")
+
+
+def playlist_track_from_queue(item, playlist_id):
+    """Copy a music service queue track into Sonos saved-queue format.
+
+    A Q:0 position carries no saved metadata. With an SQ: ID the player
+    reads the record after the last colon instead of looking up the track
+    in a service account (which may not own a personal library track).
+    """
+    if (
+        not isinstance(item, DidlMusicTrack)
+        or item.parent_id != "Q:0"
+        or not item.resources
+        or not (item.get_uri() or "").startswith(
+            ("x-sonos-http:", "x-sonosprog-http:", "x-sonos-spotify:")
+        )
+    ):
+        return item
+
+    def field(value, size):
+        # The player copies bytes into fixed buffers after unescaping.
+        # Stop before a partial UTF-8 character, then escape delimiters.
+        text = (value or "").encode("utf-8")[:size].decode("utf-8", "ignore")
+        return text.replace("\\", "\\\\").replace(",", "\\,")
+
+    duration = item.resources[0].duration or "0:00:00"
+    try:
+        hours, minutes, seconds = map(int, duration.partition(".")[0].split(":"))
+        total = hours * 3600 + minutes * 60 + seconds
+    except ValueError:
+        total = 0
+
+    # The record matches the one the player puts in saved-playlist item IDs
+    # (see a ContentDirectory Browse of SQ:n): a type letter, then
+    # comma-separated fields with "\" and "," backslash-escaped. Type A is a
+    # music track: title, creator, album, duration in seconds (10 digits)
+    # and the r:tags mask. The per-field byte limits (100, 76, 92, 11) are
+    # the player's buffer sizes, found by tracing S2 firmware (86.8). The
+    # format also round-trips on S1 (57.23).
+    creator = getattr(item, "creator", None) or getattr(item, "artist", None)
+    album = getattr(item, "album", None)
+    # Preserve the whole mask, including explicit, on-device and ad bits.
+    tags = getattr(item, "tags", None) or "0"
+    record = (
+        f"A{field(item.title, 100)},{field(creator, 76)},{field(album, 92)},"
+        f"{total:010d},{field(str(tags), 11)}"
+    )
+    track = copy(item)
+    track.parent_id = playlist_id
+    track.item_id = (
+        f"{playlist_id}/{quote(item.get_uri(), safe='')}:{quote(record, safe=',')}"
+    )
+    if len(track.item_id) > 1024:
+        # Only the suffix is read. The full URI is already in the resource.
+        encoded = quote(record, safe=",\\")
+        track.item_id = f"{playlist_id}/:{encoded}"
+    # A service descriptor takes precedence over the embedded record.
+    track.desc = None
+    return track
 
 
 def didl_class_to_soco_class(didl_class):
@@ -116,6 +180,43 @@ _OFFICIAL_CLASSES = {
     "object.container.genre",
     "object.container.musicGenre",
 }
+
+
+@lru_cache()
+def from_didl_string(string):
+    """Convert a unicode xml string to a list of `DIDLObjects <DidlObject>`.
+
+    Args:
+        string (str): A unicode string containing an XML representation of one
+            or more DIDL-Lite items (in the form ``'<DIDL-Lite ...>
+            ...</DIDL-Lite>'``)
+
+    Returns:
+        list: A list of one or more instances of `DidlObject` or a subclass
+    """
+    items = []
+    parser = ET.XMLParser(recover=True, encoding="utf-8")
+    root = ET.fromstring(string.encode("utf-8"), parser=parser)
+    for elt in root:
+        if elt.tag.endswith("item") or elt.tag.endswith("container"):
+            item_class = elt.findtext(ns_tag("upnp", "class"))
+            if item_class is None:
+                raise DIDLMetadataError("DIDL element has no upnp:class child element")
+            cls = didl_class_to_soco_class(item_class)
+            item = cls.from_element(elt)
+            items.append(item)
+        else:
+            # <desc> elements are allowed as an immediate child of <DIDL-Lite>
+            # according to the spec, but I have not seen one there in Sonos, so
+            # we treat them as illegal. May need to fix this if this
+            # causes problems.
+            raise DIDLMetadataError("Illegal child of DIDL element: <%s>" % elt.tag)
+    _LOG.debug(
+        'Created data structures: %.20s (CUT) from Didl string "%.20s" (CUT)',
+        items,
+        string,
+    )
+    return items
 
 
 def form_name(didl_class):
@@ -689,9 +790,11 @@ class DidlObject(metaclass=DidlMetaClass):
         # 40 originates from terminal width (78) - (15) for address part and
         # (19) for the longest class name and a little left for buffer
         if self.title is not None:
-            middle = self.title.encode("ascii", "replace")[0:40]
+            middle = self.title.encode("ascii", "replace")[0:40].decode("ascii")
         else:
-            middle = str(self.to_dict).encode("ascii", "replace")[0:40]
+            middle = (
+                str(self.to_dict()).encode("ascii", "replace")[0:40].decode("ascii")
+            )
         return f"<{self.__class__.__name__} '{middle}' at {hex(id(self))}>"
 
     def __str__(self):
@@ -886,6 +989,7 @@ class DidlMusicTrack(DidlAudioItem):
         {
             "artist": ("upnp", "artist"),
             "album": ("upnp", "album"),
+            "tags": ("r", "tags"),
             "original_track_number": ("upnp", "originalTrackNumber"),
             "playlist": ("upnp", "playlist"),
             "contributor": ("dc", "contributor"),
@@ -988,15 +1092,6 @@ class DidlFavorite(DidlItem):
                 its ``resMD`` element holds no DIDL item.
         """
 
-        # Import from_didl_string if it isn't present already. The import
-        # happens here because it would cause cyclic import errors if the
-        # import happened at load time.
-        global _FROM_DIDL_STRING_FUNCTION  # pylint: disable=global-statement
-        if not _FROM_DIDL_STRING_FUNCTION:
-            from . import data_structures_entry
-
-            _FROM_DIDL_STRING_FUNCTION = data_structures_entry.from_didl_string
-
         # Some speakers have been observed to return favorites without any
         # resMD, or with a resMD that holds no item. Raise a SoCoException
         # subclass rather than letting AttributeError or IndexError escape.
@@ -1006,7 +1101,7 @@ class DidlFavorite(DidlItem):
                 "Favorite '%s' has no resource_meta_data (resMD) element" % self.title
             )
 
-        references = _FROM_DIDL_STRING_FUNCTION(meta_data)
+        references = from_didl_string(meta_data)
         if not references:
             raise DIDLMetadataError(
                 "Favorite '%s' has resource_meta_data containing no DIDL item"

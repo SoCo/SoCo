@@ -27,6 +27,7 @@ from .data_structures import (
     DidlPlaylistContainer,
     DidlResource,
     Queue,
+    playlist_track_from_queue,
     to_didl_string,
 )
 from .data_structures_entry import from_didl_string
@@ -944,7 +945,13 @@ class SoCo(_SocoSingletonBase):
 
     @only_on_master
     def pause(self):
-        """Pause the currently playing track."""
+        """Pause the currently playing track.
+
+        Raises:
+            SoCoUPnPException: UPnP Error 701 (Transition not available) if
+                there is nothing to pause, e.g. the speaker is stopped. See
+                :ref:`upnp_errors`.
+        """
         self.avTransport.Pause([("InstanceID", 0), ("Speed", 1)])
 
     @only_on_master
@@ -1936,7 +1943,7 @@ class SoCo(_SocoSingletonBase):
         Args:
             channel_map (str): The channel mapping string.
         """
-        self.deviceProperties.AddHTSatellite([("ChannelMapSet", channel_map)])
+        self.deviceProperties.AddHTSatellite([("HTSatChanMapSet", channel_map)])
 
     @only_on_soundbars
     def add_satellite_speakers(self, left_rear, right_rear):
@@ -2186,8 +2193,18 @@ class SoCo(_SocoSingletonBase):
             if not title:
                 return False
 
-            if self.music_source_from_uri(track["uri"]) == MUSIC_SRC_LIBRARY:
+            source = self.music_source_from_uri(track["uri"])
+            if source == MUSIC_SRC_LIBRARY:
                 return False
+
+            # HTTP files can have a zero duration (notably Ogg on S2).
+            # A tag matching part of the filename is still a valid title.
+            if source == MUSIC_SRC_WEB_FILE:
+                path = urllib.parse.urlsplit(track["uri"]).path
+                filename = urllib.parse.unquote(path.rsplit("/", 1)[-1])
+                stem, _, extension = filename.rpartition(".")
+                if extension and title in stem:
+                    return False
 
             return title in track["uri"] or title in urllib.parse.unquote(track["uri"])
 
@@ -2920,7 +2937,9 @@ class SoCo(_SocoSingletonBase):
         update_id = response["UpdateID"]
 
         # Form the metadata for queueable_item
-        metadata = to_didl_string(queueable_item)
+        metadata = to_didl_string(
+            playlist_track_from_queue(queueable_item, sonos_playlist.item_id)
+        )
 
         # Make the request
         self.avTransport.AddURIToSavedQueue(

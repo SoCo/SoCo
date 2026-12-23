@@ -453,7 +453,9 @@ class MusicService:
 
     _music_services_data = None
 
-    def __init__(self, service_name, token_store=None, device=None):
+    def __init__(
+        self, service_name, token_store=None, device=None, *, account_serial=0
+    ):
         """
         Args:
             service_name (str): The name of the music service, as returned by
@@ -465,11 +467,19 @@ class MusicService:
             device (SoCo): (Optional) If provided this device will be used for the
                 communication, if not the device returned by `discovery.any_soco` will
                 be used
+            account_serial (int or str): Sonos account number (the ``sn`` in a
+                playback URI for this service). Defaults to 0. This selects
+                the account number sent to the player independently of the
+                token store used for browsing.
 
         Raises:
             `MusicServiceException`
         """
 
+        account_serial = str(account_serial)
+        if not account_serial.isascii() or not account_serial.isdigit():
+            raise ValueError("account_serial must be a non-negative integer")
+        self.account_serial = int(account_serial)
         self.service_name = service_name
         if token_store:
             self.token_store = token_store
@@ -784,7 +794,7 @@ class MusicService:
 
         Returns:
             str: A URI of the form: ``soco://spotify%3Atrack
-            %3A2qs5ZcLByNTctJKbhAZ9JE?sid=2311&sn=1`` which encodes the
+            %3A2qs5ZcLByNTctJKbhAZ9JE?sid=9&sn=1`` which encodes the
             ``item_id``, and relevant data from the account for the music
             service. This URI can be sent to a Sonos device for playing,
             and the device itself will retrieve all the necessary metadata
@@ -807,15 +817,7 @@ class MusicService:
         # quote_url will break if given unicode on Py2.6, and early 2.7. So
         # we need to encode.
         item_id = quote_url(item_id.encode("utf-8"))
-        # Add the account info to the end as query params
-
-        # FIXME we no longer have accounts, so for now the serial
-        # number is assumed to be 0. Originally it was read from
-        # account.serial_numbers
-        # account = self.account
-
-        result = f"soco://{item_id}?sid={self.service_id}&sn={0}"
-        return result
+        return f"soco://{item_id}?sid={self.service_id}&sn={self.account_serial}"
 
     @property
     def desc(self):
