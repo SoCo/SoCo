@@ -554,6 +554,8 @@ class DidlObject(metaclass=DidlMetaClass):
     # the DIDL Lite class for this object.
     item_class = "object"
     tag = "item"
+    # Optional XML attributes: Python name to (XML name, converter).
+    _attribute_translation = {}
     # key: attribute_name: (ns, tag)
     _translation = {
         "creator": ("dc", "creator"),
@@ -631,12 +633,15 @@ class DidlObject(metaclass=DidlMetaClass):
 
         for key, value in kwargs.items():
             # For each attribute, check to see if this class allows it
-            if key not in self._translation:
+            if key not in self._translation and key not in self._attribute_translation:
                 raise ValueError(
                     "The key '{}' is not allowed as an argument. Only "
                     "these keys are allowed: parent_id, item_id, title, "
                     "restricted, resources, desc"
-                    " {}".format(key, ", ".join(self._translation.keys()))
+                    " {}".format(
+                        key,
+                        ", ".join((*self._translation, *self._attribute_translation)),
+                    )
                 )
             # It is an allowed attribute. Set it as an attribute on self, so
             # that it can be accessed as Classname.attribute in the normal
@@ -728,6 +733,11 @@ class DidlObject(metaclass=DidlMetaClass):
             if result is not None:
                 # We store info as unicode internally.
                 content[key] = really_unicode(result)
+
+        for key, (attribute, converter) in cls._attribute_translation.items():
+            result = element.get(attribute)
+            if result is not None:
+                content[key] = converter(result)
 
         # Convert type for original track number
         if content.get("original_track_number") is not None:
@@ -830,7 +840,7 @@ class DidlObject(metaclass=DidlMetaClass):
         content = {}
         # Get the value of each attribute listed in _translation, and add it
         # to the content dict
-        for key in self._translation:
+        for key in (*self._translation, *self._attribute_translation):
             if hasattr(self, key):
                 content[key] = getattr(self, key)
         # also add parent_id, item_id, restricted, title and resources because
@@ -873,6 +883,10 @@ class DidlObject(metaclass=DidlMetaClass):
                 "id": self.item_id,
             }
         )
+        for key, (attribute, _) in self._attribute_translation.items():
+            value = getattr(self, key, None)
+            if value is not None:
+                elt_attrib[attribute] = str(value)
         elt = XML.Element(self.tag, elt_attrib)
 
         # Add the title, which should always come first, according to the spec
@@ -1155,7 +1169,7 @@ class DidlContainer(DidlObject):
     item_class = "object.container"
     tag = "container"
     # We do not implement createClass or searchClass. Not used by Sonos??
-    # TODO: handle the 'childCount' element.
+    _attribute_translation = {"child_count": ("childCount", int)}
 
 
 class DidlAlbum(DidlContainer):

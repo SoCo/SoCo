@@ -659,3 +659,31 @@ def test_parsed_didl_objects_are_independent():
     assert second[0].resources[0].uri == "http://example.com/track.mp3"
     first.clear()
     assert len(data_structures.from_didl_string(xml)) == 1
+
+
+@pytest.mark.parametrize("child_count", [None, 0, 22])
+def test_container_child_count_roundtrip(child_count):
+    xml = (
+        '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
+        '<container id="Q:0" parentID="Q:" restricted="true"'
+        + ("" if child_count is None else f' childCount="{child_count}"')
+        + "><dc:title>Queue</dc:title>"
+        "<upnp:class>object.container.playlistContainer</upnp:class>"
+        "</container></DIDL-Lite>"
+    )
+    item = data_structures.from_didl_string(xml)[0]
+    assert getattr(item, "child_count", None) == child_count
+    restored = type(item).from_dict(item.to_dict())
+    assert getattr(restored, "child_count", None) == child_count
+    assert (
+        getattr(
+            data_structures.from_didl_string(data_structures.to_didl_string(restored))[
+                0
+            ],
+            "child_count",
+            None,
+        )
+        == child_count
+    )
