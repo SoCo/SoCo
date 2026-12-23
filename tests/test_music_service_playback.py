@@ -253,6 +253,42 @@ def test_resolve_item_uses_browse_fields_without_media_call():
     assert calls == []
 
 
+@pytest.mark.parametrize(
+    "content_type, scheme",
+    [
+        ("application/x-mpegURL", "x-sonosapi-hls-static:"),
+        ("audio/mpeg", "x-sonos-http:"),
+    ],
+)
+def test_resolve_modern_track_uses_normalized_mime_without_metadata_call(
+    content_type, scheme
+):
+    from soco.music_services.browser.content import _content_item
+
+    browser = make_browser(service_id=307, serial=107)
+    browser.get_media_metadata = Mock(
+        side_effect=AssertionError("complete browse metadata needs no SOAP lookup")
+    )
+    item = _content_item(
+        {
+            "id": {"objectId": "episode-audio:sample"},
+            "content": {"track": {"type": "track", "contentType": content_type}},
+            "browsePolicies": {"canPlay": True},
+        }
+    )
+    item_id, kind, mime, _title = resolve_item(browser, item)
+    assert (item_id, kind, mime) == (
+        "episode-audio:sample",
+        "track",
+        content_type.lower(),
+    )
+    uri = build_uri(browser, item_id, kind, mime)
+    assert uri.startswith(scheme)
+    # Same URI as when the old resolver filled in type/MIME from SOAP.
+    assert uri == build_uri(browser, item_id, "track", content_type)
+    browser.get_media_metadata.assert_not_called()
+
+
 def test_resolve_item_fetches_media_for_compound_type():
     browser = SimpleNamespace(
         get_media_metadata=lambda _id: {

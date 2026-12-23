@@ -140,7 +140,17 @@ def _content_item(item, section=""):
     if not record:
         return None
 
-    item_type = str(record.get("contentType") or record.get("type") or content_kind)
+    content_type = _as_string(record.get("contentType"))
+    mime_type = _as_string(record.get("mimeType"))
+    # Modern track records may use contentType for the media format rather
+    # than the semantic resource type (e.g. SiriusXM application/x-mpegURL).
+    if content_kind == "track" and content_type.lower().startswith(
+        ("audio/", "application/", "video/")
+    ):
+        item_type = str(record.get("type") or content_kind)
+        mime_type = mime_type or content_type
+    else:
+        item_type = str(content_type or record.get("type") or content_kind)
     policies = _as_mapping(item.get("browsePolicies"))
 
     def policy(key):
@@ -187,6 +197,6 @@ def _content_item(item, section=""):
         can_skip=policy("canSkip"),
         can_scroll=policy("canScroll"),
         release_date=_as_string(record.get("releaseDate")),
-        mime_type=_as_string(record.get("mimeType")),
+        mime_type=mime_type,
         raw=dict(item),
     )

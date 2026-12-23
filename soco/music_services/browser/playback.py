@@ -163,7 +163,7 @@ def resolve_item(browser, item):
         item_id = item.item_id
         title = item.title
         item_type = normalize_item_type(item.item_type)
-        mime = str((item.raw or {}).get("mimeType", "") or "").lower()
+        mime = str(item.mime_type or (item.raw or {}).get("mimeType", "") or "").lower()
     else:
         item_id = str(item)
         title = ""

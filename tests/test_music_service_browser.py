@@ -359,6 +359,64 @@ def test_content_item_prefers_track_and_reads_content_type():
     assert container.kind == "mediaCollection"
 
 
+@pytest.mark.parametrize(
+    "object_id, title, content_type",
+    [
+        (
+            "episode-audio:3f90400c-4c73-1567-93f5-c5eb07405e4f",
+            "Home for the Holidays: A Road Trip Radio Mixtape",
+            "application/x-mpegURL",
+        ),
+        (
+            "episode-podcast:76a90b1d-70ea-3515-a755-22430135871f",
+            "This List Will Make Your Life Better in 2027",
+            "audio/mpeg",
+        ),
+    ],
+)
+def test_content_track_content_type_can_be_mime_type(object_id, title, content_type):
+    from soco.music_services.browser.content import _content_item
+
+    raw = {
+        "id": {"objectId": object_id},
+        "content": {
+            "track": {
+                "type": "track",
+                "contentType": content_type,
+                "name": title,
+            }
+        },
+        "browsePolicies": {"canPlay": True},
+    }
+    item = _content_item(raw)
+    assert item.item_id == object_id
+    assert item.title == title
+    assert item.item_type == "track"
+    assert item.mime_type == content_type
+    assert item.kind == "mediaMetadata"
+    assert item.can_play is True
+    assert item.raw == raw
+
+
+def test_content_track_explicit_mime_and_semantic_type_remain_authoritative():
+    from soco.music_services.browser.content import _content_item
+
+    item = _content_item(
+        {
+            "id": {"objectId": "chapter:1"},
+            "content": {
+                "track": {
+                    "type": "chapter",
+                    "contentType": "audio/mpeg",
+                    "mimeType": "audio/aac",
+                }
+            },
+        }
+    )
+    assert item.item_type == "chapter"
+    assert item.mime_type == "audio/aac"
+
+
 def test_content_item_reads_browse_policies_and_tags():
     from soco.music_services.browser.content import _content_item
 
