@@ -1730,6 +1730,29 @@ class TestRenderingControl:
             [("InstanceID", 0), ("Channel", "Master"), ("DesiredVolume", vol_called)]
         )
 
+    @pytest.mark.parametrize("limit", [1, 50, 100])
+    def test_soco_volume_limit(self, moco, limit):
+        moco.renderingControl.GetEQ.return_value = {"CurrentValue": str(limit)}
+        assert moco.volume_limit == limit
+        moco.renderingControl.GetEQ.assert_called_once_with(
+            [("InstanceID", 0), ("EQType", "VolumeScalingFactor")]
+        )
+
+        moco.volume_limit = limit
+        moco.renderingControl.SetEQ.assert_called_once_with(
+            [
+                ("InstanceID", 0),
+                ("EQType", "VolumeScalingFactor"),
+                ("DesiredValue", limit),
+            ]
+        )
+
+    @pytest.mark.parametrize("limit", [0, -1, 101])
+    def test_soco_volume_limit_invalid(self, moco, limit):
+        with pytest.raises(ValueError):
+            moco.volume_limit = limit
+        moco.renderingControl.SetEQ.assert_not_called()
+
     def test_soco_ramp_to_volume(self, moco):
         moco.renderingControl.RampToVolume.return_value = {"RampTime": "12"}
         ramp_time = moco.ramp_to_volume(15)
