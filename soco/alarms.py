@@ -218,6 +218,10 @@ class Alarms(_SocoSingletonBase):
                     )
 
             if int(alarm_list_id) <= self.last_id:
+                # A speaker may have returned without the list changing
+                if self.alarms_skipped:
+                    for known_zone in zone.all_zones:
+                        self.update_skipped(known_zone)
                 return
 
         self.last_alarm_list_version = current_alarm_list_version
