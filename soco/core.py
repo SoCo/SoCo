@@ -1085,6 +1085,35 @@ class SoCo(_SocoSingletonBase):
         )
 
     @property
+    def volume_limit(self):
+        """int: The speaker's volume limit as a percentage.
+
+        An integer between 1 and 100, where 100 means no limit.
+
+        The limit applies to the whole room, so on a bonded set (such as a
+        stereo pair) setting it on one speaker sets it for all of them. It
+        does not change the values reported by `volume`.
+        """
+        response = self.renderingControl.GetEQ(
+            [("InstanceID", 0), ("EQType", "VolumeScalingFactor")]
+        )
+        return int(response["CurrentValue"])
+
+    @volume_limit.setter
+    def volume_limit(self, limit):
+        """Set the speaker's volume limit (1 to 100)."""
+        if not 1 <= limit <= 100:
+            raise ValueError("Value must be [1, 100]")
+
+        self.renderingControl.SetEQ(
+            [
+                ("InstanceID", 0),
+                ("EQType", "VolumeScalingFactor"),
+                ("DesiredValue", int(limit)),
+            ]
+        )
+
+    @property
     def bass(self):
         """int: The speaker's bass EQ.
 
