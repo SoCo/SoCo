@@ -1089,6 +1089,10 @@ class SoCo(_SocoSingletonBase):
         """int: The speaker's volume limit as a percentage.
 
         An integer between 1 and 100, where 100 means no limit.
+
+        The limit applies to the whole room, so on a bonded set (such as a
+        stereo pair) setting it on one speaker sets it for all of them. It
+        does not change the values reported by `volume`.
         """
         response = self.renderingControl.GetEQ(
             [("InstanceID", 0), ("EQType", "VolumeScalingFactor")]
