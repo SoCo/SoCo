@@ -659,3 +659,71 @@ def test_parsed_didl_objects_are_independent():
     assert second[0].resources[0].uri == "http://example.com/track.mp3"
     first.clear()
     assert len(data_structures.from_didl_string(xml)) == 1
+
+
+def test_playlist_multiple_artwork():
+    xml = (
+        '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
+        '<container id="SQ:1" parentID="SQ:" restricted="false">'
+        "<dc:title>Playlist</dc:title>"
+        '<res protocolInfo="x-rincon-playlist:*:*:*">file:///jffs/settings/savedqueues.rsq#1</res>'
+        "<upnp:class>object.container.playlistContainer</upnp:class>"
+        "<upnp:albumArtURI>/getaa?u=1</upnp:albumArtURI>"
+        "<upnp:albumArtURI>/getaa?u=2</upnp:albumArtURI>"
+        "<upnp:albumArtURI>/getaa?u=1</upnp:albumArtURI>"
+        "</container></DIDL-Lite>"
+    )
+    playlist = data_structures.from_didl_string(xml)[0]
+    artwork = ["/getaa?u=1", "/getaa?u=2", "/getaa?u=1"]
+    assert playlist.album_art_uri == artwork[0]
+    assert playlist.album_art_uris == artwork
+    cls = data_structures.DidlPlaylistContainer
+    assert cls.from_dict(playlist.to_dict()) == playlist
+    restored = data_structures.from_didl_string(
+        data_structures.to_didl_string(playlist)
+    )[0]
+    assert restored.album_art_uris == artwork
+    assert restored.album_art_uri == artwork[0]
+
+    playlist.album_art_uri = "/getaa?u=3"
+    assert playlist.album_art_uris == ["/getaa?u=3", *artwork[1:]]
+    playlist.album_art_uris[0] = "/getaa?u=4"
+    assert playlist.album_art_uri == "/getaa?u=4"
+    playlist.to_dict()["album_art_uris"].clear()
+    assert len(playlist.album_art_uris) == 3
+    assert data_structures.from_didl_string(xml)[0].album_art_uris == artwork
+
+    playlist.album_art_uri = None
+    assert playlist.album_art_uri is None
+    assert playlist.to_dict()["album_art_uri"] is None
+    assert cls.from_dict(playlist.to_dict()) == playlist
+
+    legacy = cls("Playlist", "SQ:", "SQ:1", album_art_uri="/getaa?u=1")
+    assert legacy.album_art_uris == ["/getaa?u=1"]
+    empty = cls("Playlist", "SQ:", "SQ:1")
+    assert not hasattr(empty, "album_art_uri")
+    assert "album_art_uri" not in empty.to_dict()
+
+
+def test_playlist_empty_artwork_list_roundtrip():
+    cls = data_structures.DidlPlaylistContainer
+    playlist = cls("Playlist", "SQ:", "SQ:1", album_art_uris=[])
+    assert cls.from_dict(playlist.to_dict()).album_art_uris == []
+
+
+def test_unrelated_metadata_remains_scalar():
+    xml = (
+        '<item xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+        'id="1" parentID="0" restricted="true">'
+        "<dc:title>Track</dc:title>"
+        "<upnp:class>object.item.audioItem.musicTrack</upnp:class>"
+        "<upnp:albumArtURI>/getaa?u=1</upnp:albumArtURI>"
+        "<upnp:albumArtURI>/getaa?u=2</upnp:albumArtURI></item>"
+    )
+    track = data_structures.DidlMusicTrack.from_element(XML.fromstring(xml))
+    assert track.album_art_uri == "/getaa?u=1"
+    assert "album_art_uris" not in track.to_dict()

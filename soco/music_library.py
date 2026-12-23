@@ -71,7 +71,12 @@ class MusicLibrary:
         Args:
             item: The item to update the URI for
         """
-        if getattr(item, "album_art_uri", False):
+        if getattr(item, "album_art_uris", None):
+            item.album_art_uris = [
+                self.build_album_art_full_uri(uri) if uri else uri
+                for uri in item.album_art_uris
+            ]
+        elif getattr(item, "album_art_uri", False):
             item.album_art_uri = self.build_album_art_full_uri(item.album_art_uri)
 
     def get_artists(self, *args, **kwargs):
