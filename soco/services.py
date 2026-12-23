@@ -443,11 +443,15 @@ class Service:
                 seconds, and a subsequent call with the same arguments within
                 that period will be returned from the cache, saving a further
                 network call. Other actions, which may change the state of the
-                device, are always sent, and clear the cache when they
-                succeed, so that later reads are not stale. The
-                cache may be invalidated or even primed from another thread
-                (for example if a UPnP event is received to indicate that
-                the state of the Sonos device has changed). If
+                device, are always sent, and when they succeed they clear
+                this cache and the service's default cache, so that later
+                reads are not stale. An `AVTransport` action that changes
+                a queue also clears the default cache of the
+                `ContentDirectory` service, whose ``Browse`` results
+                include queues. The cache may be invalidated or even
+                primed from another thread (for example if a UPnP event
+                is received to indicate that the state of the Sonos device
+                has changed). If
                 ``cache_timeout`` is missing or `None`, the cache will use a
                 default value (which may be 0 - see
                 :attr:`~soco.services.Service.cache`). By default, the cache
