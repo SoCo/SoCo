@@ -31,6 +31,7 @@ from .data_structures import (
     to_didl_string,
 )
 from .data_structures_entry import from_didl_string
+from soco.device_features import get_device_features
 from .exceptions import (
     DIDLMetadataError,
     SoCoSlaveException,
@@ -401,6 +402,7 @@ class SoCo(_SocoSingletonBase):
 
         self.favorites = Favorites(self)
 
+        self.device_features = None
         # Some private attributes
         self._boot_seqnum = None
         self._channel_map = None
@@ -2541,6 +2543,7 @@ class SoCo(_SocoSingletonBase):
                 "{urn:schemas-upnp-org:device-1-0}displayVersion"
             )
 
+            self.device_features = get_device_features(device)
             # no mac address - extract from serial number
             mac = self.speaker_info["serial_number"].split(":")[0]
             self.speaker_info["mac_address"] = mac
