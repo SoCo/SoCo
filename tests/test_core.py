@@ -5,7 +5,11 @@ import requests_mock
 from conftest import IP_ADDR
 from soco import SoCo
 from soco.core import ARC_ULTRA_PRODUCT_NAME, BEAM_ULTRA_PRODUCT_NAME
-from soco.data_structures import DidlMusicTrack, to_didl_string
+from soco.data_structures import (
+    DidlMusicTrack,
+    DidlPlaylistContainer,
+    to_didl_string,
+)
 from soco.data_structures_entry import from_didl_string
 from soco.exceptions import (
     SoCoSlaveException,
@@ -1325,6 +1329,28 @@ class TestAVTransport:
         expected_uri = f"file:///jffs/settings/savedqueues.rsq#{playlist_id}"
         assert playlist.resources[0].uri == expected_uri
         assert playlist.parent_id == "SQ:"
+
+    def test_get_sonos_playlist_by_attr_beyond_100(self, moco):
+        playlists = [
+            DidlPlaylistContainer(f"p{i}", "SQ:", f"SQ:{i}") for i in range(150)
+        ]
+
+        def browse(args):
+            args = dict(args)
+            start = args["StartingIndex"]
+            chunk = playlists[start : start + min(args["RequestedCount"], 100)]
+            return {
+                "Result": to_didl_string(*chunk),
+                "NumberReturned": str(len(chunk)),
+                "TotalMatches": str(len(playlists)),
+                "UpdateID": "1",
+            }
+
+        moco.contentDirectory.Browse.side_effect = browse
+        playlist = moco.get_sonos_playlist_by_attr("item_id", "SQ:149")
+        assert playlist.title == "p149"
+        with pytest.raises(ValueError):
+            moco.get_sonos_playlist_by_attr("title", "unknown")
 
     def test_create_sonos_playlist_from_queue(self, moco):
         playlist_name = "saved queue"
