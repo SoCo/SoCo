@@ -1,13 +1,16 @@
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from soco.data_structures import (
     DidlMusicAlbum,
     DidlMusicAlbumCompilation,
     DidlMusicTrack,
+    DidlPlaylistContainer,
     DidlResource,
     SearchResult,
 )
 from soco.exceptions import SoCoUPnPException
+from soco.music_library import MusicLibrary
 
 
 class TestMusicLibrary:
@@ -356,3 +359,42 @@ class TestMusicLibrary:
         assert album in result
         assert compilation in result
         assert track not in result
+
+
+def test_relative_artwork_is_independent_between_speakers():
+    # Both speakers return an identical DIDL playlist track page; the relative
+    # artwork URL must be resolved against the speaker queried by this caller.
+    result = {
+        "NumberReturned": "1",
+        "TotalMatches": "1",
+        "UpdateID": "0",
+        "Result": (
+            '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" '
+            'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+            'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
+            '<item id="SQ:3/1" parentID="SQ:3" restricted="true">'
+            "<dc:title>Playlist track</dc:title>"
+            "<upnp:class>object.item.audioItem.musicTrack</upnp:class>"
+            "<upnp:albumArtURI>/getaa?u=artwork</upnp:albumArtURI>"
+            "</item></DIDL-Lite>"
+        ),
+    }
+
+    def library(ip):
+        content_directory = Mock()
+        content_directory.Browse.return_value = result
+        return MusicLibrary(
+            SimpleNamespace(
+                base_url=f"http://{ip}:1400", contentDirectory=content_directory
+            )
+        )
+
+    first_library = library("192.0.2.1")
+    second_library = library("192.0.2.2")
+    playlist = DidlPlaylistContainer("Playlist", "SQ:", "SQ:3")
+    first = first_library.browse(playlist, full_album_art_uri=True)[0]
+    second = second_library.browse(playlist, full_album_art_uri=True)[0]
+    relative = first_library.browse(playlist)[0]
+    assert first.album_art_uri == "http://192.0.2.1:1400/getaa?u=artwork"
+    assert second.album_art_uri == "http://192.0.2.2:1400/getaa?u=artwork"
+    assert relative.album_art_uri == "/getaa?u=artwork"

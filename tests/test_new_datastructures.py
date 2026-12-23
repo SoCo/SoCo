@@ -600,3 +600,32 @@ def test_list_of_music_info_items_legacy_metadata_access():
         assert result["search_type"] == "tracks"
     with pytest.warns(UserWarning):
         assert result["item_list"] == ["a", "b"]
+
+
+def test_parsed_didl_objects_are_independent():
+    from soco import data_structures_entry
+
+    xml = (
+        '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
+        '<item id="SQ:1/1" parentID="SQ:1" restricted="true">'
+        "<dc:title>Original title</dc:title>"
+        "<upnp:class>object.item.audioItem.musicTrack</upnp:class>"
+        "<upnp:albumArtURI>/getaa?u=original</upnp:albumArtURI>"
+        '<res protocolInfo="http-get:*:audio/mpeg:*">http://example.com/track.mp3</res>'
+        "</item></DIDL-Lite>"
+    )
+    data_structures_entry._parse_didl_string.cache_clear()
+    first = data_structures_entry.from_didl_string(xml)
+    first[0].title = "Changed title"
+    first[0].album_art_uri = "/getaa?u=changed"
+    first[0].resources[0].uri = "http://example.com/changed.mp3"
+
+    second = data_structures_entry.from_didl_string(xml)
+    assert data_structures_entry._parse_didl_string.cache_info().hits == 1
+    assert second[0].title == "Original title"
+    assert second[0].album_art_uri == "/getaa?u=original"
+    assert second[0].resources[0].uri == "http://example.com/track.mp3"
+    first.clear()
+    assert len(data_structures_entry.from_didl_string(xml)) == 1
