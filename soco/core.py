@@ -3411,7 +3411,7 @@ class SoCo(_SocoSingletonBase):
             device.get_sonos_playlist_by_attr('item_id', 'SQ:3')
 
         """
-        for sonos_playlist in self.get_sonos_playlists():
+        for sonos_playlist in self.get_sonos_playlists(complete_result=True):
             if getattr(sonos_playlist, attr_name) == match:
                 return sonos_playlist
         raise ValueError(f'No match on "{attr_name}" for value "{match}"')
