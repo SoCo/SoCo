@@ -510,6 +510,15 @@ class TestDidlFavorite:
             title="a_favorite", parent_id="pid", item_id="iid", **kwargs
         )
 
+    def test_play_mode_roundtrip(self):
+        """Preserve the speaker's playmode text without interpreting it."""
+        favorite = self.make_favorite(play_mode="SHUFFLE")
+        didl = data_structures.to_didl_string(favorite)
+        assert "<r:playmode>SHUFFLE</r:playmode>" in didl
+        (parsed,) = data_structures.from_didl_string(didl)
+        assert parsed.play_mode == "SHUFFLE"
+        assert parsed.to_dict()["play_mode"] == "SHUFFLE"
+
     def test_reference_returns_referenced_object(self):
         favorite = self.make_favorite(
             resource_meta_data=self.reference_didl,

@@ -1083,6 +1083,7 @@ class DidlFavorite(DidlItem):
             "type": ("r", "type"),
             "description": ("r", "description"),
             "favorite_nr": ("r", "ordinal"),
+            "play_mode": ("r", "playmode"),
             "resource_meta_data": ("r", "resMD"),
         }
     )
@@ -1277,6 +1278,7 @@ class DidlPlaylistContainer(DidlContainer):
     _translation.update(
         {
             "artist": ("upnp", "artist"),
+            "album_art_uri": ("upnp", "albumArtURI"),
             "genre": ("upnp", "genre"),
             "long_description": ("upnp", "longDescription"),
             "producer": ("dc", "producer"),

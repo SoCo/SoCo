@@ -361,6 +361,43 @@ class TestMusicLibrary:
         assert track not in result
 
 
+def test_playlist_cover_url(moco):
+    # Sonos Browse(SQ:) may supply multiple albumArtURI elements per playlist.
+    # Expose the first using the same artwork field as other DIDL items.
+    moco.contentDirectory.Browse.return_value = {
+        "NumberReturned": "2",
+        "TotalMatches": "2",
+        "UpdateID": "0",
+        "Result": (
+            '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" '
+            'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+            'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
+            '<item id="SQ:1" parentID="SQ:" restricted="false">'
+            "<dc:title>Playlist</dc:title>"
+            "<upnp:class>object.container.playlistContainer</upnp:class>"
+            "<upnp:albumArtURI>/getaa?u=1</upnp:albumArtURI>"
+            "<upnp:albumArtURI>/getaa?u=2</upnp:albumArtURI>"
+            "<upnp:albumArtURI>/getaa?u=3</upnp:albumArtURI>"
+            "<upnp:albumArtURI>/getaa?u=4</upnp:albumArtURI>"
+            '</item><item id="SQ:2" parentID="SQ:" restricted="false">'
+            "<dc:title>Empty playlist</dc:title>"
+            "<upnp:class>object.container.playlistContainer</upnp:class>"
+            "</item></DIDL-Lite>"
+        ),
+    }
+    playlist, empty = moco.music_library.get_music_library_information(
+        "sonos_playlists"
+    )
+    assert playlist.album_art_uri == "/getaa?u=1"
+    assert not getattr(empty, "album_art_uri", None)
+
+    playlist, empty = moco.music_library.get_music_library_information(
+        "sonos_playlists", full_album_art_uri=True
+    )
+    assert playlist.album_art_uri == moco.base_url + "/getaa?u=1"
+    assert not getattr(empty, "album_art_uri", None)
+
+
 def test_relative_artwork_is_independent_between_speakers():
     # Both speakers return an identical DIDL playlist track page; the relative
     # artwork URL must be resolved against the speaker queried by this caller.
