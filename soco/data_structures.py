@@ -1271,6 +1271,7 @@ class DidlPlaylistContainer(DidlContainer):
     _translation.update(
         {
             "artist": ("upnp", "artist"),
+            "album_art_uri": ("upnp", "albumArtURI"),
             "genre": ("upnp", "genre"),
             "long_description": ("upnp", "longDescription"),
             "producer": ("dc", "producer"),
