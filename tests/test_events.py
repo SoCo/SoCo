@@ -182,7 +182,9 @@ def _metadata_event(metadata):
     last_change = (
         '<Event xmlns="urn:schemas-upnp-org:metadata-1-0/AVT/">'
         '<InstanceID val="0">'
+        '<TransportState val="PLAYING"/>'
         f"<EnqueuedTransportURIMetaData val={quoteattr(metadata)}/>"
+        '<CurrentTrackURI val="http://example.com/track.mp3"/>'
         "</InstanceID></Event>"
     )
     return (
@@ -237,6 +239,36 @@ def test_event_parsing_malformed_upnp_class_is_fault():
     fault = result["enqueued_transport_uri_meta_data"]
     assert isinstance(fault, SoCoFault)
     assert isinstance(fault.exception.__cause__, DIDLMetadataError)
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"/>',
+        '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
+        "</DIDL-Lite>",
+    ],
+)
+def test_handle_notification_delivers_event_with_empty_didl(metadata):
+    """Empty DIDL metadata must not prevent delivery of sibling state variables."""
+    subscription = mock.Mock()
+    handler = EventNotifyHandler.__new__(EventNotifyHandler)
+    handler.subscriptions_map = mock.Mock()
+    handler.subscriptions_map.get_subscription.return_value = subscription
+    handler.log_event = mock.Mock()
+
+    handler.handle_notification(
+        {"seq": "0", "sid": "uuid:test_sid"}, _metadata_event(metadata)
+    )
+
+    subscription.send_event.assert_called_once()
+    event = subscription.send_event.call_args.args[0]
+    assert event.transport_state == "PLAYING"
+    assert event.current_track_uri == "http://example.com/track.mp3"
+    fault = event.enqueued_transport_uri_meta_data
+    assert isinstance(fault, SoCoFault)
+    assert isinstance(fault.exception.__cause__, DIDLMetadataError)
+    assert fault.exception.metadata == metadata
 
 
 def _zgt_service():
