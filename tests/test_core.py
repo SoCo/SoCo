@@ -1776,8 +1776,35 @@ class TestRenderingControl:
         )
 
     def test_reset_basic_eq(self, moco):
-        moco.reset_basic_eq()
+        moco.renderingControl.ResetBasicEQ.return_value = {
+            "Bass": "0",
+            "Treble": "0",
+            "Loudness": "1",
+            "LeftVolume": "100",
+            "RightVolume": "100",
+        }
+        assert moco.reset_basic_eq() == {
+            "bass": 0,
+            "treble": 0,
+            "loudness": True,
+            "balance": (100, 100),
+        }
         moco.renderingControl.ResetBasicEQ.assert_called_once_with([("InstanceID", 0)])
+
+    def test_reset_basic_eq_non_default_values(self, moco):
+        moco.renderingControl.ResetBasicEQ.return_value = {
+            "Bass": "-3",
+            "Treble": "2",
+            "Loudness": "0",
+            "LeftVolume": "100",
+            "RightVolume": "80",
+        }
+        assert moco.reset_basic_eq() == {
+            "bass": -3,
+            "treble": 2,
+            "loudness": False,
+            "balance": (100, 80),
+        }
 
     @pytest.mark.parametrize(
         "eq_type", ["Sub", "HT_Dialog", "HT_Surround", "HT_HeightChannel"]

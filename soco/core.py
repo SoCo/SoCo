@@ -1162,14 +1162,32 @@ class SoCo(_SocoSingletonBase):
         )
 
     def reset_basic_eq(self):
-        """Reset bass, treble, loudness and left/right balance to defaults."""
-        self.renderingControl.ResetBasicEQ([("InstanceID", 0)])
+        """Reset bass, treble, loudness and left/right balance to defaults.
+
+        The reset applies to the whole room, so on a bonded set (such as a
+        stereo pair) it resets all of its speakers.
+
+        Returns:
+            dict: The values after the reset, in the same form as the
+            corresponding properties, e.g. ``{"bass": 0, "treble": 0,
+            "loudness": True, "balance": (100, 100)}``.
+        """
+        response = self.renderingControl.ResetBasicEQ([("InstanceID", 0)])
+        return {
+            "bass": int(response["Bass"]),
+            "treble": int(response["Treble"]),
+            "loudness": response["Loudness"] == "1",
+            "balance": (int(response["LeftVolume"]), int(response["RightVolume"])),
+        }
 
     def reset_extended_eq(self, eq_type):
         """Reset an extended EQ category to defaults.
 
         Categories include ``Sub``, ``HT_Dialog``, ``HT_Surround`` and
         ``HT_HeightChannel``. Supported categories depend on the speaker.
+
+        Raises:
+            SoCoUPnPException: if the speaker does not support ``eq_type``.
         """
         self.renderingControl.ResetExtEQ([("InstanceID", 0), ("EQType", eq_type)])
 
