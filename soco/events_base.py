@@ -211,6 +211,9 @@ class Event:
         self.__dict__["variables"] = variables if variables is not None else {}
 
     def __getattr__(self, name):
+        # "variables" is unset while an instance is being copied
+        if name == "variables":
+            raise AttributeError("No such attribute: %s" % name)
         if name in self.variables:
             return self.variables[name]
         else:
