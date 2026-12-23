@@ -199,6 +199,10 @@ class Service:
             callable: The callable to be invoked.
         """
 
+        # Special method lookups, such as __deepcopy__, are not UPnP actions
+        if action.startswith("__") and action.endswith("__"):
+            raise AttributeError(action)
+
         # Define a function to be invoked as the method, which calls
         # send_command.
         def _dispatcher(self, *args, **kwargs):

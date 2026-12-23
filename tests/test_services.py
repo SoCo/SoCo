@@ -3,6 +3,7 @@
 # These tests require pytest.
 
 
+import copy
 import time
 
 import pytest
@@ -166,6 +167,16 @@ def test_method_dispatcher_function_creation(service):
     # check that send_command is actually called when we invoke a method
     service.send_command = lambda x, y: f"Hello {x}"
     assert service.testing(service) == "Hello testing"
+
+
+def test_copy_sends_no_action(service):
+    """Special method lookups are not sent to the device as actions."""
+    with mock.patch("requests.post") as post:
+        assert getattr(service, "__deepcopy__", None) is None
+        duplicate = copy.copy(service)
+    post.assert_not_called()
+    assert duplicate.soco is service.soco
+    assert duplicate.cache is service.cache
 
 
 def test_method_dispatcher_arg_count(service):

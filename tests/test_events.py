@@ -1,5 +1,6 @@
 """Tests for the events_base module."""
 
+import copy
 import logging
 import socket
 from unittest import mock
@@ -101,6 +102,13 @@ def test_event_object():
         dummy_event.new_var = 4
     with pytest.raises(TypeError):
         dummy_event.sid = 4
+
+
+def test_event_copy():
+    event = Event("123", "456", "dummy", 123456.7, {"zone": "kitchen"})
+    duplicate = copy.copy(event)
+    assert (duplicate.sid, duplicate.seq) == ("123", "456")
+    assert duplicate.variables == {"zone": "kitchen"}
 
 
 def test_event_parsing():
