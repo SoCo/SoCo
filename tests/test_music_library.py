@@ -386,10 +386,16 @@ def test_playlist_cover_url(moco):
         "sonos_playlists"
     )
     assert playlist.album_art_uri == "/getaa?u=1"
+    assert playlist.album_art_uris == [f"/getaa?u={i}" for i in range(1, 5)]
     assert not getattr(empty, "album_art_uri", None)
+    assert empty.album_art_uris == []
 
     playlist, empty = moco.music_library.get_music_library_information(
         "sonos_playlists", full_album_art_uri=True
     )
     assert playlist.album_art_uri == moco.base_url + "/getaa?u=1"
+    assert playlist.album_art_uris == [
+        moco.base_url + f"/getaa?u={i}" for i in range(1, 5)
+    ]
     assert not getattr(empty, "album_art_uri", None)
+    assert empty.album_art_uris == []

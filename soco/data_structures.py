@@ -520,6 +520,19 @@ class DidlMetaClass(type):
         return new_cls
 
 
+class RepeatedTag:
+    """An ordered list of metadata values stored as repeated XML elements.
+
+    An optional first_alias retains a legacy scalar key in constructor input
+    and dictionary output.
+    """
+
+    def __init__(self, namespace, tag, first_alias=None):
+        self.namespace = namespace
+        self.tag = tag
+        self.first_alias = first_alias
+
+
 class DidlObject(metaclass=DidlMetaClass):
     """Abstract base class for all DIDL-Lite items.
 
@@ -594,7 +607,8 @@ class DidlObject(metaclass=DidlMetaClass):
             dict - A dict used to translate between instance attribute
             names and XML tags/namespaces. It also serves to define the
             allowed tags/attributes for this instance. Each key is an attribute
-            name and each value is a ``(namespace, tag)`` tuple.
+            name and each value is a ``(namespace, tag)`` tuple or a
+            :class:`RepeatedTag` for an ordered list of XML elements.
 
         """
         # All didl objects *must* have a title, a parent_id and an item_id
@@ -621,6 +635,23 @@ class DidlObject(metaclass=DidlMetaClass):
         # According to the spec, there may be one or more desc values. Sonos
         # only seems to use one, so we won't bother with a list
         self.desc = desc
+
+        for key, field in self._translation.items():
+            if not isinstance(field, RepeatedTag):
+                continue
+            first = kwargs.pop(field.first_alias, None) if field.first_alias else None
+            values = kwargs.pop(key, None)
+            if values is None:
+                values = [] if first is None else [first]
+            if not isinstance(values, (list, tuple)) or not all(
+                isinstance(value, str) for value in values
+            ):
+                raise TypeError(f"{key} must be a list or tuple of strings")
+            if first is not None and (not values or first != values[0]):
+                raise ValueError(
+                    f"{field.first_alias} must match the first {key} value"
+                )
+            setattr(self, key, list(values))
 
         for key, value in kwargs.items():
             # For each attribute, check to see if this class allows it
@@ -716,11 +747,17 @@ class DidlObject(metaclass=DidlMetaClass):
         # Get values of the elements listed in _translation and add them to
         # the content dict
         content = {}
-        for key, value in cls._translation.items():
-            result = element.findtext(ns_tag(*value))
-            if result is not None:
-                # We store info as unicode internally.
-                content[key] = really_unicode(result)
+        for key, field in cls._translation.items():
+            if isinstance(field, RepeatedTag):
+                content[key] = [
+                    really_unicode(child.text or "")
+                    for child in element.findall(ns_tag(field.namespace, field.tag))
+                ]
+            else:
+                result = element.findtext(ns_tag(*field))
+                if result is not None:
+                    # We store info as unicode internally.
+                    content[key] = really_unicode(result)
 
         # Convert type for original track number
         if content.get("original_track_number") is not None:
@@ -822,9 +859,16 @@ class DidlObject(metaclass=DidlMetaClass):
         content = {}
         # Get the value of each attribute listed in _translation, and add it
         # to the content dict
-        for key in self._translation:
+        for key, field in self._translation.items():
             if hasattr(self, key):
-                content[key] = getattr(self, key)
+                value = getattr(self, key)
+                if isinstance(field, RepeatedTag):
+                    if value:
+                        content[key] = list(value)
+                        if field.first_alias:
+                            content[field.first_alias] = value[0]
+                else:
+                    content[key] = value
         # also add parent_id, item_id, restricted, title and resources because
         # they are not listed in _translation
         content["parent_id"] = self.parent_id
@@ -877,14 +921,20 @@ class DidlObject(metaclass=DidlMetaClass):
         # Add the rest of the metadata attributes (i.e. all those listed in
         # _translation) as sub-elements of the item element. Attributes set
         # to None are left out, rather than written as the text "None".
-        for key, value in self._translation.items():
+        for key, field in self._translation.items():
             attribute = getattr(self, key, None)
-            if attribute is not None:
-                # Some attributes have a namespace of '', which means they
-                # are in the default namespace. We need to handle those
-                # carefully
-                tag = "%s:%s" % value if value[0] else "%s" % value[1]
-                XML.SubElement(elt, tag).text = "%s" % attribute
+            if attribute is None:
+                continue
+            if isinstance(field, RepeatedTag):
+                namespace, tag = field.namespace, field.tag
+                values = attribute
+            else:
+                namespace, tag = field
+                values = [attribute]
+            # An empty namespace means the default namespace.
+            tag = f"{namespace}:{tag}" if namespace else tag
+            for value in values:
+                XML.SubElement(elt, tag).text = "%s" % value
         # Now add in the item class
         XML.SubElement(elt, "upnp:class").text = self.item_class
 
@@ -1270,7 +1320,7 @@ class DidlPlaylistContainer(DidlContainer):
     _translation.update(
         {
             "artist": ("upnp", "artist"),
-            "album_art_uri": ("upnp", "albumArtURI"),
+            "album_art_uris": RepeatedTag("upnp", "albumArtURI", "album_art_uri"),
             "genre": ("upnp", "genre"),
             "long_description": ("upnp", "longDescription"),
             "producer": ("dc", "producer"),
@@ -1281,6 +1331,24 @@ class DidlPlaylistContainer(DidlContainer):
             "rights": ("dc", "rights"),
         }
     )
+
+    @property
+    def album_art_uri(self):
+        """The first artwork URI, when artwork is present."""
+        if not self.album_art_uris:
+            raise AttributeError("album_art_uri")
+        return self.album_art_uris[0]
+
+    @album_art_uri.setter
+    def album_art_uri(self, value):
+        if value is not None and not isinstance(value, str):
+            raise TypeError("album_art_uri must be a string or None")
+        if value is None:
+            self.album_art_uris.clear()
+        elif self.album_art_uris:
+            self.album_art_uris[0] = value
+        else:
+            self.album_art_uris.append(value)
 
 
 class DidlSameArtist(DidlPlaylistContainer):

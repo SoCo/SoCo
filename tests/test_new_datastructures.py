@@ -608,3 +608,98 @@ def test_from_didl_string_import_locations():
     from soco import data_structures_entry
 
     assert data_structures_entry.from_didl_string is data_structures.from_didl_string
+
+
+class RepeatedContributorTrack(data_structures.DidlMusicTrack):
+    # Exercise the declaration independently of artwork using the already
+    # supported dc:contributor tag. This test class does not register a DIDL type.
+    _translation = data_structures.DidlMusicTrack._translation.copy()
+    _translation.pop("contributor")
+    _translation["contributors"] = data_structures.RepeatedTag("dc", "contributor")
+
+
+@pytest.mark.parametrize("values", [[], ["A"], ["B & C", "A", "", "B & C"]])
+def test_repeated_metadata_roundtrip(values):
+    from xml.sax.saxutils import escape
+
+    item = (
+        '<item xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+        'id="1" parentID="0" restricted="true">'
+        "<dc:title>Track</dc:title>"
+        "<upnp:class>object.item.audioItem.musicTrack</upnp:class>"
+        + "".join(f"<dc:contributor>{escape(v)}</dc:contributor>" for v in values)
+        + "<desc>RINCON_AssociatedZPUDN</desc></item>"
+    )
+    track = RepeatedContributorTrack.from_element(XML.fromstring(item))
+    assert track.contributors == values
+    assert ("contributors" in track.to_dict()) == bool(values)
+    assert RepeatedContributorTrack.from_dict(track.to_dict()) == track
+    serialized = XML.tostring(track.to_element(include_namespaces=True))
+    restored = RepeatedContributorTrack.from_element(XML.fromstring(serialized))
+    assert restored == track
+
+
+@pytest.mark.parametrize("value", ["not a list", {"a": "b"}, [1], [None]])
+def test_invalid_repeated_metadata(value):
+    with pytest.raises(TypeError, match="contributors"):
+        RepeatedContributorTrack("Track", "0", "1", contributors=value)
+
+
+def test_playlist_artwork_legacy_alias():
+    cls = data_structures.DidlPlaylistContainer
+    playlist = cls("Playlist", "SQ:", "SQ:1", album_art_uri="/getaa?u=1")
+    assert playlist.album_art_uris == ["/getaa?u=1"]
+    assert playlist.to_dict()["album_art_uri"] == playlist.album_art_uri
+    assert cls.from_dict(playlist.to_dict()) == playlist
+    legacy = playlist.to_dict()
+    legacy.pop("album_art_uris")
+    assert cls.from_dict(legacy) == playlist
+
+    urls = ["/getaa?u=1", "/getaa?u=2", "/getaa?u=1"]
+    playlist = cls("Playlist", "SQ:", "SQ:1", album_art_uris=urls)
+    assert playlist.album_art_uri == urls[0]
+    assert cls.from_dict(playlist.to_dict()) == playlist
+    restored = data_structures.from_didl_string(
+        data_structures.to_didl_string(playlist)
+    )[0]
+    assert restored.album_art_uris == urls
+    assert restored.album_art_uri == urls[0]
+    playlist.album_art_uri = "/getaa?u=3"
+    assert playlist.album_art_uris == ["/getaa?u=3", "/getaa?u=2", "/getaa?u=1"]
+    assert urls == ["/getaa?u=1", "/getaa?u=2", "/getaa?u=1"]
+    playlist.album_art_uri = None
+    assert playlist.album_art_uris == []
+    assert not hasattr(playlist, "album_art_uri")
+    assert "album_art_uri" not in playlist.to_dict()
+    assert "album_art_uris" not in playlist.to_dict()
+
+    with pytest.raises(TypeError, match="album_art_uri"):
+        playlist.album_art_uri = 123
+
+    with pytest.raises(ValueError, match="must match the first"):
+        cls(
+            "Playlist",
+            "SQ:",
+            "SQ:1",
+            album_art_uri="/getaa?u=1",
+            album_art_uris=["/getaa?u=2"],
+        )
+
+
+def test_existing_scalar_translation_still_uses_first_value():
+    item = XML.fromstring(
+        '<item xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+        'id="1" parentID="0" restricted="true">'
+        "<dc:title>Track</dc:title>"
+        "<upnp:class>object.item.audioItem.musicTrack</upnp:class>"
+        "<dc:contributor>A</dc:contributor>"
+        "<dc:contributor>B</dc:contributor></item>"
+    )
+    track = data_structures.DidlMusicTrack.from_element(item)
+    assert track.contributor == "A"
+    assert track.to_dict()["contributor"] == "A"
+    assert "contributors" not in track.to_dict()
