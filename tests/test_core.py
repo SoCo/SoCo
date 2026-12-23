@@ -452,6 +452,7 @@ class TestSoco:
             ("Sonos Arc SL", True),
             ("Sonos Arc Ultra", True),
             ("Sonos Beam Ultra", True),
+            ("Sonos Amp", True),
         ),
     )
     def test_soco_is_soundbar(self, moco, model_name):
@@ -1979,7 +1980,7 @@ class TestRenderingControl:
                 moco.trueplay = True
 
     def test_soco_soundbar_audio_input_format(self, moco):
-        moco._is_soundbar = True
+        moco._features = {"HT_SOURCE": True}
         moco.deviceProperties.GetZoneInfo.return_value = {"HTAudioIn": "0"}
         assert moco.soundbar_audio_input_format_code == 0
         assert moco.soundbar_audio_input_format == "No input connected"
@@ -1993,19 +1994,19 @@ class TestRenderingControl:
         moco.deviceProperties.GetZoneInfo.return_value = {"HTAudioIn": "12345"}
         assert "Unknown audio input format: 12345" in moco.soundbar_audio_input_format
 
-        moco._is_soundbar = False
+        moco._features = {"HT_SOURCE": False}
         assert moco.soundbar_audio_input_format_code is None
         assert moco.soundbar_audio_input_format is None
 
     def test_soco_audio_delay(self, moco):
-        moco._is_soundbar = False
+        moco._features = {"HT_SOURCE": False}
         assert moco.audio_delay is None
         assert not moco.renderingControl.GetEQ.called
 
         with pytest.raises(NotSupportedException):
             moco.audio_delay = 1
 
-        moco._is_soundbar = True
+        moco._features = {"HT_SOURCE": True}
 
         with pytest.raises(ValueError):
             moco.audio_delay = 6
@@ -2118,9 +2119,9 @@ class TestRenderingControl:
             moco.renderingControl.GetEQ.reset_mock()
 
         with mock.patch(
-            "soco.SoCo.is_soundbar", new_callable=mock.PropertyMock
-        ) as mock_is_soundbar:
-            mock_is_soundbar = True  # noqa: F841
+            "soco.SoCo.is_home_theater_source", new_callable=mock.PropertyMock
+        ) as mock_is_home_theater_source:
+            mock_is_home_theater_source.return_value = True
 
             if type == bool:
                 for target in [True, False]:
@@ -2324,7 +2325,7 @@ class TestDeviceProperties:
         service description. ChannelMapSet belongs to AddBondedZones.
         """
         moco._uid = "RINCON_000XXX1400"
-        moco._is_soundbar = True
+        moco._features = {"HT_SOURCE": True}
         left_rear = mock.Mock()
         left_rear.uid = "RINCON_LEFT1400"
         right_rear = mock.Mock()
@@ -2339,13 +2340,13 @@ class TestDeviceProperties:
 
     def test_add_satellite_speakers_not_soundbar(self, moco):
         """Test add_satellite_speakers raises NotSupportedException on non-soundbars."""
-        moco._is_soundbar = False
+        moco._features = {"HT_SOURCE": False}
         with pytest.raises(NotSupportedException):
             moco.add_satellite_speakers(mock.Mock(), mock.Mock())
 
     def test_separate_satellite_speakers(self, moco):
         """Test separate_satellite_speakers calls RemoveHTSatellite for each satellite."""
-        moco._is_soundbar = True
+        moco._features = {"HT_SOURCE": True}
         moco._uid = "RINCON_000XXX1400"
 
         sat1 = mock.Mock()
@@ -2373,7 +2374,7 @@ class TestDeviceProperties:
 
     def test_separate_satellite_speakers_not_soundbar(self, moco):
         """Test separate_satellite_speakers raises NotSupportedException on non-soundbars."""
-        moco._is_soundbar = False
+        moco._features = {"HT_SOURCE": False}
         with pytest.raises(NotSupportedException):
             moco.separate_satellite_speakers()
 

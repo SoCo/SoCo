@@ -31,7 +31,7 @@ from .data_structures import (
     to_didl_string,
 )
 from .data_structures_entry import from_didl_string
-from soco.device_features import get_device_features
+from .device_features import get_device_features
 from .exceptions import (
     DIDLMetadataError,
     SoCoSlaveException,
@@ -188,7 +188,7 @@ def only_on_soundbars(function):
 
     @wraps(function)
     def inner_function(self, *args, **kwargs):
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             raise NotSupportedException(
                 "The device is not a soundbar and doesn't support %s."
                 % function.__name__
@@ -268,6 +268,8 @@ class SoCo(_SocoSingletonBase):
         is_visible
         is_bridge
         is_coordinator
+        features
+        is_home_theater_source
         is_soundbar
         is_satellite
         has_satellites
@@ -402,8 +404,8 @@ class SoCo(_SocoSingletonBase):
 
         self.favorites = Favorites(self)
 
-        self.device_features = None
         # Some private attributes
+        self._features = None
         self._boot_seqnum = None
         self._channel_map = None
         self._ht_sat_chan_map = None
@@ -601,6 +603,24 @@ class SoCo(_SocoSingletonBase):
             if len(channels) == 1:
                 return channels.pop()
         return self._channel
+
+    @property
+    def features(self):
+        """dict: Named feature flags from the device description.
+
+        True or False indicates whether a reported flag is set. None
+        indicates the corresponding feature word is missing or invalid.
+        Refresh with :meth:`get_speaker_info` using ``refresh=True``.
+        """
+        if self._features is None:
+            self.get_speaker_info(refresh=bool(self.speaker_info))
+        return self._features.copy()
+
+    @property
+    def is_home_theater_source(self):
+        """bool: Is this player a home theater source (including Amp)?"""
+        feature = self.features["HT_SOURCE"]
+        return self.is_soundbar if feature is None else feature
 
     @property
     def is_soundbar(self):
@@ -1231,7 +1251,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1414,7 +1434,7 @@ class SoCo(_SocoSingletonBase):
 
         Returns the current value or None if not supported.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1432,7 +1452,7 @@ class SoCo(_SocoSingletonBase):
         :raises NotSupportedException: If device does not support audio delay.
         :raises ValueError: If provided delay is not an acceptable value.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             message = "This device does not support audio delay"
             raise NotSupportedException(message)
 
@@ -1453,7 +1473,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1485,7 +1505,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1520,7 +1540,7 @@ class SoCo(_SocoSingletonBase):
 
         Note: does not apply to TV playback.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1559,7 +1579,7 @@ class SoCo(_SocoSingletonBase):
     def surround_volume_tv(self):
         """Get the relative volume for surround speakers in TV
         playback mode. Ranges from -15 to +15."""
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1599,7 +1619,7 @@ class SoCo(_SocoSingletonBase):
         """Return the relative volume for surround speakers in music mode,
         in the range -15 to +15.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1781,7 +1801,7 @@ class SoCo(_SocoSingletonBase):
         See also :func:`soundbar_audio_input_format` for obtaining a
         human-readable description of the format.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.deviceProperties.GetZoneInfo()
@@ -1798,7 +1818,7 @@ class SoCo(_SocoSingletonBase):
 
         See also :func:`soundbar_audio_input_format_code` for the raw value.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         format_code = self.soundbar_audio_input_format_code
@@ -2492,7 +2512,7 @@ class SoCo(_SocoSingletonBase):
         """Get information about the Sonos speaker.
 
         Arguments:
-            refresh (bool): Refresh the speaker info cache.
+            refresh (bool): Refresh the speaker info and feature caches.
             timeout: How long to wait for the server to send
                 data before giving up, as a float, or a
                 ``(connect timeout, read timeout)`` tuple
@@ -2543,12 +2563,13 @@ class SoCo(_SocoSingletonBase):
                 "{urn:schemas-upnp-org:device-1-0}displayVersion"
             )
 
-            self.device_features = get_device_features(device)
             # no mac address - extract from serial number
             mac = self.speaker_info["serial_number"].split(":")[0]
             self.speaker_info["mac_address"] = mac
 
+            self._features = get_device_features(device)
             return self.speaker_info
+        self._features = get_device_features(None)
         return None
 
     def get_current_transport_info(self):
