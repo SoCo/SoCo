@@ -92,7 +92,8 @@ AUDIO_INPUT_FORMATS = {
 # The low 16 bits of HTAudioIn identify the native stream format.
 _AUDIO_INPUT_CODECS = {
     2: "PCM",
-    22: "Silence",
+    # PCM that carries no audio, labelled as in AUDIO_INPUT_FORMATS
+    22: "PCM",
     56: "Dolby",
     57: "Dolby",
     58: "Dolby Digital Plus",
@@ -131,16 +132,17 @@ def _decode_audio_input_format(format_code):
         return message
 
     label = _AUDIO_INPUT_CODECS[codec]
-    if codec == 2 and ground_channels + lfe_channels + height_channels > 2:
+    if codec in (2, 22) and ground_channels + lfe_channels + height_channels > 2:
         label = "Multichannel PCM"
+    suffix = " no audio" if codec == 22 else ""
 
     if not (ground_channels or lfe_channels or height_channels):
-        return label
+        return label + suffix
 
     channels = f"{ground_channels}.{lfe_channels}"
     if height_channels:
         channels = f"{channels}.{height_channels}"
-    return f"{label} {channels}"
+    return f"{label} {channels}{suffix}"
 
 
 _LOG = logging.getLogger(__name__)

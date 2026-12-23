@@ -4,7 +4,12 @@ import requests_mock
 
 from conftest import IP_ADDR
 from soco import SoCo
-from soco.core import ARC_ULTRA_PRODUCT_NAME, BEAM_ULTRA_PRODUCT_NAME
+from soco.core import (
+    ARC_ULTRA_PRODUCT_NAME,
+    AUDIO_INPUT_FORMATS,
+    BEAM_ULTRA_PRODUCT_NAME,
+    _decode_audio_input_format,
+)
 from soco.data_structures import (
     DidlMusicTrack,
     DidlResource,
@@ -1865,7 +1870,8 @@ class TestRenderingControl:
             (118489146, "Dolby Digital Plus 7.1"),
             (118489148, "Dolby TrueHD 7.1"),
             # Reported by Home Assistant issue #61580, missing from the old map.
-            (84934678, "Silence 5.1"),
+            (84934678, "Multichannel PCM 5.1 no audio"),
+            (0x07100016, "Multichannel PCM 7.1 no audio"),
             # Native codec and channel fields from the firmware decoder.
             (0x07100041, "DTS 7.1"),
             (0x0512003B, "Dolby Atmos (DD+) 5.1.2"),
@@ -1885,6 +1891,16 @@ class TestRenderingControl:
         moco.deviceProperties.GetZoneInfo.return_value = {"HTAudioIn": str(code)}
         assert moco.soundbar_audio_input_format == expected
         moco.deviceProperties.GetZoneInfo.assert_called_once_with()
+
+    @pytest.mark.parametrize(
+        "code",
+        [code for code in AUDIO_INPUT_FORMATS if code > 0xFFFF],
+    )
+    def test_audio_input_format_decoder_matches_table(self, code):
+        """The decoder gives the table's label for every packed code."""
+        with mock.patch.dict(AUDIO_INPUT_FORMATS, clear=True):
+            decoded = _decode_audio_input_format(code)
+        assert decoded == AUDIO_INPUT_FORMATS[code]
 
     @pytest.mark.parametrize("code, logged", [(12345, True), (84934678, False)])
     def test_audio_input_format_logging(self, moco, caplog, code, logged):
