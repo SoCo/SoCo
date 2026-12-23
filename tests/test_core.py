@@ -2139,6 +2139,108 @@ class TestRenderingControl:
 
 
 class TestDeviceProperties:
+    @pytest.mark.parametrize("source", ["Line", "TV", "RCA", "LINEIN0", "LINEIN1"])
+    @pytest.mark.parametrize("room_uuid", ["", "RINCON_TEST01400"])
+    def test_autoplay_room_uuid(self, moco, source, room_uuid):
+        moco.deviceProperties.GetAutoplayRoomUUID.return_value = {"RoomUUID": room_uuid}
+        assert moco.get_autoplay_room_uuid(source) == room_uuid
+        moco.deviceProperties.GetAutoplayRoomUUID.assert_called_once_with(
+            [("Source", source)]
+        )
+        moco.set_autoplay_room_uuid(source, room_uuid)
+        moco.deviceProperties.SetAutoplayRoomUUID.assert_called_once_with(
+            [("RoomUUID", room_uuid), ("Source", source)]
+        )
+
+    @pytest.mark.parametrize("source", ["Line", "TV"])
+    @pytest.mark.parametrize("enabled", [False, True])
+    def test_autoplay_linked_zones(self, moco, source, enabled):
+        moco.deviceProperties.GetAutoplayLinkedZones.return_value = {
+            "IncludeLinkedZones": str(int(enabled))
+        }
+        assert moco.get_autoplay_linked_zones(source) is enabled
+        moco.deviceProperties.GetAutoplayLinkedZones.assert_called_once_with(
+            [("Source", source)]
+        )
+        moco.set_autoplay_linked_zones(source, enabled)
+        moco.deviceProperties.SetAutoplayLinkedZones.assert_called_once_with(
+            [("IncludeLinkedZones", int(enabled)), ("Source", source)]
+        )
+
+    @pytest.mark.parametrize("source", ["Line", "TV"])
+    @pytest.mark.parametrize("volume", [0, 50, 100])
+    def test_autoplay_volume(self, moco, source, volume):
+        moco.deviceProperties.GetAutoplayVolume.return_value = {
+            "CurrentVolume": str(volume)
+        }
+        assert moco.get_autoplay_volume(source) == volume
+        moco.deviceProperties.GetAutoplayVolume.assert_called_once_with(
+            [("Source", source)]
+        )
+        moco.set_autoplay_volume(source, volume)
+        moco.deviceProperties.SetAutoplayVolume.assert_called_once_with(
+            [("Volume", volume), ("Source", source)]
+        )
+
+    @pytest.mark.parametrize("source", ["Line", "TV"])
+    @pytest.mark.parametrize("enabled", [False, True])
+    def test_use_autoplay_volume(self, moco, source, enabled):
+        moco.deviceProperties.GetUseAutoplayVolume.return_value = {
+            "UseVolume": str(int(enabled))
+        }
+        assert moco.get_use_autoplay_volume(source) is enabled
+        moco.deviceProperties.GetUseAutoplayVolume.assert_called_once_with(
+            [("Source", source)]
+        )
+        moco.set_use_autoplay_volume(source, enabled)
+        moco.deviceProperties.SetUseAutoplayVolume.assert_called_once_with(
+            [("UseVolume", int(enabled)), ("Source", source)]
+        )
+
+    def test_line_in_level(self, moco):
+        moco.audioIn = mock.Mock()
+        moco.audioIn.GetLineInLevel.return_value = {
+            "CurrentLeftLineInLevel": "1",
+            "CurrentRightLineInLevel": "4",
+        }
+        assert moco.line_in_level == (1, 4)
+        moco.audioIn.GetLineInLevel.assert_called_once_with()
+        moco.line_in_level = (2, 5)
+        moco.audioIn.SetLineInLevel.assert_called_once_with(
+            [("DesiredLeftLineInLevel", 2), ("DesiredRightLineInLevel", 5)]
+        )
+
+    @pytest.mark.parametrize("levels", [(0, 0), (12, 12), (3, 8)])
+    def test_line_in_level_range(self, moco, levels):
+        moco.audioIn = mock.Mock()
+        moco.line_in_level = levels
+        moco.audioIn.SetLineInLevel.assert_called_once_with(
+            [
+                ("DesiredLeftLineInLevel", levels[0]),
+                ("DesiredRightLineInLevel", levels[1]),
+            ]
+        )
+
+    @pytest.mark.parametrize("levels", [(-1, 0), (0, -1), (13, 0), (0, 13)])
+    def test_line_in_level_invalid(self, moco, levels):
+        moco.audioIn = mock.Mock()
+        with pytest.raises(ValueError):
+            moco.line_in_level = levels
+        moco.audioIn.SetLineInLevel.assert_not_called()
+
+    def test_line_in_attributes(self, moco):
+        moco.audioIn = mock.Mock()
+        moco.audioIn.GetAudioInputAttributes.return_value = {
+            "CurrentName": "Turntable",
+            "CurrentIcon": "icon",
+        }
+        assert moco.line_in_attributes == ("Turntable", "icon")
+        moco.audioIn.GetAudioInputAttributes.assert_called_once_with()
+        moco.line_in_attributes = ("CD", "")
+        moco.audioIn.SetAudioInputAttributes.assert_called_once_with(
+            [("DesiredName", "CD"), ("DesiredIcon", "")]
+        )
+
     def test_soco_status_light(self, moco):
         moco.deviceProperties.GetLEDState.return_value = {"CurrentLEDState": "On"}
         assert moco.status_light
