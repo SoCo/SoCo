@@ -1375,6 +1375,27 @@ class TestAVTransport:
             "channel_art": "",
         }
 
+    def test_get_current_media_info_without_upnp_class(self, moco):
+        """Metadata without a upnp:class (as other controllers may set) still
+        gives the channel title, but no artwork."""
+        moco.avTransport.GetMediaInfo.return_value = {
+            "CurrentURI": "http://example.com/stream.mp3",
+            "CurrentURIMetaData": (
+                '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
+                'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+                'xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
+                '<item id="station" parentID="0" restricted="true">'
+                "<dc:title>Example Radio</dc:title>"
+                "<upnp:albumArtURI>/getaa?u=station</upnp:albumArtURI>"
+                "</item></DIDL-Lite>"
+            ),
+        }
+        assert moco.get_current_media_info() == {
+            "uri": "http://example.com/stream.mp3",
+            "channel": "Example Radio",
+            "channel_art": "",
+        }
+
     def test_create_sonos_playlist(self, moco):
         playlist_name = "cool music"
         playlist_id = 1

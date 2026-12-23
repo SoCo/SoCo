@@ -32,6 +32,7 @@ from .data_structures import (
 )
 from .data_structures_entry import from_didl_string
 from .exceptions import (
+    DIDLMetadataError,
     SoCoSlaveException,
     SoCoUPnPException,
     NotSupportedException,
@@ -2304,7 +2305,16 @@ class SoCo(_SocoSingletonBase):
 
         metadata = response.get("CurrentURIMetaData")
         if metadata not in ("", "NOT_IMPLEMENTED", None):
-            items = from_didl_string(metadata)
+            try:
+                items = from_didl_string(metadata)
+            except DIDLMetadataError:
+                # Other controllers may set metadata that is not valid DIDL,
+                # e.g. with no upnp:class. Fall back to just the title.
+                items = None
+                md_title = XML.fromstring(really_utf8(metadata)).findtext(
+                    ".//{http://purl.org/dc/elements/1.1/}title"
+                )
+                media["channel"] = md_title or ""
             if items:
                 item = items[0]
                 media["channel"] = item.title or ""
