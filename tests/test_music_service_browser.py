@@ -1126,6 +1126,49 @@ def test_device_link_without_token_uses_get_session_id():
     assert _children(second, "sessionId")[0].text == "session-123"
 
 
+def test_browser_reuses_scoped_device_link_session(monkeypatch):
+    session_response = b"""\
+    <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+      <s:Body>
+        <getSessionIdResponse xmlns="http://www.sonos.com/Services/1.1">
+          <getSessionIdResult>session-123</getSessionIdResult>
+        </getSessionIdResponse>
+      </s:Body>
+    </s:Envelope>
+    """
+    service = FakeService(auth_type="DeviceLink")
+    monkeypatch.setattr(browser, "MusicService", lambda *_args, **_kwargs: service)
+    account = ConfiguredMusicServiceAccount(
+        204,
+        3,
+        "SA_RINCON52231_X_#Svc204-00abcdef-Token",
+        username="user",
+        password="password",
+    )
+    session = FakeSession(
+        post_responses=[
+            FakeResponse(content=session_response),
+            FakeResponse(content=SMAPI_METADATA),
+            FakeResponse(content=SMAPI_METADATA),
+            FakeResponse(content=MEDIA_METADATA),
+        ]
+    )
+    music_browser = MusicServiceBrowser(
+        "Example", account=account, device=FakeDevice(), session=session
+    )
+
+    assert music_browser.get_metadata("library").items
+    assert music_browser.get_metadata("library").items
+    assert music_browser.get_media_metadata("track:1")["id"] == "track:1"
+
+    calls = [XML.fromstring(request["data"]) for _, request in session.post_calls]
+    assert len(calls) == 4
+    assert _children(calls[0], "getSessionId")
+    assert all(
+        _children(call, "sessionId")[0].text == "session-123" for call in calls[1:]
+    )
+
+
 def test_session_id_invalid_fault_triggers_device_link_retry():
     session = FakeSession(
         post_responses=[

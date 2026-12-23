@@ -192,7 +192,13 @@ class MusicServiceBrowser:
                 f"{self.device.household_id}:{self.device_id}",
             )
         )
-        self._client = self._make_client(self.device.household_id)
+        household_id = self.device.household_id
+        if self.account.udn:
+            try:
+                household_id = _account_content_device_id(household_id, self.account)
+            except MusicServiceAuthException:
+                pass
+        self._client = self._make_client(household_id)
         self._manifest = None
         self._presentation_map = None
         self._strings = None
@@ -280,7 +286,7 @@ class MusicServiceBrowser:
         categories = []
         index = 0
         while True:
-            page = self._scoped_client().get_metadata("search", index, 100)
+            page = self._client.get_metadata("search", index, 100)
             records = page.get("items", [])
             for record in records:
                 if (
@@ -689,7 +695,11 @@ class MusicServiceBrowser:
                     "returned HTTP 401"
                 )
             try:
-                self._client.refresh_auth_token()
+                # Keep the existing plain-household refresh identity. Browsing
+                # uses the account-scoped client and must discard any session
+                # associated with the replaced credentials.
+                self._make_client(self.device.household_id).refresh_auth_token()
+                self._client.session_id = ""
             except _BrowseSoapFault as fault:
                 # refreshAuthToken can fault (e.g. a transient HTTP 504); the
                 # private fault type must not escape the public boundary.
@@ -833,12 +843,7 @@ class MusicServiceBrowser:
                 else result
             )
 
-        client = self._scoped_client(from_content_page)
-        try:
-            page = client.get_metadata(object_id, index, count, recursive)
-        finally:
-            if client is not self._client:
-                self._client.session_id = client.session_id
+        page = self._client.get_metadata(object_id, index, count, recursive)
 
         source_transport = "content" if from_content_page else "smapi"
         items = [_legacy_item(record, source_transport) for record in page["items"]]
@@ -860,30 +865,6 @@ class MusicServiceBrowser:
             if include_presentation
             else result
         )
-
-    def _scoped_client(self, force_scoped=False):
-        """Return the SMAPI client for the account-scoped device identity.
-
-        SMAPI requests identify the account through ``loginToken.householdId``.
-        When the account UDN carries an account UID, the account-scoped device
-        identity is used for SMAPI calls. Content-session objects are always
-        handed back to SMAPI scoped; search is likewise scoped whenever the
-        account carries a token UDN.
-
-        The shared client is returned for anonymous services, which send no
-        token: their account UDN is only a bare ``SA_RINCON…_`` identifier and
-        carries no account UID to derive a device identity from.
-        """
-        if force_scoped or self.account.udn:
-            try:
-                return self._make_client(
-                    _account_content_device_id(self.device.household_id, self.account)
-                )
-            except MusicServiceAuthException:
-                # Not a token account (eg an anonymous service): no account
-                # UID is encoded in the UDN, so there is nothing to scope to.
-                pass
-        return self._client
 
     def search(
         self,
@@ -929,7 +910,7 @@ class MusicServiceBrowser:
                     f"available variants: {', '.join(sorted(available))}"
                 )
 
-        client = self._scoped_client()
+        client = self._client
         merged_items = []
         total = 0
         raw = []
@@ -981,7 +962,7 @@ class MusicServiceBrowser:
         """Return provider metadata for one item without changing playback."""
         object_id = item.item_id if isinstance(item, MusicServiceBrowseItem) else item
         # Use the account-scoped device identity like every other SMAPI call.
-        return self._scoped_client().get_media_metadata(object_id)
+        return self._client.get_media_metadata(object_id)
 
     def sonos_uri_from_id(self, item_id):
         """Return a URI which can be sent to a player for playing.
@@ -1152,7 +1133,7 @@ class MusicServiceBrowser:
     def get_extended_metadata(self, item):
         """Return the primary resource, typed relations and text descriptors."""
         object_id = item.item_id if isinstance(item, MusicServiceBrowseItem) else item
-        data = self._scoped_client().get_extended_metadata(object_id)
+        data = self._client.get_extended_metadata(object_id)
         primary = data.get("primary")
         return {
             "primary": _legacy_item(primary) if primary else None,
@@ -1165,13 +1146,11 @@ class MusicServiceBrowser:
     def get_extended_metadata_text(self, item, metadata_type):
         """Return the provider text body for one declared relatedText entry."""
         object_id = item.item_id if isinstance(item, MusicServiceBrowseItem) else item
-        return self._scoped_client().get_extended_metadata_text(
-            object_id, metadata_type
-        )
+        return self._client.get_extended_metadata_text(object_id, metadata_type)
 
     def get_last_update(self):
         """Return provider catalog/favorites change timestamps."""
-        return self._scoped_client().get_last_update()
+        return self._client.get_last_update()
 
     def get_scroll_indices(self, item):
         """Return the scroll index entries for one container (jump bars)."""
@@ -1180,7 +1159,7 @@ class MusicServiceBrowser:
                 f"{item.title or item.item_id} does not support scroll indices"
             )
         object_id = item.item_id if isinstance(item, MusicServiceBrowseItem) else item
-        return self._scoped_client().get_scroll_indices(object_id)
+        return self._client.get_scroll_indices(object_id)
 
     def invalidate_caches(self):
         """Drop cached manifest, presentation, strings and content pages."""
@@ -1193,7 +1172,7 @@ class MusicServiceBrowser:
     def set_played_seconds(self, item, seconds):
         """Report listening progress for one item back to the provider."""
         object_id = item.item_id if isinstance(item, MusicServiceBrowseItem) else item
-        self._scoped_client().set_played_seconds(object_id, seconds)
+        self._client.set_played_seconds(object_id, seconds)
 
 
 __all__ = [
