@@ -351,6 +351,7 @@ class TestGetCurrentMediaInfo:
         [
             "uri",
             "channel",
+            "channel_art",
         ]
     )
 

@@ -1322,6 +1322,59 @@ class TestAVTransport:
         playing_tv = moco.is_playing_line_in
         assert not playing_tv
 
+    @pytest.mark.parametrize(
+        "art_uri,expected",
+        [
+            ("", ""),
+            ("/getaa?u=station&amp;v=1", f"http://{IP_ADDR}:1400/getaa?u=station&v=1"),
+            ("https://example.com/station.jpg", "https://example.com/station.jpg"),
+        ],
+    )
+    def test_get_current_media_info_channel_art(self, moco, art_uri, expected):
+        """Return media artwork independently of the current track metadata."""
+        uri = "x-sonosapi-stream:station"
+        art = f"<upnp:albumArtURI>{art_uri}</upnp:albumArtURI>" if art_uri else ""
+        moco.avTransport.GetMediaInfo.return_value = {
+            "CurrentURI": uri,
+            "CurrentURIMetaData": (
+                '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
+                'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+                'xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
+                '<item id="station" parentID="0" restricted="true">'
+                "<dc:title>Example Radio</dc:title>"
+                "<upnp:class>object.item.audioItem.audioBroadcast</upnp:class>"
+                f"{art}</item></DIDL-Lite>"
+            ),
+        }
+
+        assert moco.get_current_media_info() == {
+            "uri": uri,
+            "channel": "Example Radio",
+            "channel_art": expected,
+        }
+        moco.avTransport.GetMediaInfo.assert_called_once_with([("InstanceID", 0)])
+        moco.avTransport.GetPositionInfo.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "metadata",
+        [
+            None,
+            "",
+            "NOT_IMPLEMENTED",
+            '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"/>',
+        ],
+    )
+    def test_get_current_media_info_channel_art_no_metadata(self, moco, metadata):
+        moco.avTransport.GetMediaInfo.return_value = {
+            "CurrentURI": "",
+            "CurrentURIMetaData": metadata,
+        }
+        assert moco.get_current_media_info() == {
+            "uri": "",
+            "channel": "",
+            "channel_art": "",
+        }
+
     def test_create_sonos_playlist(self, moco):
         playlist_name = "cool music"
         playlist_id = 1
