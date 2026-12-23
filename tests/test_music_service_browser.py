@@ -3427,3 +3427,34 @@ def test_smapi_page_reports_normalized_and_provider_count(
     assert result.provider_count == wire_count
     assert result.index + result.provider_count == 100 + wire_count
     assert result.total == 596
+
+
+def test_legacy_station_detail_preserves_current_show_and_description():
+    from soco.music_services.browser.models import _legacy_item
+
+    # Redacted shape from actual NRK and CBC station media metadata.
+    nrk = _legacy_item(
+        {
+            "id": "station:nrk",
+            "itemType": "stream",
+            "summary": "Station summary",
+            "streamMetadata": {"currentShow": "NRK Nyheter 06:00"},
+        }
+    )
+    assert nrk.current_show == "NRK Nyheter 06:00"
+    assert nrk.summary == "Station summary"
+    assert nrk.description == ""
+
+    cbc = _legacy_item(
+        {
+            "id": "station:cbc",
+            "itemType": "stream",
+            "streamMetadata": {"description": "Current program description"},
+        }
+    )
+    assert cbc.current_show == ""
+    assert cbc.description == "Current program description"
+    assert cbc.summary == ""
+
+    track = _legacy_item({"id": "track:one", "trackMetadata": {}})
+    assert track.current_show == track.description == ""

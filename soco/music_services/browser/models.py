@@ -46,6 +46,8 @@ class MusicServiceBrowseItem:
         layout=None,
         raw=None,
         album_art_uri_template="",
+        current_show="",
+        description="",
     ):
         self.item_id = item_id
         self.title = title
@@ -58,6 +60,8 @@ class MusicServiceBrowseItem:
         self.album_id = album_id
         self.track_number = track_number
         self.summary = summary
+        self.current_show = current_show
+        self.description = description
         self.album_art_uri = album_art_uri
         self.album_art_uri_template = album_art_uri_template or album_art_uri
         self.source_transport = source_transport
@@ -190,7 +194,8 @@ class MusicServiceBrowseResult:
 
 def _legacy_item(record, source_transport="smapi"):
     """Normalize one legacy SMAPI record."""
-    metadata = _as_mapping(record.get("trackMetadata") or record.get("streamMetadata"))
+    stream_metadata = _as_mapping(record.get("streamMetadata"))
+    metadata = _as_mapping(record.get("trackMetadata") or stream_metadata)
 
     def field(key, default=None):
         if key in metadata:
@@ -229,6 +234,8 @@ def _legacy_item(record, source_transport="smapi"):
         album_id=album_id,
         track_number=track_number,
         summary=str(record.get("summary", "")),
+        current_show=_as_string(stream_metadata.get("currentShow")),
+        description=_as_string(stream_metadata.get("description")),
         album_art_uri=_artwork_uri(record),
         album_art_uri_template=_artwork_uri(record, template=True),
         source_transport=source_transport,
