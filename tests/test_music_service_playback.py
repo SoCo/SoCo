@@ -716,3 +716,48 @@ def test_collection_start_beyond_expansion_does_not_remove_or_play():
         browser.play_container(make_collection(), replace_queue=True, start_index=5)
     browser.device.remove_range_from_queue.assert_not_called()
     browser.device.play_from_queue.assert_not_called()
+
+
+def make_show(can_play=False, can_enumerate=None):
+    return MusicServiceBrowseItem(
+        item_id="p:1606458407",
+        title="Show",
+        kind="mediaCollection",
+        item_type="show",
+        can_play=can_play,
+        can_enumerate=can_enumerate,
+    )
+
+
+def test_show_episode_context_preserves_parent_cannot_play_flag():
+    browser = make_collection_browser()
+    item = make_show()
+    assert browser.play_container(item, start_index=2, shuffle=False) == 5
+    fields = dict(browser.device.avTransport.AddURIToQueue.call_args.args[0])
+    assert fields["EnqueuedURI"] == (
+        "x-rincon-cpcontainer:10080050p%3a1606458407?sid=204&flags=80&sn=3"
+    )
+    assert "<upnp:class>object.container</upnp:class>" in fields["EnqueuedURIMetaData"]
+    assert "<res" not in fields["EnqueuedURIMetaData"]
+    browser.device.play_from_queue.assert_called_once_with(4)
+
+
+def test_show_without_episode_position_does_not_play_all():
+    browser = make_collection_browser()
+    with pytest.raises(MusicServiceException, match="episode position"):
+        browser.play_container(make_show())
+    browser.device.avTransport.AddURIToQueue.assert_not_called()
+
+
+def test_show_context_hydrates_exact_provider_primary():
+    browser = make_collection_browser()
+    browser.get_extended_metadata.return_value = {"primary": make_show()}
+    assert browser.play_container(make_show(None), start_index=0) == 5
+    browser.device.play_from_queue.assert_called_once_with(2)
+
+
+def test_non_browsable_show_cannot_expand():
+    browser = make_collection_browser()
+    with pytest.raises(MusicServiceException, match="browsable episode"):
+        browser.play_container(make_show(can_enumerate=False), start_index=0)
+    browser.device.avTransport.AddURIToQueue.assert_not_called()

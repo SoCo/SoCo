@@ -337,26 +337,40 @@ def _didl_metadata(item_id, parent_id, title, klass, desc, properties=""):
 _CONTAINER_TYPES = {
     "album": (4, "object.container.album.musicAlbum"),
     "playlist": (6, "object.container.playlistContainer"),
+    "show": (8, "object.container"),
 }
+
+
+def is_contextual_show(item):
+    """Whether a browsable show supports selecting an episode, not Play All."""
+    return (
+        item.item_type == "show"
+        and item.kind == "mediaCollection"
+        and item.can_browse
+        and item.can_play is False
+    )
 
 
 def build_container_playback(browser, item):
     """Return the URI and DIDL for player-side expansion of a playable collection.
 
     Album and playlist expansion is distinct from single-item AVTransport
-    playback. A typed, explicitly playable provider object is required; an
-    arbitrary navigation container or absent policy is not enough.
+    playback. A browsable show with a false play policy can also be expanded
+    for contextual episode selection; this does not make the show itself playable.
     """
-    if item.item_type not in _CONTAINER_TYPES or item.can_play is not True:
+    contextual_show = is_contextual_show(item)
+    if not contextual_show and (
+        item.item_type not in ("album", "playlist") or item.can_play is not True
+    ):
         raise MusicServiceException(
-            "Only an explicitly playable album or playlist can be queued as a container"
+            "Only a playable album, playlist or browsable show can be expanded"
         )
     if not item.item_id:
         raise MusicServiceException("Music-service container has no item ID")
 
-    # The native extended identifier combines the object type and item policy
-    # flags. 0x40 denotes a collection and 0x08 indicates canPlay.
-    flags = 0x48
+    # The extended identifier combines item type and policy flags.
+    # 0x40 denotes a collection, 0x08 canPlay, 0x10 cannotPlay.
+    flags = 0x50 if contextual_show else 0x48
     if item.can_enumerate is True:
         flags |= 0x04
     if item.can_add_to_favorites is True:

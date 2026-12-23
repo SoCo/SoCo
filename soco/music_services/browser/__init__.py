@@ -67,7 +67,13 @@ from .models import (
     MusicServiceBrowseResult,
     MusicServiceBrowseSection,
 )
-from .playback import build_container_playback, build_metadata, build_uri, resolve_item
+from .playback import (
+    build_container_playback,
+    build_metadata,
+    build_uri,
+    is_contextual_show,
+    resolve_item,
+)
 from .transport import _BrowseSoapFault, _ConfiguredSmapiClient
 from .util import _as_list, _as_mapping, _as_string, _explicit_bool
 
@@ -1044,8 +1050,9 @@ class MusicServiceBrowser:
         if not isinstance(item, MusicServiceBrowseItem) or item.item_type not in (
             "album",
             "playlist",
+            "show",
         ):
-            raise MusicServiceException("Select a provider album or playlist")
+            raise MusicServiceException("Select a provider album, playlist or show")
         if item.can_play is None:
             primary = self.get_extended_metadata(item)["primary"]
             if (
@@ -1057,12 +1064,17 @@ class MusicServiceBrowser:
                     "Provider returned different container metadata"
                 )
             item = primary
-        if item.can_play is not True:
+        if item.item_type == "show":
+            if not is_contextual_show(item):
+                raise MusicServiceException(
+                    "Provider show is not a browsable episode collection"
+                )
+        elif item.can_play is not True:
             raise MusicServiceException("Provider container is not explicitly playable")
         return item
 
     def add_container_to_queue(self, item, device=None, position=0, **kwargs):
-        """Ask the player to expand a playable album or playlist into its queue.
+        """Ask the player to expand an album, playlist or browsable show into its queue.
 
         A missing play policy is resolved from the same provider item's extended
         metadata. ``position`` is the 1-based insertion position (0 appends).
@@ -1096,18 +1108,26 @@ class MusicServiceBrowser:
         return first, count
 
     def play_container(
-        self, item, device=None, *, replace_queue=False, shuffle=None, start_index=0
+        self, item, device=None, *, replace_queue=False, shuffle=None, start_index=None
     ):
-        """Expand and play a provider album or playlist using the physical queue.
+        """Expand and play a provider collection using the physical queue.
 
         Existing tracks are retained unless ``replace_queue`` is explicitly
         true. Replacement removes the old range only after successful expansion
         and verifies the queue size before removing anything. ``shuffle`` is
         optional and changes only shuffle, preserving the device's repeat mode.
-        start_index is the zero-based track position within the expanded
-        collection (not the existing queue). Use shuffle=False to play from
-        that position in the provider's order. Returns the number of tracks added.
+        start_index is the zero-based position within the expanded collection
+        (not the existing queue), defaulting to its first track. A show requires
+        an explicit episode position because its parent does not support Play All.
+        Use shuffle=False to play from that position in the provider's order.
+        Returns the number of tracks added.
         """
+        if start_index is None:
+            if isinstance(item, MusicServiceBrowseItem) and item.item_type == "show":
+                raise MusicServiceException(
+                    "Select an episode position within the show"
+                )
+            start_index = 0
         if type(start_index) is not int or start_index < 0:
             raise ValueError("start_index must be a nonnegative integer")
         player = device or self.device
