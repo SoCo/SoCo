@@ -91,6 +91,15 @@ class MusicServiceBrowseItem:
         """bool: Whether selecting this item should request child metadata."""
         if self.can_enumerate is not None:
             return self.can_enumerate
+        # An unnamed modern placeholder has no known resource type or action.
+        # Preserve its identity and raw provider record without inferring an
+        # enumeration action from the container wrapper alone.
+        if (
+            self.source_transport == "content"
+            and self.item_type == "unknown"
+            and self.title == self.item_id
+        ):
+            return False
         return self.kind == "mediaCollection"
 
 

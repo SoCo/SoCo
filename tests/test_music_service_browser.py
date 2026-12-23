@@ -392,6 +392,67 @@ def test_content_item_reads_browse_policies_and_tags():
     assert item.is_explicit is True
 
 
+def test_content_unknown_unnamed_placeholders_do_not_infer_browse_action():
+    from soco.music_services.browser.content import _content_item
+
+    # Actual provider Replay root placeholder shape, with only the public
+    # resource identity and artwork URL. No name or explicit browse policy.
+    raw = {
+        "displayType": "unknown",
+        "id": {"objectId": "unknown:6444321639"},
+        "content": {
+            "container": {
+                "imageUrl": (
+                    "https://apps.mzstatic.com/content/static-resources/"
+                    "sonos/v2/MainIconMyMusic-legacy.png"
+                ),
+                "type": "unknown",
+            }
+        },
+    }
+    item = _content_item(raw)
+    assert item.item_id == item.title == "unknown:6444321639"
+    assert item.item_type == "unknown"
+    assert item.kind == "mediaCollection"
+    assert item.can_enumerate is None
+    assert item.can_play is None
+    assert item.can_browse is False
+    assert item.raw == raw
+
+
+def test_content_unknown_placeholder_honors_policy_and_named_containers():
+    from soco.music_services.browser.content import _content_item
+    from soco.music_services.browser.models import MusicServiceBrowseItem
+
+    raw = {
+        "displayType": "unknown",
+        "id": {"objectId": "unknown:1"},
+        "content": {"container": {"type": "unknown"}},
+    }
+    explicit = _content_item({**raw, "browsePolicies": {"canEnumerate": True}})
+    assert explicit.can_browse is True
+    explicit_false = _content_item({**raw, "browsePolicies": {"canEnumerate": False}})
+    assert explicit_false.can_browse is False
+    named = _content_item(
+        {
+            **raw,
+            "content": {"container": {"type": "unknown", "name": "Provider category"}},
+        }
+    )
+    assert named.can_browse is True
+    new_type = _content_item(
+        {
+            **raw,
+            "content": {"container": {"type": "future-type"}},
+        }
+    )
+    assert new_type.can_browse is True
+    legacy = MusicServiceBrowseItem(
+        "unknown:1", "unknown:1", "mediaCollection", "unknown"
+    )
+    assert legacy.can_browse is True
+
+
 def test_legacy_item_normalizes_soap_policies_and_metadata():
     from soco.music_services.browser.models import _legacy_item
 
