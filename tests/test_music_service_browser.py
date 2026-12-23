@@ -392,6 +392,50 @@ def test_content_item_reads_browse_policies_and_tags():
     assert item.is_explicit is True
 
 
+@pytest.mark.parametrize("can_play", [None, True, False])
+def test_content_station_wrapper_is_not_a_child_collection(can_play):
+    from soco.music_services.browser.content import _content_item
+
+    # Live Apple and SiriusXM station cards are container-wrapped stream
+    # resources; neither supplied canEnumerate. Child browsing both faulted.
+    raw = {
+        "id": {"objectId": "station:1"},
+        "content": {"container": {"name": "Live station", "type": "station"}},
+    }
+    if can_play is not None:
+        raw["browsePolicies"] = {"canPlay": can_play}
+    item = _content_item(raw)
+    assert item.kind == "mediaCollection"
+    assert item.item_type == "station"
+    assert item.can_enumerate is None
+    assert item.can_play is can_play
+    assert item.can_browse is False
+
+
+def test_content_station_enumeration_policy_and_programs_are_preserved():
+    from soco.music_services.browser.content import _content_item
+    from soco.music_services.browser.models import MusicServiceBrowseItem
+
+    raw = {
+        "id": {"objectId": "station:1"},
+        "content": {"container": {"name": "Live station", "type": "station"}},
+    }
+    for policy in (True, False):
+        item = _content_item({**raw, "browsePolicies": {"canEnumerate": policy}})
+        assert item.can_browse is policy
+    program = _content_item(
+        {
+            **raw,
+            "content": {"container": {"name": "Program", "type": "trackList.program"}},
+        }
+    )
+    assert program.can_browse is True
+    legacy = MusicServiceBrowseItem(
+        "station:1", "Station", "mediaCollection", "station"
+    )
+    assert legacy.can_browse is True
+
+
 def test_content_unknown_unnamed_placeholders_do_not_infer_browse_action():
     from soco.music_services.browser.content import _content_item
 
