@@ -752,6 +752,7 @@ class DidlObject(metaclass=DidlMetaClass):
         # Do we really need this constructor? Could use DidlObject(**content)
         # instead.  -- We do now
         if "resources" in content:
+            content = dict(content)
             content["resources"] = [
                 DidlResource.from_dict(x) for x in content["resources"]
             ]
