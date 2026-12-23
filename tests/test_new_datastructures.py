@@ -1,5 +1,7 @@
 """Module to test the data structure classes with pytest."""
 
+import copy
+
 import pytest
 
 from soco import data_structures
@@ -287,6 +289,19 @@ class TestDidlObject:
             "resources": [resource.to_dict() for resource in resources_list],
         }
         assert data_structures.DidlObject.from_dict(the_dict) == didl_object
+
+    def test_didl_object_from_dict_keeps_input(self):
+        didl_object = data_structures.DidlObject(
+            title="a_title",
+            parent_id="pid",
+            item_id="iid",
+            resources=[data_structures.DidlResource("a%20uri", "a:protocol:info:xx")],
+        )
+        the_dict = didl_object.to_dict()
+        original = copy.deepcopy(the_dict)
+        assert data_structures.DidlObject.from_dict(the_dict) == didl_object
+        assert data_structures.DidlObject.from_dict(the_dict) == didl_object
+        assert the_dict == original
 
     def test_didl_object_repr_and_str(self):
         item = data_structures.DidlObject(
