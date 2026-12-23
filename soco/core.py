@@ -264,6 +264,7 @@ class SoCo(_SocoSingletonBase):
         uid
         household_id
         muse_household_id
+        customer_id
         is_visible
         is_bridge
         is_coordinator
@@ -418,6 +419,7 @@ class SoCo(_SocoSingletonBase):
         self._uid = None
         self._household_id = None
         self._muse_household_id = None
+        self._customer_id = None
 
         _LOG.debug("Created SoCo instance for ip: %s", ip_address)
 
@@ -519,6 +521,26 @@ class SoCo(_SocoSingletonBase):
                 )
             )
         return self._muse_household_id
+
+    @property
+    def customer_id(self):
+        """str: A unique identifier of the system owner of household.
+
+        Also known as the ``sonos_account_id`` or simply ``account_id``.
+
+        Privacy Note: This value is the identity of the owner's Sonos Account.
+        Treat it as private and do not include it in logs or bug reports.
+
+        SoCo debug logs include raw response. The ``customer_id`` will
+        appear in the logs if debug logging is enabled.
+
+        Looks like: ``'198765432'``
+        """
+        if self._customer_id is None:
+            self._customer_id = self.systemProperties.GetString(
+                [("VariableName", "R_CustomerID")]
+            )["StringValue"]
+        return self._customer_id
 
     @property
     def is_visible(self):
