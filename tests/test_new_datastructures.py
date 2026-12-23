@@ -617,3 +617,30 @@ def test_from_didl_string_import_locations():
     from soco import data_structures_entry
 
     assert data_structures_entry.from_didl_string is data_structures.from_didl_string
+
+
+def test_parsed_didl_objects_are_independent():
+    xml = (
+        '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
+        '<item id="SQ:1/1" parentID="SQ:1" restricted="true">'
+        "<dc:title>Original title</dc:title>"
+        "<upnp:class>object.item.audioItem.musicTrack</upnp:class>"
+        "<upnp:albumArtURI>/getaa?u=original</upnp:albumArtURI>"
+        '<res protocolInfo="http-get:*:audio/mpeg:*">http://example.com/track.mp3</res>'
+        "</item></DIDL-Lite>"
+    )
+    data_structures._parse_didl_string.cache_clear()
+    first = data_structures.from_didl_string(xml)
+    first[0].title = "Changed title"
+    first[0].album_art_uri = "/getaa?u=changed"
+    first[0].resources[0].uri = "http://example.com/changed.mp3"
+
+    second = data_structures.from_didl_string(xml)
+    assert data_structures._parse_didl_string.cache_info().hits == 1
+    assert second[0].title == "Original title"
+    assert second[0].album_art_uri == "/getaa?u=original"
+    assert second[0].resources[0].uri == "http://example.com/track.mp3"
+    first.clear()
+    assert len(data_structures.from_didl_string(xml)) == 1
