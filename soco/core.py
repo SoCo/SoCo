@@ -89,6 +89,60 @@ AUDIO_INPUT_FORMATS = {
 }
 
 
+# The low 16 bits of HTAudioIn identify the native stream format.
+_AUDIO_INPUT_CODECS = {
+    2: "PCM",
+    22: "Silence",
+    56: "Dolby",
+    57: "Dolby",
+    58: "Dolby Digital Plus",
+    59: "Dolby Atmos (DD+)",
+    60: "Dolby TrueHD",
+    61: "Dolby Atmos (TrueHD)",
+    62: "Dolby Multichannel PCM",
+    63: "Dolby Atmos (MAT)",
+    64: "MPEG AAC",
+    65: "DTS",
+    66: "DTS",
+    67: "DTS",
+}
+
+
+def _decode_audio_input_format(format_code):
+    """Decode a packed native home theater input format."""
+    # Keep the existing format labels, including legacy unencoded values.
+    if format_code in AUDIO_INPUT_FORMATS:
+        return AUDIO_INPUT_FORMATS[format_code]
+
+    codec = format_code & 0xFFFF
+    ground_channels = format_code >> 24
+    lfe_channels = (format_code >> 20) & 0xF
+    height_channels = (format_code >> 16) & 0xF
+
+    # Native firmware identifies these as non-audio input states.
+    if codec in (0, 19, 20, 21):
+        return "No input" if codec in (0, 21) else "No audio"
+    if codec == 1 or 23 <= codec <= 55:
+        return "Unsupported"
+
+    if codec not in _AUDIO_INPUT_CODECS:
+        message = f"Unknown audio input format: {format_code}"
+        _LOG.debug(message)
+        return message
+
+    label = _AUDIO_INPUT_CODECS[codec]
+    if codec == 2 and ground_channels + lfe_channels + height_channels > 2:
+        label = "Multichannel PCM"
+
+    if not (ground_channels or lfe_channels or height_channels):
+        return label
+
+    channels = f"{ground_channels}.{lfe_channels}"
+    if height_channels:
+        channels = f"{channels}.{height_channels}"
+    return f"{label} {channels}"
+
+
 _LOG = logging.getLogger(__name__)
 
 
@@ -1741,12 +1795,7 @@ class SoCo(_SocoSingletonBase):
 
         format_code = self.soundbar_audio_input_format_code
 
-        if format_code not in AUDIO_INPUT_FORMATS:
-            error_message = f"Unknown audio input format: {format_code}"
-            logging.debug(error_message)
-            return error_message
-
-        return AUDIO_INPUT_FORMATS[format_code]
+        return _decode_audio_input_format(format_code)
 
     @property
     def supports_fixed_volume(self):
