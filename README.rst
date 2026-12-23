@@ -101,9 +101,17 @@ This helper does **not** implement Spotify Connect/DirectControl virtual-line-in
 protocol handling beyond ordinary music-service URI playback, so it is kept
 separate from this high-level playback path for now.
 
-Playable service containers must still be browsed into until a normal
-player-resolvable item is reached. This keeps the high-level playback helper
-on one predictable, provider-aware path.
+Use ``add_container_to_queue()`` to expand a playable album or playlist into
+the player's queue without starting playback, or ``play_container()`` to
+start it. Both use the player's native container expansion. Existing queue
+items are retained unless ``replace_queue=True`` is explicitly passed to
+``play_container()``. An optional zero-based ``start_index`` selects a track
+within the newly expanded collection; browsable podcast shows require an
+explicit episode index. Other containers must be browsed into first.
+
+.. code:: python
+
+    browser.play_container(album, replace_queue=True, start_index=2)
 
 Presentation map and strings
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -136,10 +144,9 @@ The new API intentionally does not mirror every legacy ``MusicService`` call:
 - When a service has several configured accounts you must pick one explicitly
   (``MusicServiceBrowser(service, account=...)``); the browser no longer
   guesses which account to use.
-- Playback of browsed content goes through ``play()``, which builds the
-  player-resolved ``x-sonos-http:``/``x-sonosapi-stream:`` URI and DIDL
-  metadata from the item's type and MIME type rather than the legacy stream
-  URIs.
+- Playback of individual items goes through ``play()``, which builds a
+  player-resolved URI and DIDL metadata. Albums, playlists and browsable
+  podcast shows use the separate container queue methods described above.
 
 The legacy ``MusicService`` API remains available for code that depends on it;
 the legacy API also gains search-variant support and clearer provider error
