@@ -1161,6 +1161,18 @@ class SoCo(_SocoSingletonBase):
             ]
         )
 
+    def reset_basic_eq(self):
+        """Reset bass, treble, loudness and left/right balance to defaults."""
+        self.renderingControl.ResetBasicEQ([("InstanceID", 0)])
+
+    def reset_extended_eq(self, eq_type):
+        """Reset an extended EQ category to defaults.
+
+        Categories include ``Sub``, ``HT_Dialog``, ``HT_Surround`` and
+        ``HT_HeightChannel``. Supported categories depend on the speaker.
+        """
+        self.renderingControl.ResetExtEQ([("InstanceID", 0), ("EQType", eq_type)])
+
     @property
     def surround_enabled(self):
         """bool: Reports if the home theater surround speakers are enabled.

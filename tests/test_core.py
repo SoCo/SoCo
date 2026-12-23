@@ -1775,6 +1775,19 @@ class TestRenderingControl:
             [("InstanceID", 0), ("Channel", "Master"), ("DesiredLoudness", "0")]
         )
 
+    def test_reset_basic_eq(self, moco):
+        moco.reset_basic_eq()
+        moco.renderingControl.ResetBasicEQ.assert_called_once_with([("InstanceID", 0)])
+
+    @pytest.mark.parametrize(
+        "eq_type", ["Sub", "HT_Dialog", "HT_Surround", "HT_HeightChannel"]
+    )
+    def test_reset_extended_eq(self, moco, eq_type):
+        moco.reset_extended_eq(eq_type)
+        moco.renderingControl.ResetExtEQ.assert_called_once_with(
+            [("InstanceID", 0), ("EQType", eq_type)]
+        )
+
     def test_soco_trueplay(self, moco):
         moco.renderingControl.GetRoomCalibrationStatus.return_value = {
             "RoomCalibrationAvailable": "0",
