@@ -263,6 +263,7 @@ class SoCo(_SocoSingletonBase):
         player_name
         uid
         household_id
+        muse_household_id
         is_visible
         is_bridge
         is_coordinator
@@ -416,6 +417,7 @@ class SoCo(_SocoSingletonBase):
         self._player_name = None
         self._uid = None
         self._household_id = None
+        self._muse_household_id = None
 
         _LOG.debug("Created SoCo instance for ip: %s", ip_address)
 
@@ -500,6 +502,23 @@ class SoCo(_SocoSingletonBase):
                 "CurrentHouseholdID"
             ]
         return self._household_id
+
+    @property
+    def muse_household_id(self):
+        """str: A unique cloud identifier for all players in a household.
+
+        The Muse HouseholdID is a superset of the Household ID, as it contains
+        the Household ID along with a period and an additional 20 characters.
+
+        Looks like: ``'Sonos_asahHKgjgJGjgjGjggjJgjJG34.MrEV2m1PksLuGfH03njh'``
+        """
+        if self._muse_household_id is None:
+            self._muse_household_id = (
+                self.zoneGroupTopology.GetZoneGroupAttributes().get(
+                    "CurrentMuseHouseholdId"
+                )
+            )
+        return self._muse_household_id
 
     @property
     def is_visible(self):
