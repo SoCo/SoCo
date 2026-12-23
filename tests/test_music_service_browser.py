@@ -3314,12 +3314,14 @@ def test_browse_preserves_nested_track_metadata_policies(monkeypatch):
             <id>fixture:1</id><itemType>track</itemType><title>Unavailable</title>
             <trackMetadata><canPlay>false</canPlay><canSkip>true</canSkip>
               <canAddToFavorites>true</canAddToFavorites><isFavorite>false</isFavorite>
+              <canResume>true</canResume><canSeek>false</canSeek>
             </trackMetadata>
           </mediaMetadata>
           <mediaMetadata>
             <id>fixture:2</id><itemType>track</itemType><title>Available</title>
             <trackMetadata><canPlay>true</canPlay><canSkip>false</canSkip>
               <canAddToFavorites>false</canAddToFavorites><isFavorite>true</isFavorite>
+              <canResume>true</canResume>
             </trackMetadata>
           </mediaMetadata>
         </getMetadataResult>
@@ -3339,6 +3341,8 @@ def test_browse_preserves_nested_track_metadata_policies(monkeypatch):
         for item in page.items
     ] == [(False, True, True, False), (True, False, False, True)]
     assert [item.can_browse for item in page.items] == [False, False]
+    assert [item.can_resume for item in page.items] == [True, True]
+    assert [item.can_seek for item in page.items] == [False, None]
 
 
 @pytest.mark.parametrize(
@@ -3356,7 +3360,14 @@ def test_browse_preserves_nested_track_metadata_policies(monkeypatch):
 def test_legacy_track_policy_precedence(kind, top, nested, expected):
     from soco.music_services.browser.models import _legacy_item
 
-    keys = ("canPlay", "canSkip", "canAddToFavorites", "isFavorite")
+    keys = (
+        "canPlay",
+        "canSkip",
+        "canAddToFavorites",
+        "isFavorite",
+        "canResume",
+        "canSeek",
+    )
     record = {
         "provider_kind": kind,
         "id": "fixture",
@@ -3369,6 +3380,8 @@ def test_legacy_track_policy_precedence(kind, top, nested, expected):
         item.can_skip,
         item.can_add_to_favorites,
         item.is_favorite,
+        item.can_resume,
+        item.can_seek,
     ) == (expected,) * len(keys)
 
 
