@@ -1023,6 +1023,20 @@ class DidlAudioBook(DidlAudioItem):
     )
 
 
+class DidlPodcast(DidlAudioItem):
+    """Class that represents a podcast episode."""
+
+    # the DIDL Lite class for this object.
+    item_class = "object.item.audioItem.podcast"
+    _translation = DidlAudioItem._translation.copy()
+    _translation.update(
+        {
+            "podcast": ("r", "podcast"),
+            "release_date": ("r", "releaseDate"),
+        }
+    )
+
+
 class DidlAudioBroadcast(DidlAudioItem):
     """Class that represents an audio broadcast."""
 
