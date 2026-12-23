@@ -4,7 +4,6 @@ import requests_mock
 
 from conftest import IP_ADDR
 from soco import SoCo
-from soco.core import ARC_ULTRA_PRODUCT_NAME, BEAM_ULTRA_PRODUCT_NAME
 from soco.data_structures import (
     DidlMusicTrack,
     DidlPlaylistContainer,
@@ -576,7 +575,7 @@ class TestSoco:
             moco_zgs.speech_enhance_enabled = 1
 
         # Data should be available when an arc ultra soundbar
-        moco_zgs.speaker_info["model_name"] = "speaker prefix " + ARC_ULTRA_PRODUCT_NAME
+        moco_zgs.speaker_info["model_number"] = "S45"
         moco_zgs.renderingControl.GetEQ.return_value = {"CurrentValue": "1"}
         assert moco_zgs.speech_enhance_enabled == 1
         moco_zgs.renderingControl.GetEQ.assert_called_once_with(
@@ -592,9 +591,7 @@ class TestSoco:
         )
 
         # Beam Ultra exposes the same speech enhancement switch
-        moco_zgs.speaker_info["model_name"] = (
-            "speaker prefix " + BEAM_ULTRA_PRODUCT_NAME
-        )
+        moco_zgs.speaker_info["model_number"] = "S59"
         moco_zgs.renderingControl.GetEQ.reset_mock()
         moco_zgs.renderingControl.GetEQ.return_value = {"CurrentValue": "1"}
         assert moco_zgs.speech_enhance_enabled == 1
@@ -608,10 +605,29 @@ class TestSoco:
             [("InstanceID", 0), ("EQType", "SpeechEnhanceEnabled"), ("DesiredValue", 0)]
         )
 
+    @pytest.mark.parametrize(
+        "model_number, expected",
+        [("S45", True), ("S59", True), ("S19", False), ("S36", False), (None, False)],
+    )
+    def test_supports_multilevel_speech_enhancement(self, moco, model_number, expected):
+        moco.speaker_info["model_name"] = "Sonos Arc Ultra"
+        if model_number is not None:
+            moco.speaker_info["model_number"] = model_number
+        assert moco.supports_multilevel_speech_enhancement is expected
+        if not expected:
+            assert moco.speech_enhance_enabled is None
+            assert moco.speech_enhance_level is None
+            with pytest.raises(NotSupportedException):
+                moco.speech_enhance_enabled = True
+            with pytest.raises(NotSupportedException):
+                moco.speech_enhance_level = 2
+        moco.renderingControl.GetEQ.assert_not_called()
+        moco.renderingControl.SetEQ.assert_not_called()
+
     def test_soco_speech_enhance_level_not_supported(self, moco_zgs):
         moco_zgs.renderingControl.GetEQ.reset_mock()
         moco_zgs.renderingControl.SetEQ.reset_mock()
-        moco_zgs.speaker_info["model_name"] = "Sonos Arc"
+        moco_zgs.speaker_info.update(model_number="S19", model_name="Sonos Arc Ultra")
 
         assert moco_zgs.speech_enhance_level is None
         assert moco_zgs.renderingControl.GetEQ.call_count == 0
@@ -619,13 +635,13 @@ class TestSoco:
             moco_zgs.speech_enhance_level = 2
         assert moco_zgs.renderingControl.SetEQ.call_count == 0
 
-    @pytest.mark.parametrize(
-        "model_name", [ARC_ULTRA_PRODUCT_NAME, BEAM_ULTRA_PRODUCT_NAME]
-    )
-    def test_soco_speech_enhance_level(self, moco_zgs, model_name):
+    @pytest.mark.parametrize("model_number", ["S45", "S59"])
+    def test_soco_speech_enhance_level(self, moco_zgs, model_number):
         moco_zgs.renderingControl.GetEQ.reset_mock()
         moco_zgs.renderingControl.SetEQ.reset_mock()
-        moco_zgs.speaker_info["model_name"] = "speaker prefix " + model_name
+        moco_zgs.speaker_info.update(
+            model_number=model_number, model_name="Unfamiliar name"
+        )
 
         moco_zgs.renderingControl.GetEQ.return_value = {"CurrentValue": "3"}
         assert moco_zgs.speech_enhance_level == 3

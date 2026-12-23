@@ -649,6 +649,17 @@ class SoCo(_SocoSingletonBase):
         return self.speaker_info["model_name"].lower().endswith(ULTRA_SOUNDBARS)
 
     @property
+    def supports_multilevel_speech_enhancement(self):
+        """bool: Supports a separate speech enhancement switch and level.
+
+        Sonos controllers identify this support by hardware model number.
+        The presence of the EQ fields alone does not establish support.
+        """
+        if not self.speaker_info:
+            self.get_speaker_info()
+        return self.speaker_info.get("model_number") in ("S45", "S59")
+
+    @property
     def play_mode(self):
         """str: The queue's play mode.
 
@@ -1666,7 +1677,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.is_ultra_soundbar:
+        if not self.supports_multilevel_speech_enhancement:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1683,10 +1694,9 @@ class SoCo(_SocoSingletonBase):
         :raises NotSupportedException: If the device does not support
         speech enhancement.
         """
-        if not self.is_ultra_soundbar:
+        if not self.supports_multilevel_speech_enhancement:
             raise NotSupportedException(
-                "The device is not an Ultra soundbar and doesn't support "
-                "speech_enhance_enabled."
+                "The device does not support speech_enhance_enabled."
             )
         self.renderingControl.SetEQ(
             [
@@ -1707,7 +1717,7 @@ class SoCo(_SocoSingletonBase):
         Note that setting `dialog_mode` or `dialog_level` to True sets
         this level to 1.
         """
-        if not self.is_ultra_soundbar:
+        if not self.supports_multilevel_speech_enhancement:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1725,10 +1735,9 @@ class SoCo(_SocoSingletonBase):
         speech enhancement levels.
         :raises ValueError: If the level is out of range.
         """
-        if not self.is_ultra_soundbar:
+        if not self.supports_multilevel_speech_enhancement:
             raise NotSupportedException(
-                "The device is not an Ultra soundbar and doesn't support "
-                "speech_enhance_level."
+                "The device does not support speech_enhance_level."
             )
         if not 0 <= level <= 4:
             raise ValueError("Value must be [0, 4]")
