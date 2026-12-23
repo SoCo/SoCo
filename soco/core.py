@@ -2276,13 +2276,13 @@ class SoCo(_SocoSingletonBase):
             track["artist"] = track["artist"] or md_artist or ""
             track["album"] = track["album"] or md_album or ""
 
-            album_art_url = metadata.findtext(
-                ".//{urn:schemas-upnp-org:metadata-1-0/upnp/}albumArtURI"
+        album_art_url = metadata.findtext(
+            ".//{urn:schemas-upnp-org:metadata-1-0/upnp/}albumArtURI"
+        )
+        if album_art_url:
+            track["album_art"] = self.music_library.build_album_art_full_uri(
+                album_art_url
             )
-            if album_art_url is not None:
-                track["album_art"] = self.music_library.build_album_art_full_uri(
-                    album_art_url
-                )
 
         return track
 
