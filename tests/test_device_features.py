@@ -1,5 +1,7 @@
 """Tests for the feature flags advertised in a Sonos device description."""
 
+from unittest import mock
+
 import pytest
 
 from soco.device_features import FEATURE_GROUP_TO_MAP, get_device_features
@@ -206,19 +208,20 @@ def test_speaker_info_fetch_before_features(moco, requests_mock):
 
 
 @pytest.mark.parametrize(
-    "model, word, legacy, home_theater",
+    "model, word, home_theater",
     [
-        ("Sonos Playbar", None, True, True),
-        ("Sonos Playbar", "invalid", True, True),
-        ("Sonos Playbar", "0", True, False),
-        ("Sonos Amp", None, True, True),
-        ("Sonos Amp", "0x200000", True, True),
-        ("Sonos Play:1", None, False, False),
-        ("Sonos Play:1", "0", False, False),
-        ("Future player", "0x200000", False, True),
+        ("Sonos Playbar", None, True),
+        ("Sonos Playbar", "invalid", True),
+        ("Sonos Playbar", "0", False),
+        ("Sonos Amp", None, True),
+        ("Sonos Amp", "0x200000", True),
+        ("Sonos Amp", "0", False),
+        ("Sonos Play:1", None, False),
+        ("Sonos Play:1", "0", False),
+        ("Future player", "0x200000", True),
     ],
 )
-def test_home_theater_source(moco, requests_mock, model, word, legacy, home_theater):
+def test_home_theater_source(moco, requests_mock, model, word, home_theater):
     """Use the native home theater flag, falling back only when unreadable."""
     moco._uid = "RINCON_TEST1400"
     requests_mock.get(
@@ -226,9 +229,9 @@ def test_home_theater_source(moco, requests_mock, model, word, legacy, home_thea
         text=description({"feature2": word}, model),
     )
     assert moco.is_home_theater_source is home_theater
-    assert moco.is_soundbar is legacy
+    assert moco.is_soundbar is home_theater
 
-    # An existing control must follow the new gate, not the legacy model test.
+    # An existing control must follow the feature flag.
     moco.renderingControl.GetEQ.return_value = {"CurrentValue": "1"}
     assert moco.night_mode is (True if home_theater else None)
     if home_theater:
@@ -245,3 +248,126 @@ def test_home_theater_source(moco, requests_mock, model, word, legacy, home_thea
             moco.night_mode = False
         moco.renderingControl.SetEQ.assert_not_called()
     assert requests_mock.call_count == 1
+
+
+def test_home_theater_fallback_refresh(moco, requests_mock):
+    """A description refresh updates the model fallback and native flag."""
+    moco._uid = "RINCON_TEST1400"
+    url = moco.base_url + "/xml/device_description.xml"
+    requests_mock.get(url, text=description({}, "Sonos Playbar"))
+    assert moco.is_soundbar is True
+
+    requests_mock.get(url, text=description({}, "Sonos Play:1"))
+    moco.get_speaker_info(refresh=True)
+    assert moco.is_soundbar is False
+
+    requests_mock.get(url, text=description({"feature2": "0x200000"}, "New model"))
+    moco.get_speaker_info(refresh=True)
+    assert moco.is_soundbar is True
+
+
+@pytest.mark.parametrize(
+    "word, channel, is_subwoofer",
+    [
+        ("0x100000", None, True),
+        ("0x100000", "SW", True),
+        ("0", "SW", False),
+        ("0", None, False),
+        (None, "SW", True),
+        ("invalid", "SW", True),
+        (None, "LR", False),
+    ],
+)
+def test_is_subwoofer(moco, requests_mock, word, channel, is_subwoofer):
+    """Prefer the hardware Sub flag, using the legacy role only if unknown."""
+    moco._uid = "RINCON_TEST1400"
+    requests_mock.get(
+        moco.base_url + "/xml/device_description.xml",
+        text=description({"feature2": word}),
+    )
+    with mock.patch.object(
+        type(moco), "channel", new_callable=mock.PropertyMock, return_value=channel
+    ) as role:
+        assert moco.is_subwoofer is is_subwoofer
+        if word in (None, "invalid"):
+            role.assert_called_once()
+        else:
+            role.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "model, word, channel_map, has_subwoofer, poll",
+    [
+        ("New amplifier", "0x4000000", None, True, False),
+        ("Sonos Amp", "0", None, False, True),
+        ("Sonos Amp", None, None, True, False),
+        ("Sonos Amp", "invalid", None, True, False),
+        ("Sonos Playbar", "0", "RINCON_TEST:SW", True, True),
+        ("Sonos Playbar", None, "RINCON_TEST:SW", True, True),
+        ("Sonos Playbar", "0", "RINCON_TEST:LR", False, True),
+        ("Sonos Playbar", None, None, False, True),
+    ],
+)
+def test_has_subwoofer(
+    moco, requests_mock, model, word, channel_map, has_subwoofer, poll
+):
+    """Use the wired connection flag without changing bonded Sub detection."""
+    moco._uid = "RINCON_TEST1400"
+    requests_mock.get(
+        moco.base_url + "/xml/device_description.xml",
+        text=description({"feature1": word}, model),
+    )
+    moco._ht_sat_chan_map = channel_map
+    zone_group_state = mock.Mock()
+    with mock.patch.object(
+        type(moco),
+        "zone_group_state",
+        new_callable=mock.PropertyMock,
+        return_value=zone_group_state,
+    ):
+        assert moco.has_subwoofer is has_subwoofer
+    if poll:
+        zone_group_state.poll.assert_called_once_with(moco)
+    else:
+        zone_group_state.poll.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "model, word, supported",
+    [
+        ("New amplifier", "0x10", True),
+        ("Sonos Sub", "0x10", True),
+        ("Sonos Amp", "0", False),
+        ("Sonos Amp", None, True),
+        ("Sonos Amp", "invalid", True),
+        ("Sonos Playbar", "0", False),
+        ("Sonos Playbar", None, False),
+    ],
+)
+def test_sub_crossover(moco, requests_mock, model, word, supported):
+    """Read and write crossover only when the native flag or legacy Amp allows."""
+    moco._uid = "RINCON_TEST1400"
+    requests_mock.get(
+        moco.base_url + "/xml/device_description.xml",
+        text=description({"feature3": word}, model),
+    )
+    assert moco.supports_sub_crossover is supported
+    moco.renderingControl.GetEQ.assert_not_called()
+    moco.renderingControl.GetEQ.return_value = {"CurrentValue": "80"}
+    assert moco.sub_crossover == (80 if supported else None)
+
+    if supported:
+        moco.renderingControl.GetEQ.assert_called_once_with(
+            [("InstanceID", 0), ("EQType", "SubCrossover")]
+        )
+        with pytest.raises(ValueError):
+            moco.sub_crossover = 49
+        moco.sub_crossover = 90
+        moco.renderingControl.SetEQ.assert_called_once_with(
+            [("InstanceID", 0), ("EQType", "SubCrossover"), ("DesiredValue", 90)]
+        )
+    else:
+        moco.renderingControl.GetEQ.assert_not_called()
+        with pytest.raises(NotSupportedException):
+            moco.sub_crossover = 90
+        moco.renderingControl.SetEQ.assert_not_called()

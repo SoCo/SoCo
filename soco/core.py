@@ -273,6 +273,7 @@ class SoCo(_SocoSingletonBase):
         is_soundbar
         is_satellite
         has_satellites
+        supports_sub_crossover
         sub_crossover
         sub_enabled
         sub_gain
@@ -415,7 +416,6 @@ class SoCo(_SocoSingletonBase):
         self._has_satellites = False
         self._satellite_parent = None
         self._channel = None
-        self._is_soundbar = None
         self._voice_config_state = None
         self._mic_enabled = None
         self._player_name = None
@@ -559,10 +559,9 @@ class SoCo(_SocoSingletonBase):
 
     @property
     def is_subwoofer(self):
-        """bool: Is this zone a subwoofer?"""
-        if self.channel == "SW":
-            return True
-        return False
+        """bool: Is this player a Sonos Sub?"""
+        feature = self.features["SUB"]
+        return self.channel == "SW" if feature is None else feature
 
     @property
     def has_subwoofer(self):
@@ -571,14 +570,10 @@ class SoCo(_SocoSingletonBase):
         Only provides reliable results when called on the soundbar
         or subwoofer devices if configured in a home theater setup.
 
-        Sonos Amp devices support a directly-connected 3rd party subwoofer
-        connected over RCA. This property is always enabled for those devices.
+        Players with a wired subwoofer output always report True,
+        regardless of whether a subwoofer is connected.
         """
-        if not self.speaker_info:
-            self.get_speaker_info()
-
-        model_name = self.speaker_info["model_name"].lower()
-        if model_name.endswith("sonos amp"):
+        if self._feature_or_model("SUB_OUT", "sonos amp"):
             return True
 
         self.zone_group_state.poll(self)
@@ -616,23 +611,22 @@ class SoCo(_SocoSingletonBase):
             self.get_speaker_info(refresh=bool(self.speaker_info))
         return self._features.copy()
 
+    def _feature_or_model(self, feature, models):
+        """Use the feature flag, or a legacy model check when unavailable."""
+        supported = self.features[feature]
+        if supported is not None:
+            return supported
+        return (self.speaker_info.get("model_name") or "").lower().endswith(models)
+
     @property
     def is_home_theater_source(self):
         """bool: Is this player a home theater source (including Amp)?"""
-        feature = self.features["HT_SOURCE"]
-        return self.is_soundbar if feature is None else feature
+        return self._feature_or_model("HT_SOURCE", SOUNDBARS)
 
     @property
     def is_soundbar(self):
-        """bool: Is this zone a soundbar (i.e. has night mode etc.)?"""
-        if self._is_soundbar is None:
-            if not self.speaker_info:
-                self.get_speaker_info()
-
-            model_name = self.speaker_info["model_name"].lower()
-            self._is_soundbar = any(model_name.endswith(s) for s in SOUNDBARS)
-
-        return self._is_soundbar
+        """bool: Is this a home theater source (historically including Amp)?"""
+        return self.is_home_theater_source
 
     @property
     def is_arc_ultra_soundbar(self):
@@ -1276,13 +1270,17 @@ class SoCo(_SocoSingletonBase):
         )
 
     @property
+    def supports_sub_crossover(self):
+        """bool: Does this player support tunable subwoofer crossover?"""
+        return self._feature_or_model("TUNABLE_CROSSOVER", "sonos amp")
+
+    @property
     def sub_crossover(self):
         """int: Reports the current subwoofer crossover frequency in Hz.
 
-        Only supported on Amp devices.
+        Only supported on players with tunable crossover.
         """
-        model_name = self.speaker_info["model_name"].lower()
-        if not model_name.endswith("sonos amp"):
+        if not self.supports_sub_crossover:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1292,13 +1290,12 @@ class SoCo(_SocoSingletonBase):
 
     @sub_crossover.setter
     def sub_crossover(self, frequency):
-        """Set the subwoofer crossover frequency. Only supported on Amp devices.
+        """Set the subwoofer crossover frequency on a supported player.
 
         :param frequency: Desired subwoofer crossover frequency in Hz
         :type frequency: int
         """
-        model_name = self.speaker_info["model_name"].lower()
-        if not model_name.endswith("sonos amp"):
+        if not self.supports_sub_crossover:
             message = "Subwoofer crossover not supported on this device."
             raise NotSupportedException(message)
 

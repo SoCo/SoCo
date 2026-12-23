@@ -456,7 +456,7 @@ class TestSoco:
         ),
     )
     def test_soco_is_soundbar(self, moco, model_name):
-        moco._is_soundbar = None
+        moco._features = {"HT_SOURCE": None}
         moco.speaker_info["model_name"] = model_name[0]
         assert moco.is_soundbar == model_name[1]
 
@@ -570,7 +570,6 @@ class TestSoco:
         response.content = self.device_description
 
         # Data is available only when an arc ultra soundbar. Test not a soundbar first
-        moco_zgs._is_soundbar = False
         assert moco_zgs.speech_enhance_enabled is None
         assert moco_zgs.renderingControl.GetEQ.call_count == 0
         with pytest.raises(NotSupportedException):
