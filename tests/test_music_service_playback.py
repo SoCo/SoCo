@@ -676,3 +676,43 @@ def test_play_container_failed_expansion_never_removes_previous_items():
         browser.play_container(make_collection(), replace_queue=True)
     browser.device.remove_range_from_queue.assert_not_called()
     browser.device.play_from_queue.assert_not_called()
+
+
+@pytest.mark.parametrize("replace_queue, expected_index", [(False, 4), (True, 2)])
+def test_play_container_from_selected_track(replace_queue, expected_index):
+    browser = make_collection_browser()
+    browser.device.queue_size = 2
+    browser.device.get_queue.return_value = SimpleNamespace(
+        total_matches=7, update_id=19
+    )
+    assert (
+        browser.play_container(
+            make_collection(), replace_queue=replace_queue, shuffle=False, start_index=2
+        )
+        == 5
+    )
+    browser.device.play_from_queue.assert_called_once_with(expected_index)
+    assert browser.device.shuffle is False
+    if replace_queue:
+        browser.device.remove_range_from_queue.assert_called_once_with(
+            0, 2, update_id=19
+        )
+    else:
+        browser.device.remove_range_from_queue.assert_not_called()
+
+
+@pytest.mark.parametrize("index", [-1, True, "2", 1.5])
+def test_invalid_collection_start_index_never_enqueues(index):
+    browser = make_collection_browser()
+    with pytest.raises(ValueError, match="nonnegative integer"):
+        browser.play_container(make_collection(), start_index=index)
+    browser.device.avTransport.AddURIToQueue.assert_not_called()
+
+
+def test_collection_start_beyond_expansion_does_not_remove_or_play():
+    browser = make_collection_browser()
+    browser.device.queue_size = 2
+    with pytest.raises(MusicServiceException, match="outside the expanded"):
+        browser.play_container(make_collection(), replace_queue=True, start_index=5)
+    browser.device.remove_range_from_queue.assert_not_called()
+    browser.device.play_from_queue.assert_not_called()

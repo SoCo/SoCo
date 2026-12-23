@@ -1095,18 +1095,28 @@ class MusicServiceBrowser:
             )
         return first, count
 
-    def play_container(self, item, device=None, *, replace_queue=False, shuffle=None):
+    def play_container(
+        self, item, device=None, *, replace_queue=False, shuffle=None, start_index=0
+    ):
         """Expand and play a provider album or playlist using the physical queue.
 
         Existing tracks are retained unless ``replace_queue`` is explicitly
         true. Replacement removes the old range only after successful expansion
         and verifies the queue size before removing anything. ``shuffle`` is
         optional and changes only shuffle, preserving the device's repeat mode.
-        Returns the number of tracks added.
+        start_index is the zero-based track position within the expanded
+        collection (not the existing queue). Use shuffle=False to play from
+        that position in the provider's order. Returns the number of tracks added.
         """
+        if type(start_index) is not int or start_index < 0:
+            raise ValueError("start_index must be a nonnegative integer")
         player = device or self.device
         old_count = player.queue_size if replace_queue else 0
         first, count = self.add_container_to_queue(item, device=player)
+        if start_index >= count:
+            raise MusicServiceException(
+                "Starting position is outside the expanded collection"
+            )
         if replace_queue:
             queue = player.get_queue(max_items=1)
             if first != old_count + 1 or queue.total_matches != old_count + count:
@@ -1116,7 +1126,7 @@ class MusicServiceBrowser:
             first = 1
         if shuffle is not None:
             player.shuffle = shuffle
-        player.play_from_queue(first - 1)
+        player.play_from_queue(first - 1 + start_index)
         return count
 
     def get_extended_metadata(self, item):
