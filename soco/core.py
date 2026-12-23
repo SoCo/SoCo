@@ -1997,6 +1997,90 @@ class SoCo(_SocoSingletonBase):
         )
 
     @property
+    def line_in_level(self):
+        """tuple: Left and right line-in gain levels."""
+        response = self.audioIn.GetLineInLevel()
+        return (
+            int(response["CurrentLeftLineInLevel"]),
+            int(response["CurrentRightLineInLevel"]),
+        )
+
+    @line_in_level.setter
+    def line_in_level(self, levels):
+        """Set the left and right line-in gain levels."""
+        left, right = levels
+        self.audioIn.SetLineInLevel(
+            [
+                ("DesiredLeftLineInLevel", int(left)),
+                ("DesiredRightLineInLevel", int(right)),
+            ]
+        )
+
+    @property
+    def line_in_attributes(self):
+        """tuple: The line-in source name and icon."""
+        response = self.audioIn.GetAudioInputAttributes()
+        return response["CurrentName"], response["CurrentIcon"]
+
+    @line_in_attributes.setter
+    def line_in_attributes(self, attributes):
+        """Set the line-in source name and icon together."""
+        name, icon = attributes
+        self.audioIn.SetAudioInputAttributes(
+            [("DesiredName", name), ("DesiredIcon", icon)]
+        )
+
+    def get_autoplay_room_uuid(self, source):
+        """Get the autoplay target room UUID, or an empty string if disabled.
+
+        Pass "Line" for line-in or "TV" for television audio. Some players
+        also support individual input identifiers such as "RCA", "LINEIN0"
+        and "LINEIN1". The source must be supported by the player.
+        """
+        response = self.deviceProperties.GetAutoplayRoomUUID([("Source", source)])
+        return response["RoomUUID"]
+
+    def set_autoplay_room_uuid(self, source, room_uuid):
+        """Set the autoplay target room UUID, or use "" to disable autoplay."""
+        self.deviceProperties.SetAutoplayRoomUUID(
+            [("RoomUUID", room_uuid), ("Source", source)]
+        )
+
+    def get_autoplay_linked_zones(self, source):
+        """Return whether autoplay includes rooms grouped with the target room."""
+        response = self.deviceProperties.GetAutoplayLinkedZones([("Source", source)])
+        return bool(int(response["IncludeLinkedZones"]))
+
+    def set_autoplay_linked_zones(self, source, enabled):
+        """Set whether autoplay includes rooms grouped with the target room."""
+        self.deviceProperties.SetAutoplayLinkedZones(
+            [("IncludeLinkedZones", int(enabled)), ("Source", source)]
+        )
+
+    def get_autoplay_volume(self, source):
+        """Get the configured autoplay volume (0 to 100)."""
+        response = self.deviceProperties.GetAutoplayVolume([("Source", source)])
+        return int(response["CurrentVolume"])
+
+    def set_autoplay_volume(self, source, volume):
+        """Set the autoplay volume (0 to 100)."""
+        volume = max(0, min(int(volume), 100))
+        self.deviceProperties.SetAutoplayVolume(
+            [("Volume", volume), ("Source", source)]
+        )
+
+    def get_use_autoplay_volume(self, source):
+        """Return whether autoplay uses its configured volume."""
+        response = self.deviceProperties.GetUseAutoplayVolume([("Source", source)])
+        return bool(int(response["UseVolume"]))
+
+    def set_use_autoplay_volume(self, source, enabled):
+        """Set whether autoplay uses its configured volume."""
+        self.deviceProperties.SetUseAutoplayVolume(
+            [("UseVolume", int(enabled)), ("Source", source)]
+        )
+
+    @property
     def is_playing_radio(self):
         """bool: Is the speaker playing radio?"""
         return self.music_source == MUSIC_SRC_RADIO
