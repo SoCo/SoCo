@@ -31,6 +31,7 @@ from copy import copy
 from functools import lru_cache
 import logging
 import textwrap
+from typing import List
 from urllib.parse import quote
 import warnings
 
@@ -532,6 +533,27 @@ class RepeatedTag:
         self.tag = tag
         self.first_alias = first_alias
 
+    def read_values(self, key, kwargs):
+        """Consume and validate constructor values for this repeated tag."""
+        first = kwargs.pop(self.first_alias, None) if self.first_alias else None
+        values = kwargs.pop(key, None)
+        if values is None:
+            values = [] if first is None else [first]
+        if not isinstance(values, (list, tuple)) or not all(
+            isinstance(value, str) for value in values
+        ):
+            raise TypeError(f"{key} must be a list or tuple of strings")
+        if first is not None and (not values or first != values[0]):
+            raise ValueError(f"{self.first_alias} must match the first {key} value")
+        return list(values)
+
+    def from_element(self, element):
+        """Read repeated values in document order."""
+        return [
+            really_unicode(child.text or "")
+            for child in element.findall(ns_tag(self.namespace, self.tag))
+        ]
+
 
 class DidlObject(metaclass=DidlMetaClass):
     """Abstract base class for all DIDL-Lite items.
@@ -639,19 +661,7 @@ class DidlObject(metaclass=DidlMetaClass):
         for key, field in self._translation.items():
             if not isinstance(field, RepeatedTag):
                 continue
-            first = kwargs.pop(field.first_alias, None) if field.first_alias else None
-            values = kwargs.pop(key, None)
-            if values is None:
-                values = [] if first is None else [first]
-            if not isinstance(values, (list, tuple)) or not all(
-                isinstance(value, str) for value in values
-            ):
-                raise TypeError(f"{key} must be a list or tuple of strings")
-            if first is not None and (not values or first != values[0]):
-                raise ValueError(
-                    f"{field.first_alias} must match the first {key} value"
-                )
-            setattr(self, key, list(values))
+            setattr(self, key, RepeatedTag.read_values(field, key, kwargs))
 
         for key, value in kwargs.items():
             # For each attribute, check to see if this class allows it
@@ -749,10 +759,7 @@ class DidlObject(metaclass=DidlMetaClass):
         content = {}
         for key, field in cls._translation.items():
             if isinstance(field, RepeatedTag):
-                content[key] = [
-                    really_unicode(child.text or "")
-                    for child in element.findall(ns_tag(field.namespace, field.tag))
-                ]
+                content[key] = RepeatedTag.from_element(field, element)
             else:
                 result = element.findtext(ns_tag(*field))
                 if result is not None:
@@ -1331,6 +1338,8 @@ class DidlPlaylistContainer(DidlContainer):
             "rights": ("dc", "rights"),
         }
     )
+
+    album_art_uris: List[str]
 
     @property
     def album_art_uri(self):
