@@ -45,3 +45,34 @@ def test_web_file_title(moco, title, expected, duration):
     track = moco.get_current_track_info()
     assert track["title"] == expected
     assert track["artist"] == "Froberger"
+
+
+@pytest.mark.parametrize("art_uri", ["/getaa?s=1", ""])
+@pytest.mark.parametrize(
+    "stream_content",
+    ["", "Artist - Song", "TYPE=SNG|TITLE Song|ARTIST Artist|ALBUM Album"],
+)
+def test_radio_album_art(moco, stream_content, art_uri):
+    """Album art is returned with and without an artist in streamContent.
+
+    An empty albumArtURI element gives no album art.
+    """
+    moco.avTransport.GetPositionInfo.return_value = {
+        "Track": "1",
+        "TrackDuration": "0:00:00",
+        "RelTime": "0:00:06",
+        "TrackURI": "x-sonosapi-stream:s1",
+        "TrackMetaData": (
+            '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" '
+            'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+            'xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" '
+            'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
+            '<item id="-1" parentID="-1" restricted="true">'
+            "<dc:title>s1</dc:title><upnp:class>object.item</upnp:class>"
+            f"<r:streamContent>{stream_content}</r:streamContent>"
+            f"<upnp:albumArtURI>{art_uri}</upnp:albumArtURI></item></DIDL-Lite>"
+        ),
+    }
+    track = moco.get_current_track_info()
+    expected = f"http://{moco.ip_address}:1400{art_uri}" if art_uri else ""
+    assert track["album_art"] == expected
