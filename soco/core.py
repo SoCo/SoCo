@@ -32,6 +32,7 @@ from .data_structures import (
 )
 from .data_structures_entry import from_didl_string
 from .exceptions import (
+    DIDLMetadataError,
     SoCoSlaveException,
     SoCoUPnPException,
     NotSupportedException,
@@ -2320,23 +2321,37 @@ class SoCo(_SocoSingletonBase):
 
         Returns:
             dict: A dictionary containing information about the currently
-            playing media: uri, channel.
+            playing media: uri, channel, channel_art (an absolute artwork
+            URI, for example a radio station logo).
 
         If we're unable to return data for a field, we'll return an empty
         string.
         """
         response = self.avTransport.GetMediaInfo([("InstanceID", 0)])
-        media = {"uri": "", "channel": ""}
+        media = {"uri": "", "channel": "", "channel_art": ""}
 
         media["uri"] = response["CurrentURI"]
 
         metadata = response.get("CurrentURIMetaData")
-        if metadata:
-            metadata = XML.fromstring(really_utf8(metadata))
-            md_title = metadata.findtext(".//{http://purl.org/dc/elements/1.1/}title")
+        if metadata not in ("", "NOT_IMPLEMENTED", None):
+            try:
+                items = from_didl_string(metadata)
+            except DIDLMetadataError:
+                # Other controllers may set metadata that is not valid DIDL,
+                # e.g. with no upnp:class. Fall back to just the title.
+                items = None
+                md_title = XML.fromstring(really_utf8(metadata)).findtext(
+                    ".//{http://purl.org/dc/elements/1.1/}title"
+                )
+                media["channel"] = md_title or ""
+            if items:
+                item = items[0]
+                media["channel"] = item.title or ""
 
-            if md_title:
-                media["channel"] = md_title
+                if artwork := getattr(item, "album_art_uri", None):
+                    media["channel_art"] = self.music_library.build_album_art_full_uri(
+                        artwork
+                    )
 
         return media
 
