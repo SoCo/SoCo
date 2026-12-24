@@ -1174,8 +1174,6 @@ class DidlContainer(DidlObject):
     # the DIDL Lite class for this object.
     item_class = "object.container"
     tag = "container"
-    # We do not implement createClass or searchClass. Not used by Sonos??
-    # TODO: handle the 'childCount' element.
 
 
 class DidlAlbum(DidlContainer):
@@ -1267,9 +1265,7 @@ class DidlPerson(DidlContainer):
 class DidlComposer(DidlPerson):
     """Class that represents a music library composer."""
 
-    # Not in the DIDL-Lite spec. Sonos specific??
-
-    # the DIDL Lite class for this object.
+    # Sonos-specific class.
     item_class = "object.container.person.composer"
 
 
@@ -1291,9 +1287,7 @@ class DidlMusicArtist(DidlPerson):
 class DidlAlbumList(DidlContainer):
     """Class that represents a music library album list."""
 
-    # This does not appear (that I can find) in the DIDL-Lite specs.
-    # Presumably Sonos specific
-    # the DIDL Lite class for this object.
+    # Sonos-specific class.
     item_class = "object.container.albumlist"
 
 
@@ -1344,8 +1338,7 @@ class DidlSameArtist(DidlPlaylistContainer):
     This type is returned by browsing an artist or a composer
     """
 
-    # Not in the DIDL-Lite spec. Sonos specific?
-    # the DIDL Lite class for this object.
+    # Sonos-specific class.
     item_class = "object.container.playlistContainer.sameArtist"
 
 
