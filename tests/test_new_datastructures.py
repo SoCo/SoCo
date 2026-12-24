@@ -646,19 +646,28 @@ def test_parsed_didl_objects_are_independent():
         '<res protocolInfo="http-get:*:audio/mpeg:*">http://example.com/track.mp3</res>'
         "</item></DIDL-Lite>"
     )
-    data_structures._parse_didl_string.cache_clear()
+    from soco.data_structures_entry import from_didl_string
+
+    from_didl_string.cache_clear()
     first = data_structures.from_didl_string(xml)
     first[0].title = "Changed title"
     first[0].album_art_uri = "/getaa?u=changed"
     first[0].resources[0].uri = "http://example.com/changed.mp3"
 
     second = data_structures.from_didl_string(xml)
-    assert data_structures._parse_didl_string.cache_info().hits == 1
+    cache_info = from_didl_string.cache_info()
+    assert cache_info.hits == 1
+    assert cache_info.misses == 1
+    assert cache_info.currsize == 1
+    assert data_structures.from_didl_string.cache_info() == cache_info
     assert second[0].title == "Original title"
     assert second[0].album_art_uri == "/getaa?u=original"
     assert second[0].resources[0].uri == "http://example.com/track.mp3"
     first.clear()
     assert len(data_structures.from_didl_string(xml)) == 1
+    data_structures.from_didl_string.cache_clear()
+    cache_info = from_didl_string.cache_info()
+    assert cache_info.hits == cache_info.misses == cache_info.currsize == 0
 
 
 def test_playlist_multiple_artwork():
