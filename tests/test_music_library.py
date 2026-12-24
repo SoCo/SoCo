@@ -372,17 +372,17 @@ def test_playlist_cover_url(moco):
             '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" '
             'xmlns:dc="http://purl.org/dc/elements/1.1/" '
             'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
-            '<item id="SQ:1" parentID="SQ:" restricted="false">'
+            '<container id="SQ:1" parentID="SQ:" restricted="false">'
             "<dc:title>Playlist</dc:title>"
             "<upnp:class>object.container.playlistContainer</upnp:class>"
             "<upnp:albumArtURI>/getaa?u=1</upnp:albumArtURI>"
             "<upnp:albumArtURI>/getaa?u=2</upnp:albumArtURI>"
             "<upnp:albumArtURI>/getaa?u=3</upnp:albumArtURI>"
             "<upnp:albumArtURI>/getaa?u=4</upnp:albumArtURI>"
-            '</item><item id="SQ:2" parentID="SQ:" restricted="false">'
+            '</container><container id="SQ:2" parentID="SQ:" restricted="false">'
             "<dc:title>Empty playlist</dc:title>"
             "<upnp:class>object.container.playlistContainer</upnp:class>"
-            "</item></DIDL-Lite>"
+            "</container></DIDL-Lite>"
         ),
     }
     playlist, empty = moco.music_library.get_music_library_information(

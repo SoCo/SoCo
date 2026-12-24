@@ -2175,18 +2175,31 @@ class SoCo(_SocoSingletonBase):
         )
 
     def get_autoplay_linked_zones(self, source):
-        """Return whether autoplay includes rooms grouped with the target room."""
+        """Return whether autoplay includes rooms grouped with the target room.
+
+        When enabled, autoplay plays through the target's existing group.
+        When disabled, autoplay can separate the target from its current
+        group so that only that room plays.
+        """
         response = self.deviceProperties.GetAutoplayLinkedZones([("Source", source)])
         return bool(int(response["IncludeLinkedZones"]))
 
     def set_autoplay_linked_zones(self, source, enabled):
-        """Set whether autoplay includes rooms grouped with the target room."""
+        """Set whether autoplay includes rooms grouped with the target room.
+
+        This changes the behavior when the input next triggers autoplay;
+        it does not immediately change room grouping.
+        """
         self.deviceProperties.SetAutoplayLinkedZones(
             [("IncludeLinkedZones", int(enabled)), ("Source", source)]
         )
 
     def get_autoplay_volume(self, source):
-        """Get the configured autoplay volume (0 to 100)."""
+        """Get the configured autoplay volume (0 to 100).
+
+        When this volume is enabled and linked rooms are included, autoplay
+        applies it to each room in the group.
+        """
         response = self.deviceProperties.GetAutoplayVolume([("Source", source)])
         return int(response["CurrentVolume"])
 
