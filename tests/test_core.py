@@ -4,7 +4,12 @@ import requests_mock
 
 from conftest import IP_ADDR
 from soco import SoCo
-from soco.core import ARC_ULTRA_PRODUCT_NAME, BEAM_ULTRA_PRODUCT_NAME
+from soco.core import (
+    ARC_ULTRA_PRODUCT_NAME,
+    AUDIO_INPUT_FORMATS,
+    BEAM_ULTRA_PRODUCT_NAME,
+    _decode_audio_input_format,
+)
 from soco.data_structures import (
     DidlMusicTrack,
     DidlPlaylistContainer,
@@ -1730,6 +1735,74 @@ class TestRenderingControl:
         moco._is_soundbar = False
         assert moco.soundbar_audio_input_format_code is None
         assert moco.soundbar_audio_input_format is None
+
+    @pytest.mark.parametrize(
+        "code, expected",
+        [
+            (0, "No input connected"),
+            (2, "Stereo"),
+            (7, "Dolby 2.0"),
+            (18, "Dolby 5.1"),
+            (21, "No input"),
+            (22, "No audio"),
+            (59, "Dolby Atmos (DD+)"),
+            (61, "Dolby Atmos (TrueHD)"),
+            (63, "Dolby Atmos (MAT 2.0)"),
+            (33554434, "PCM 2.0"),
+            (33554454, "PCM 2.0 no audio"),
+            (33554488, "Dolby 2.0"),
+            (33554490, "Dolby Digital Plus 2.0"),
+            (33554492, "Dolby TrueHD 2.0"),
+            (33554494, "Dolby Multichannel PCM 2.0"),
+            (84934658, "Multichannel PCM 5.1"),
+            (84934713, "Dolby 5.1"),
+            (84934714, "Dolby Digital Plus 5.1"),
+            (84934716, "Dolby TrueHD 5.1"),
+            (84934718, "Dolby Multichannel PCM 5.1"),
+            (84934721, "DTS 5.1"),
+            (118489090, "Multichannel PCM 7.1"),
+            (118489146, "Dolby Digital Plus 7.1"),
+            (118489148, "Dolby TrueHD 7.1"),
+            # Reported by Home Assistant issue #61580, missing from the old map.
+            (84934678, "Multichannel PCM 5.1 no audio"),
+            (0x07100016, "Multichannel PCM 7.1 no audio"),
+            # Native codec and channel fields from the firmware decoder.
+            (0x07100041, "DTS 7.1"),
+            (0x0512003B, "Dolby Atmos (DD+) 5.1.2"),
+            (0x0714003D, "Dolby Atmos (TrueHD) 7.1.4"),
+            (0x02000040, "MPEG AAC 2.0"),
+            (0x04000002, "Multichannel PCM 4.0"),
+            (0x0510003F, "Dolby Atmos (MAT) 5.1"),
+            (0x05100001, "Unsupported"),
+            (0x05100015, "No input"),
+            (0x05100014, "No audio"),
+            (0x05100007, "Unknown audio input format: 84934663"),
+            (12345, "Unknown audio input format: 12345"),
+        ],
+    )
+    def test_audio_input_format_decoding(self, moco, code, expected):
+        moco._is_soundbar = True
+        moco.deviceProperties.GetZoneInfo.return_value = {"HTAudioIn": str(code)}
+        assert moco.soundbar_audio_input_format == expected
+        moco.deviceProperties.GetZoneInfo.assert_called_once_with()
+
+    @pytest.mark.parametrize(
+        "code",
+        [code for code in AUDIO_INPUT_FORMATS if code > 0xFFFF],
+    )
+    def test_audio_input_format_decoder_matches_table(self, code):
+        """The decoder gives the table's label for every packed code."""
+        with mock.patch.dict(AUDIO_INPUT_FORMATS, clear=True):
+            decoded = _decode_audio_input_format(code)
+        assert decoded == AUDIO_INPUT_FORMATS[code]
+
+    @pytest.mark.parametrize("code, logged", [(12345, True), (84934678, False)])
+    def test_audio_input_format_logging(self, moco, caplog, code, logged):
+        moco._is_soundbar = True
+        moco.deviceProperties.GetZoneInfo.return_value = {"HTAudioIn": str(code)}
+        with caplog.at_level("DEBUG", logger="soco.core"):
+            audio_format = moco.soundbar_audio_input_format
+        assert (audio_format in caplog.messages) is logged
 
     def test_soco_audio_delay(self, moco):
         moco._is_soundbar = False
