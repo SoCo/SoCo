@@ -9,6 +9,7 @@ import pytest
 from soco.data_structures import DidlMusicTrack
 from soco.exceptions import SoCoFault
 from soco.event_data import (
+    LastChangedPlayState,
     UpdateVersion,
     VanishedDevice,
     parse_battery_event,
@@ -128,6 +129,11 @@ def test_content_directory():
     assert event.container_update_i_ds == "FV:2,1,SQ:,34"
 
 
+def test_duplicate_container_update_ids_are_invalid():
+    with pytest.raises(ValueError):
+        parse_container_update_ids("FV:2,1,FV:2,2")
+
+
 def test_no_silent_partial_container_decode():
     event = parsed_event(
         "ContentDirectory",
@@ -229,6 +235,50 @@ def test_metadata_view_preserves_raw_and_faults():
     assert track.title == "Test track"
 
 
+def test_native_device_properties_compounds():
+    event = parsed_event(
+        "DeviceProperties",
+        LastChangedPlayState="PLAYING,,MEMBER,",
+        SettingsReplicationState="RINCON_A1400,14,RINCON_B1400,0,RINCON_A1400,130",
+        AvailableRoomCalibration="opaque calibration ID",
+        RoomCalibrationState="4",
+        AvailableHeadphoneSessions="0",
+    )
+    assert event.parsed == {
+        "last_changed_play_state": LastChangedPlayState("PLAYING", False, True, False),
+        "settings_replication_state": (
+            UpdateVersion("RINCON_A1400", 14),
+            UpdateVersion("RINCON_B1400", 0),
+            UpdateVersion("RINCON_A1400", 130),
+        ),
+        "available_room_calibration": "opaque calibration ID",
+        "room_calibration_state": 4,
+        "available_headphone_sessions": 0,
+    }
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (
+            "STOPPED,UNPLAYABLE,,NO-CONTENT",
+            LastChangedPlayState("STOPPED", True, False, True),
+        ),
+        ("PLAYING,FUTURE,MEMBER,", LastChangedPlayState("PLAYING", None, True, False)),
+        ("STOPPED,,,", LastChangedPlayState("STOPPED", False, False, False)),
+    ],
+)
+def test_native_last_changed_play_state_flags(value, expected):
+    event = parsed_event("DeviceProperties", LastChangedPlayState=value)
+    assert event.parsed["last_changed_play_state"] == expected
+
+
+def test_malformed_last_changed_play_state_remains_raw():
+    event = parsed_event("DeviceProperties", LastChangedPlayState="PLAYING,MEMBER")
+    assert event.parsed == {}
+    assert event.last_changed_play_state == "PLAYING,MEMBER"
+
+
 def test_channel_map_preserves_duplicate_channels():
     event = parsed_event(
         "DeviceProperties",
@@ -253,6 +303,7 @@ def test_rendering_control_last_change():
             '<InstanceID val="0"><Volume channel="LF" val="80"/>'
             '<Mute channel="Master" val="0"/><Mute channel="RF" val="UNKNOWN"/>'
             '<Bass val="-3"/><DialogLevel val="4"/><SubGain val="0"/>'
+            '<HeightChannelLevel val="-2"/><SubPolarity val="0"/>'
             '<SonarCalibrationAvailable val="1"/><SubEnabled val="0"/>'
             "</InstanceID></Event>"
         ),
@@ -263,9 +314,12 @@ def test_rendering_control_last_change():
         "bass": -3,
         "dialog_level": 4,
         "sub_gain": 0,
+        "height_channel_level": -2,
+        "sub_polarity": 0,
         "sonar_calibration_available": True,
         "sub_enabled": False,
     }
+    assert type(event.parsed["sub_polarity"]) is int
     assert event.variables["volume"] == {"LF": "80"}
     assert event.variables["mute"]["RF"] == "UNKNOWN"
     event.parsed["volume"]["LF"] = 0
@@ -302,6 +356,42 @@ def test_av_transport_last_change():
         "current_track_uri": "x-rincon:RINCON_FIRST1400",
         "coordinator_uid": "RINCON_FIRST1400",
     }
+
+
+def test_additional_services():
+    event = parsed_event(
+        "ConnectionManager",
+        CurrentConnectionIDs="0,2",
+        SinkProtocolInfo="",
+        SourceProtocolInfo="http-get:*:audio/mpeg:*,http-get:*:audio/flac:*",
+    )
+    assert event.parsed == {
+        "current_connection_ids": (0, 2),
+        "sink_protocol_info": (),
+        "source_protocol_info": ("http-get:*:audio/mpeg:*", "http-get:*:audio/flac:*"),
+    }
+    event = parsed_event(
+        "GroupManagement",
+        GroupCoordinatorIsLocal="1",
+        ResetVolumeAfter="0",
+        LocalGroupUUID="opaque",
+        VirtualLineInGroupID="group",
+    )
+    assert event.parsed == {
+        "group_coordinator_is_local": True,
+        "reset_volume_after": False,
+        "local_group_uuid": "opaque",
+        "virtual_line_in_group_id": "group",
+    }
+    event = parsed_event(
+        "SystemProperties",
+        UpdateID="3",
+        UpdateIDX="4",
+        VoiceUpdateID="5",
+        CustomerID="private",
+        ThirdPartyHash="private",
+    )
+    assert event.parsed == {"update_id": 3, "update_idx": 4, "voice_update_id": 5}
 
 
 def test_empty_vs_absent_lists_and_unknown_service():

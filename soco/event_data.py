@@ -9,9 +9,9 @@ from .xml import XML
 
 
 class UpdateVersion(NamedTuple):
-    """A native update counter and its originating player, when supplied."""
+    """A native update counter and its origin identifier, when supplied."""
 
-    uid: Optional[str]
+    origin_id: Optional[str]
     update_id: int
 
 
@@ -30,6 +30,18 @@ class VanishedDevice(NamedTuple):
     sw_gen: Optional[int] = None
 
 
+class LastChangedPlayState(NamedTuple):
+    """Playback state and the three independent native state flags.
+
+    A flag is None when the event contains an unrecognized token.
+    """
+
+    state: str
+    unplayable: Optional[bool]
+    member: Optional[bool]
+    no_content: Optional[bool]
+
+
 def _csv(value):
     """Decode a UPnP comma list with backslash-escaped commas and backslashes."""
     if not value:
@@ -41,6 +53,10 @@ def _csv(value):
 
 def _tokens(value):
     return tuple(token.strip() for token in _csv(value))
+
+
+def _integer_list(value):
+    return tuple(map(int, _csv(value)))
 
 
 def _boolean(value):
@@ -98,26 +114,65 @@ def _metadata(value):
 def _update_version(value):
     if not isinstance(value, str):
         raise ValueError("Expected an update version string")
-    uid, separator, update_id = value.rpartition(",")
-    return UpdateVersion(uid if separator else None, int(update_id))
+    origin, separator, update_id = value.partition(",")
+    if not separator:
+        return UpdateVersion(None, int(origin))
+    return UpdateVersion(origin, int(update_id))
 
 
 def parse_update_version(value):
-    """Decode a native colon-separated player UID and update counter."""
+    """Decode a native colon-separated origin identifier and update counter."""
     if not isinstance(value, str):
-        raise ValueError("Expected an alarm version string")
-    uid, update_id = value.split(":")
-    if not uid:
-        raise ValueError("Missing player UID")
-    return UpdateVersion(uid, int(update_id))
+        raise ValueError("Expected an update version string")
+    origin, update_id = value.split(":")
+    if not origin:
+        raise ValueError("Missing update version origin")
+    return UpdateVersion(origin, int(update_id))
+
+
+def _id_counter_pairs(value):
+    """Decode the player's literal comma-separated identifier/counter pairs."""
+    fields = value.split(",") if value else ()
+    if len(fields) % 2:
+        raise ValueError("Unpaired update counter")
+    return tuple(
+        (fields[index], int(fields[index + 1])) for index in range(0, len(fields), 2)
+    )
 
 
 def parse_container_update_ids(value):
     """Decode an event's container-ID and update-counter pairs."""
-    fields = value.split(",") if value else ()
-    if len(fields) % 2:
-        raise ValueError("Unpaired container update ID")
-    return {fields[index]: int(fields[index + 1]) for index in range(0, len(fields), 2)}
+    pairs = _id_counter_pairs(value)
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate container update ID")
+    return result
+
+
+def _settings_replication_state(value):
+    # The vector's positions identify settings. The same origin can occur
+    # multiple times, so retain the order and duplicates.
+    return tuple(UpdateVersion(*pair) for pair in _id_counter_pairs(value))
+
+
+def _state_flag(value, expected):
+    if value == expected:
+        return True
+    if not value:
+        return False
+    return None
+
+
+def _last_changed_play_state(value):
+    if not value:
+        return None
+    state, unplayable, member, no_content = _csv(value)
+    return LastChangedPlayState(
+        state,
+        _state_flag(unplayable, "UNPLAYABLE"),
+        _state_flag(member, "MEMBER"),
+        _state_flag(no_content, "NO-CONTENT"),
+    )
 
 
 def _channel_map(value):
@@ -179,8 +234,8 @@ _MORE_INFO_FIELDS = {
 def parse_more_info(value):
     """Decode DeviceProperties MoreInfo using its native escaped list format.
 
-    Known battery numbers are integers; other values are strings. Unknown keys
-    retain their original names and values.
+    Known battery numbers are integers; other values are strings. Unknown
+    nonempty keys retain their original names and values.
     """
     result = {}
     for entry in _csv(value):
@@ -210,7 +265,10 @@ def _battery_info(more_info):
 def parse_battery_event(value):
     """Extract Level and coarse PowerSource from a MoreInfo event.
 
-    The event does not distinguish a charging ring from USB power.
+    For compatibility with existing battery-event handling, CHARGING and
+    NOT_CHARGING map to coarse EXTERNAL and BATTERY respectively. This is an
+    interpretation of charge state, not a direct reading of the power supply;
+    the original charging state remains available in the decoded MoreInfo.
     """
     return _battery_info(parse_more_info(value))
 
@@ -248,12 +306,19 @@ _EVENT_PARSERS = {
                 "voice_config_state",
                 "wireless_mode",
                 "orientation",
+                # 0 UNDEFINED, 1 ENABLED_AVAILABLE, 2 ENABLED_UNAVAILABLE,
+                # 3 DISABLED_AVAILABLE, 4 DISABLED_UNAVAILABLE; other INVALID.
                 "room_calibration_state",
+                "available_headphone_sessions",
             ),
             int,
         ),
         **dict.fromkeys(("zone_name", "icon", "configuration", "config_mode"), _text),
         "more_info": parse_more_info,
+        "last_changed_play_state": _last_changed_play_state,
+        "settings_replication_state": _settings_replication_state,
+        "available_room_calibration": _text,
+        "active_zone_id": _text,
         "channel_map_set": _channel_map,
         "ht_sat_chan_map_set": _channel_map,
     },
@@ -311,6 +376,8 @@ _EVENT_PARSERS = {
                 "sub_crossover",
                 "sub_gain",
                 "surround_level",
+                "height_channel_level",
+                "sub_polarity",
             ),
             int,
         ),
@@ -405,6 +472,22 @@ _EVENT_PARSERS = {
         ),
     },
     "Queue": {"curated": _boolean, "update_id": int},
+    "ConnectionManager": {
+        "current_connection_i_ds": _integer_list,
+        "sink_protocol_info": _csv,
+        "source_protocol_info": _csv,
+    },
+    "GroupManagement": {
+        "group_coordinator_is_local": _boolean,
+        "reset_volume_after": _boolean,
+        "local_group_uuid": _text,
+        "virtual_line_in_group_id": _text,
+    },
+    "SystemProperties": {
+        "update_id": int,
+        "update_idx": int,
+        "voice_update_id": int,
+    },
     "GroupRenderingControl": {
         "group_volume": int,
         "group_mute": _boolean,
@@ -426,6 +509,7 @@ _EVENT_PARSERS = {
 
 _FIELD_NAMES = {
     "container_update_i_ds": "container_update_ids",
+    "current_connection_i_ds": "current_connection_ids",
     "zone_player_uui_ds_in_group": "zone_player_uuids_in_group",
     "zone_group_state": "vanished_devices",
 }
@@ -437,7 +521,8 @@ def parse_event_data(service_type, variables):
     The input is the legacy variables dict returned by parse_event_xml.
     Missing or invalid fields are omitted. Explicit empty lists and zero/false
     values are retained; durations and time positions are expressed in seconds.
-    Unknown fields remain available in the original variables.
+    Unknown fields remain available in the original variables. The derived
+    battery_info reflects charge state, not an exact power supply reading.
     """
     result = {}
     for name, parser in _EVENT_PARSERS.get(service_type, {}).items():
