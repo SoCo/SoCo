@@ -560,6 +560,9 @@ class DidlObject(metaclass=DidlMetaClass):
         "write_status": ("upnp", "writeStatus"),
     }
 
+    # List-valued metadata fields and their legacy first-value names.
+    _repeated_fields = {}
+
     def __init__(
         self,
         title,
@@ -629,18 +632,21 @@ class DidlObject(metaclass=DidlMetaClass):
         # only seems to use one, so we won't bother with a list
         self.desc = desc
 
+        allowed_keys = (*self._translation, *self._repeated_fields.values())
         for key, value in kwargs.items():
             # For each attribute, check to see if this class allows it
-            if key not in self._translation:
+            if key not in allowed_keys:
                 raise ValueError(
                     "The key '{}' is not allowed as an argument. Only "
                     "these keys are allowed: parent_id, item_id, title, "
                     "restricted, resources, desc"
-                    " {}".format(key, ", ".join(self._translation.keys()))
+                    " {}".format(key, ", ".join(allowed_keys))
                 )
             # It is an allowed attribute. Set it as an attribute on self, so
             # that it can be accessed as Classname.attribute in the normal
             # way.
+            if key in self._repeated_fields and value is not None:
+                value = list(value)
             setattr(self, key, value)
 
     @classmethod
@@ -724,6 +730,11 @@ class DidlObject(metaclass=DidlMetaClass):
         # the content dict
         content = {}
         for key, value in cls._translation.items():
+            if key in cls._repeated_fields:
+                elements = element.findall(ns_tag(*value))
+                if elements:
+                    content[key] = [really_unicode(elt.text or "") for elt in elements]
+                continue
             result = element.findtext(ns_tag(*value))
             if result is not None:
                 # We store info as unicode internally.
@@ -832,7 +843,14 @@ class DidlObject(metaclass=DidlMetaClass):
         # to the content dict
         for key in self._translation:
             if hasattr(self, key):
-                content[key] = getattr(self, key)
+                attribute = getattr(self, key)
+                if key in self._repeated_fields:
+                    alias = self._repeated_fields[key]
+                    content[alias] = getattr(self, alias)
+                    if attribute is not None:
+                        content[key] = list(attribute)
+                else:
+                    content[key] = attribute
         # also add parent_id, item_id, restricted, title and resources because
         # they are not listed in _translation
         content["parent_id"] = self.parent_id
@@ -887,12 +905,14 @@ class DidlObject(metaclass=DidlMetaClass):
         # to None are left out, rather than written as the text "None".
         for key, value in self._translation.items():
             attribute = getattr(self, key, None)
-            if attribute is not None:
-                # Some attributes have a namespace of '', which means they
-                # are in the default namespace. We need to handle those
-                # carefully
-                tag = "%s:%s" % value if value[0] else "%s" % value[1]
-                XML.SubElement(elt, tag).text = "%s" % attribute
+            values = (attribute or []) if key in self._repeated_fields else [attribute]
+            for item in values:
+                if item is not None:
+                    # Some attributes have a namespace of '', which means they
+                    # are in the default namespace. We need to handle those
+                    # carefully
+                    tag = "%s:%s" % value if value[0] else "%s" % value[1]
+                    XML.SubElement(elt, tag).text = "%s" % item
         # Now add in the item class
         XML.SubElement(elt, "upnp:class").text = self.item_class
 
@@ -1293,7 +1313,7 @@ class DidlPlaylistContainer(DidlContainer):
     _translation.update(
         {
             "artist": ("upnp", "artist"),
-            "album_art_uri": ("upnp", "albumArtURI"),
+            "album_art_uris": ("upnp", "albumArtURI"),
             "genre": ("upnp", "genre"),
             "long_description": ("upnp", "longDescription"),
             "producer": ("dc", "producer"),
@@ -1304,6 +1324,18 @@ class DidlPlaylistContainer(DidlContainer):
             "rights": ("dc", "rights"),
         }
     )
+
+    _repeated_fields = {"album_art_uris": "album_art_uri"}
+
+    @property
+    def album_art_uri(self):
+        """The first artwork URI."""
+        return self.album_art_uris[0] if self.album_art_uris else None
+
+    @album_art_uri.setter
+    def album_art_uri(self, value):
+        remaining = (getattr(self, "album_art_uris", None) or [])[1:]
+        self.album_art_uris = None if value is None else [value, *remaining]
 
 
 class DidlSameArtist(DidlPlaylistContainer):

@@ -363,7 +363,7 @@ class TestMusicLibrary:
 
 def test_playlist_cover_url(moco):
     # Sonos Browse(SQ:) may supply multiple albumArtURI elements per playlist.
-    # Expose the first using the same artwork field as other DIDL items.
+    # Expose all artwork without changing the first URI used by existing callers.
     moco.contentDirectory.Browse.return_value = {
         "NumberReturned": "2",
         "TotalMatches": "2",
@@ -389,12 +389,18 @@ def test_playlist_cover_url(moco):
         "sonos_playlists"
     )
     assert playlist.album_art_uri == "/getaa?u=1"
+    assert playlist.album_art_uris == [f"/getaa?u={i}" for i in range(1, 5)]
     assert not getattr(empty, "album_art_uri", None)
 
     playlist, empty = moco.music_library.get_music_library_information(
         "sonos_playlists", full_album_art_uri=True
     )
     assert playlist.album_art_uri == moco.base_url + "/getaa?u=1"
+    assert playlist.album_art_uris == [
+        moco.base_url + f"/getaa?u={i}" for i in range(1, 5)
+    ]
+    relative = moco.music_library.get_music_library_information("sonos_playlists")[0]
+    assert relative.album_art_uris == [f"/getaa?u={i}" for i in range(1, 5)]
     assert not getattr(empty, "album_art_uri", None)
 
 
