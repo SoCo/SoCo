@@ -6,7 +6,7 @@ For access to third party music streaming services, see the
 
 import logging
 
-from urllib.parse import quote as quote_url
+from urllib.parse import quote as quote_url, urlsplit
 
 import xmltodict
 
@@ -17,6 +17,21 @@ from .exceptions import SoCoUPnPException
 from .utils import url_escape_path, really_unicode, camel_to_underscore
 
 _LOG = logging.getLogger(__name__)
+
+# URI schemes for which Sonos uses its music service artwork resolver.
+_SERVICE_ARTWORK_URI_PREFIXES = (
+    "x-sonos-http:",
+    "x-sonosprog-http:",
+    "x-sonos-mms:",
+    "x-sonosprog-mms:",
+    "x-sonosapi-stream:",
+    "x-sonosapi-hls:",
+    "x-sonosapi-hls-static:",
+    "x-sonosapi-radio:",
+    "x-sonosapi-rtrecent:",
+    "x-sonos-spotify:",
+    "x-sonosprog-spotify:",
+)
 
 
 class MusicLibrary:
@@ -64,6 +79,31 @@ class MusicLibrary:
         if not url.startswith(("http:", "https:")):
             url = self.soco.base_url + url
         return url
+
+    def build_track_album_art_uri(self, track_uri):
+        """Build the speaker's artwork URL for a track's playback URI.
+
+        Prefer an artwork URI supplied in the track metadata when available.
+
+        Args:
+            track_uri (str): The track's playback URI.
+
+        Returns:
+            str or None: An absolute artwork URI, or None for an unsupported
+            Windows Media Player URI. Artwork availability is not checked.
+        """
+        uri = urlsplit(track_uri)
+        mode = ""
+        if uri.netloc.endswith(".x-udn"):
+            if uri.scheme != "http" or not uri.path.startswith("/WMPNSSv"):
+                return None
+            mode = "m=1&"
+            track_uri += "?albumArt=true"
+        elif track_uri.startswith(_SERVICE_ARTWORK_URI_PREFIXES):
+            mode = "s=1&"
+        return self.build_album_art_full_uri(
+            f"/getaa?{mode}u={quote_url(track_uri, safe='')}"
+        )
 
     def _update_album_art_to_full_uri(self, item):
         """Update an item's Album Art URI to be an absolute URI.
