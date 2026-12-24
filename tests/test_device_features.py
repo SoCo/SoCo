@@ -271,7 +271,7 @@ def test_home_theater_fallback_refresh(moco, requests_mock):
     [
         ("0x100000", None, True),
         ("0x100000", "SW", True),
-        ("0", "SW", False),
+        ("0", "SW", True),
         ("0", None, False),
         (None, "SW", True),
         ("invalid", "SW", True),
@@ -279,7 +279,7 @@ def test_home_theater_fallback_refresh(moco, requests_mock):
     ],
 )
 def test_is_subwoofer(moco, requests_mock, word, channel, is_subwoofer):
-    """Prefer the hardware Sub flag, using the legacy role only if unknown."""
+    """A player is a Sub if bonded as one or if it reports the hardware flag."""
     moco._uid = "RINCON_TEST1400"
     requests_mock.get(
         moco.base_url + "/xml/device_description.xml",
@@ -287,12 +287,10 @@ def test_is_subwoofer(moco, requests_mock, word, channel, is_subwoofer):
     )
     with mock.patch.object(
         type(moco), "channel", new_callable=mock.PropertyMock, return_value=channel
-    ) as role:
+    ):
         assert moco.is_subwoofer is is_subwoofer
-        if word in (None, "invalid"):
-            role.assert_called_once()
-        else:
-            role.assert_not_called()
+    # The device description isn't needed if the topology identifies the Sub.
+    assert requests_mock.call_count == (0 if channel == "SW" else 1)
 
 
 @pytest.mark.parametrize(
@@ -360,12 +358,20 @@ def test_sub_crossover(moco, requests_mock, model, word, supported):
         moco.renderingControl.GetEQ.assert_called_once_with(
             [("InstanceID", 0), ("EQType", "SubCrossover")]
         )
-        with pytest.raises(ValueError):
-            moco.sub_crossover = 49
-        moco.sub_crossover = 90
-        moco.renderingControl.SetEQ.assert_called_once_with(
-            [("InstanceID", 0), ("EQType", "SubCrossover"), ("DesiredValue", 90)]
-        )
+        for invalid in (-1, 1, 49, 111):
+            with pytest.raises(ValueError):
+                moco.sub_crossover = invalid
+        moco.renderingControl.SetEQ.assert_not_called()
+        # A Sub can report 0, so it must be possible to restore it.
+        for frequency in (0, 50, 90, 110):
+            moco.sub_crossover = frequency
+            moco.renderingControl.SetEQ.assert_called_with(
+                [
+                    ("InstanceID", 0),
+                    ("EQType", "SubCrossover"),
+                    ("DesiredValue", frequency),
+                ]
+            )
     else:
         moco.renderingControl.GetEQ.assert_not_called()
         with pytest.raises(NotSupportedException):

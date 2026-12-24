@@ -21,6 +21,7 @@ Submodules
    soco.config
    soco.core
    soco.data_structures
+   soco.device_features
    soco.discovery
    soco.events
    soco.exceptions

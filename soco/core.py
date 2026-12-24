@@ -560,8 +560,8 @@ class SoCo(_SocoSingletonBase):
     @property
     def is_subwoofer(self):
         """bool: Is this player a Sonos Sub?"""
-        feature = self.features["SUB"]
-        return self.channel == "SW" if feature is None else feature
+        # Check the topology first: it avoids fetching the device description.
+        return self.channel == "SW" or bool(self.features["SUB"])
 
     @property
     def has_subwoofer(self):
@@ -1289,7 +1289,8 @@ class SoCo(_SocoSingletonBase):
     def sub_crossover(self):
         """int: Reports the current subwoofer crossover frequency in Hz.
 
-        Only supported on players with tunable crossover.
+        Only supported on players with tunable crossover. A Sub can report
+        0, which is outside the usual 50-110 Hz range.
         """
         if not self.supports_sub_crossover:
             return None
@@ -1304,15 +1305,16 @@ class SoCo(_SocoSingletonBase):
         """Set the subwoofer crossover frequency on a supported player.
 
         :param frequency: Desired subwoofer crossover frequency in Hz
+            (50 to 110), or 0 to restore the value that a Sub can report
         :type frequency: int
         """
         if not self.supports_sub_crossover:
             message = "Subwoofer crossover not supported on this device."
             raise NotSupportedException(message)
 
-        if not 50 <= frequency <= 110:
+        if frequency != 0 and not 50 <= frequency <= 110:
             raise ValueError(
-                "Invalid value, must be integer between 50 and 110 inclusive"
+                "Invalid value, must be 0 or an integer between 50 and 110 inclusive"
             )
 
         self.renderingControl.SetEQ(
