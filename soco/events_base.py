@@ -258,9 +258,8 @@ class EventNotifyHandlerBase:
             set. If it has been and is callable, then the *callback*
             will be called with the `Event` object. Otherwise, the `Event`
             object will be sent to the event queue of the Subscription
-            object. The *callback* variable of the Subscription object is
-            intended for use only if :py:mod:`soco.events_twisted` is being
-            used, as calls to it are not threadsafe.
+            object. With the default threaded events module, the callback
+            must be thread-safe.
 
             This method calls the log_event method, which must be overridden
             in the class that inherits from this class.
@@ -619,8 +618,8 @@ class SubscriptionBase:
         """Send an `Event` to self.callback or self.events.
         If self.callback is set and is callable, it will be called with the
         `Event` as the only parameter. Otherwise the `Event` will be sent to
-        self.events. As self.callback is not threadsafe, it should be set
-        only if `soco.events_twisted.Subscription` is being used.
+        self.events. With the threaded events module, the callback must
+        be thread-safe.
 
         Args:
             event(Event): The `Event` to send to self.callback or

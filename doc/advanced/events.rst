@@ -85,9 +85,7 @@ Example: setting up
         # pick a device
         device = soco.discover().pop()
         # Subscribe to ZGT events
-        sub = device.zoneGroupTopology.subscribe().subscription
-        # print out the events as they arise
-        sub.callback = print_event
+        sub = device.zoneGroupTopology.subscribe(callback=print_event).subscription
 
         def before_shutdown():
             sub.unsubscribe()
