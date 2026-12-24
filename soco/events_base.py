@@ -19,6 +19,7 @@ from queue import Queue
 
 from . import config
 from .data_structures_entry import from_didl_string
+from .event_data import parse_event_data
 from .exceptions import DIDLMetadataError, SoCoException, SoCoFault, EventParseException
 from .utils import camel_to_underscore
 from .xml import XML
@@ -209,6 +210,16 @@ class Event:
         self.__dict__["timestamp"] = timestamp
         self.__dict__["service"] = service
         self.__dict__["variables"] = variables if variables is not None else {}
+
+    @property
+    def parsed(self):
+        """Known event variables decoded into native Python types.
+
+        The legacy variables remain unchanged. The parsed view performs no
+        network requests and returns a fresh dictionary on each access.
+        """
+        service_type = getattr(self.service, "service_type", self.service)
+        return parse_event_data(service_type, self.variables)
 
     def __getattr__(self, name):
         # "variables" is unset while an instance is being copied

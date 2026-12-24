@@ -12,6 +12,13 @@ soco.events_base module
     :member-order: bysource
     :members:
 
+soco.event_data module
+======================
+
+.. automodule:: soco.event_data
+    :member-order: bysource
+    :members:
+
 soco.events_twisted module
 ==========================
 

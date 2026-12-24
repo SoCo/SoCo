@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 
 from . import config, discovery
 from .core import _ArgsSingleton, _SocoSingletonBase, PLAY_MODES
+from .event_data import parse_update_version
 from .exceptions import SoCoException
 from .xml import XML
 
@@ -133,8 +134,7 @@ class Alarms(_SocoSingletonBase):
     @last_alarm_list_version.setter
     def last_alarm_list_version(self, alarm_list_version):
         """Store alarm list version and store UID/ID values."""
-        self.last_uid, last_id = alarm_list_version.split(":")
-        self.last_id = int(last_id)
+        self.last_uid, self.last_id = parse_update_version(alarm_list_version)
         self._last_alarm_list_version = alarm_list_version
 
     def __repr__(self):
@@ -205,7 +205,9 @@ class Alarms(_SocoSingletonBase):
         current_alarm_list_version = response["CurrentAlarmListVersion"]
 
         if self.last_alarm_list_version:
-            alarm_list_uid, alarm_list_id = current_alarm_list_version.split(":")
+            alarm_list_uid, alarm_list_id = parse_update_version(
+                current_alarm_list_version
+            )
             if self.last_uid != alarm_list_uid:
                 matching_zone = next(
                     (z for z in zone.all_zones if z.uid == alarm_list_uid), None
@@ -217,7 +219,7 @@ class Alarms(_SocoSingletonBase):
                         )
                     )
 
-            if int(alarm_list_id) <= self.last_id:
+            if alarm_list_id <= self.last_id:
                 # A speaker may have returned without the list changing
                 if self.alarms_skipped:
                     for known_zone in zone.all_zones:
