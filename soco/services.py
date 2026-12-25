@@ -800,11 +800,11 @@ class Service:
         scpd_body = requests.get(self.base_url + self.scpd_url, timeout=10).text
         tree = XML.fromstring(scpd_body.encode("utf-8"))
         # parse the state variables to get the relevant variable types
-        statevars = tree.findall(f"{ns}stateVariable")
+        statevars = tree.findall(f"{ns}serviceStateTable/{ns}stateVariable")
         for state in statevars:
             # We are only interested if 'sendEvents' is 'yes', i.e. this
             # is an eventable variable
-            if state.attrib["sendEvents"] == "yes":
+            if state.get("sendEvents", "yes") == "yes":
                 name = state.findtext(f"{ns}name")
                 vartype = state.findtext(f"{ns}dataType")
                 yield (name, vartype)
