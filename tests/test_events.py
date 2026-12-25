@@ -8,10 +8,16 @@ from urllib.error import URLError
 from xml.sax.saxutils import escape, quoteattr
 
 import pytest
+import requests
 
 from soco import config
 from soco.data_structures import DidlAudioBroadcast, DidlAudioLineIn
-from soco.events import STOP_LISTENING_TIMEOUT, EventListener, EventNotifyHandler
+from soco.events import (
+    STOP_LISTENING_TIMEOUT,
+    EventListener,
+    EventNotifyHandler,
+    Subscription,
+)
 from soco.events_base import (
     Event,
     get_listen_ip,
@@ -448,3 +454,67 @@ class TestEventListenerStopListening:
         with mock.patch("soco.events.urlopen", side_effect=error):
             listener.stop_listening(("127.0.0.1", 1400))
         listener._listener_thread.join.assert_called_once_with(1)
+
+
+def _response(status_code, headers=None):
+    response = requests.Response()
+    response.status_code = status_code
+    response.headers.update(headers or {})
+    return response
+
+
+def _subscription():
+    service = mock.Mock()
+    service.base_url = "http://192.168.1.101:1400"
+    service.event_subscription_url = "/MediaRenderer/AVTransport/Event"
+    subscription = Subscription(service)
+    subscription.event_listener = mock.Mock(
+        is_running=True, address=("192.168.1.2", 1400)
+    )
+    return subscription
+
+
+def _active_subscription():
+    subscription = _subscription()
+    granted = _response(200, {"sid": "uuid:1", "timeout": "Second-600"})
+    with mock.patch("requests.request", return_value=granted):
+        subscription.subscribe()
+    return subscription
+
+
+@pytest.mark.parametrize("status_code", [412, 500])
+def test_subscribe_raises_on_error_status(status_code):
+    subscription = _subscription()
+    with mock.patch("requests.request", return_value=_response(status_code)):
+        with pytest.raises(requests.exceptions.HTTPError):
+            subscription.subscribe()
+    assert not subscription.is_subscribed
+
+
+@pytest.mark.parametrize(
+    "outcome", [_response(500), requests.exceptions.ConnectionError()]
+)
+def test_subscribe_not_strict_returns_the_subscription(outcome):
+    subscription = _subscription()
+    with mock.patch("requests.request", side_effect=[outcome]):
+        assert subscription.subscribe(strict=False) is subscription
+    assert not subscription.is_subscribed
+
+
+@pytest.mark.parametrize("status_code", [412, 500])
+def test_autorenew_reports_error_status(status_code):
+    subscription = _active_subscription()
+    subscription.auto_renew_fail = mock.Mock()
+    with mock.patch("requests.request", return_value=_response(status_code)):
+        subscription.renew(is_autorenew=True, strict=False)
+    (error,) = subscription.auto_renew_fail.call_args.args
+    assert error.response.status_code == status_code
+    assert not subscription.is_subscribed
+
+
+@pytest.mark.parametrize("status_code", [412, 500])
+def test_unsubscribe_ignores_error_status(status_code):
+    subscription = _active_subscription()
+    with mock.patch("requests.request", return_value=_response(status_code)):
+        assert subscription.unsubscribe() is subscription
+    assert not subscription.is_subscribed
