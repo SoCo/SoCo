@@ -103,14 +103,16 @@ class Service:
     same name.
     """
 
+    #: str: The namespace prefix of the service type URN.
+    service_namespace = "urn:schemas-upnp-org:service"
+
     # pylint: disable=bad-continuation
     soap_body_template = (
         '<?xml version="1.0"?>'
         '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"'
         ' s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">'
         "<s:Body>"
-        '<u:{action} xmlns:u="urn:schemas-upnp-org:service:'
-        '{service_type}:{version}">'
+        '<u:{action} xmlns:u="{service_namespace}:{service_type}:{version}">'
         "{arguments}"
         "</u:{action}>"
         "</s:Body>"
@@ -412,14 +414,12 @@ class Service:
         body = self.soap_body_template.format(
             arguments=arguments,
             action=action,
+            service_namespace=self.service_namespace,
             service_type=self.service_type,
             version=self.version,
         )
-        soap_action_template = (
-            "urn:schemas-upnp-org:service:{service_type}:{version}#{action}"
-        )
-        soap_action = soap_action_template.format(
-            service_type=self.service_type, version=self.version, action=action
+        soap_action = (
+            f"{self.service_namespace}:{self.service_type}:{self.version}#{action}"
         )
         headers = {
             "Content-Type": 'text/xml; charset="utf-8"',
@@ -874,6 +874,8 @@ class GroupManagement(Service):
 class QPlay(Service):
     """Sonos Tencent QPlay service (a Chinese music service)"""
 
+    service_namespace = "urn:schemas-tencent-com:service"
+
 
 class ContentDirectory(Service):
     """UPnP standard Content Directory service, for functions relating to
@@ -917,6 +919,7 @@ class MS_ConnectionManager(Service):  # pylint: disable=invalid-name
     def __init__(self, soco):
         super().__init__(soco)
         self.service_type = "ConnectionManager"
+        self.scpd_url = f"/xml/ConnectionManager{self.version}.xml"
         self.control_url = "/MediaServer/ConnectionManager/Control"
         self.event_subscription_url = "/MediaServer/ConnectionManager/Event"
 
@@ -938,6 +941,7 @@ class MR_ConnectionManager(Service):  # pylint: disable=invalid-name
     def __init__(self, soco):
         super().__init__(soco)
         self.service_type = "ConnectionManager"
+        self.scpd_url = f"/xml/ConnectionManager{self.version}.xml"
         self.control_url = "/MediaRenderer/ConnectionManager/Control"
         self.event_subscription_url = "/MediaRenderer/ConnectionManager/Event"
 
@@ -983,6 +987,8 @@ class AVTransport(Service):
 class Queue(Service):
     """Sonos queue service, for functions relating to queue management, saving
     queues etc."""
+
+    service_namespace = "urn:schemas-sonos-com:service"
 
     def __init__(self, soco):
         super().__init__(soco)

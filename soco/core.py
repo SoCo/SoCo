@@ -53,6 +53,11 @@ from .services import (
     MusicServices,
     AudioIn,
     GroupRenderingControl,
+    GroupManagement,
+    QPlay,
+    MS_ConnectionManager,
+    MR_ConnectionManager,
+    Queue as QueueService,
 )
 from .utils import (
     camel_to_underscore,
@@ -442,6 +447,11 @@ class SoCo(_SocoSingletonBase):
 
         # The services which we use
         # pylint: disable=invalid-name
+        self.groupManagement = GroupManagement(self)
+        self.qPlay = QPlay(self)
+        self.msConnectionManager = MS_ConnectionManager(self)
+        self.mrConnectionManager = MR_ConnectionManager(self)
+        self.queue = QueueService(self)
         self.avTransport = AVTransport(self)
         self.contentDirectory = ContentDirectory(self)
         self.deviceProperties = DeviceProperties(self)
