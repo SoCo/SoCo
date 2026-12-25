@@ -651,6 +651,15 @@ class TestSoco:
         assert moco.muse_household_id == muse_id  # cached: no second request
         moco.zoneGroupTopology.GetZoneGroupAttributes.assert_called_once_with()
 
+    def test_customer_id(self, moco):
+        moco.systemProperties = mock.Mock()
+        moco.systemProperties.GetString.return_value = {"StringValue": "123456789"}
+        assert moco.customer_id == "123456789"
+        assert moco.customer_id == "123456789"  # cached: no second request
+        moco.systemProperties.GetString.assert_called_once_with(
+            [("VariableName", "R_CustomerID")]
+        )
+
 class TestAVTransport:
     @pytest.fixture
     def moco_queue_3(self, moco):
