@@ -639,6 +639,17 @@ class TestSoco:
         with pytest.raises(ValueError):
             moco_zgs.speech_enhance_level = 5
 
+    def test_muse_household_id(self, moco):
+        muse_id = "Sonos_abcdefghijklmnopqrstuvwxyz.ABCDEFGHIJKLMNOPQRST"
+        moco.zoneGroupTopology.GetZoneGroupAttributes.return_value = {
+            "CurrentZoneGroupName": "Kitchen",
+            "CurrentZoneGroupID": "RINCON_000E58A8F7A001400:1",
+            "CurrentZonePlayerUUIDsInGroup": "RINCON_000E58A8F7A001400",
+            "CurrentMuseHouseholdId": muse_id,
+        }
+        assert moco.muse_household_id == muse_id
+        assert moco.muse_household_id == muse_id  # cached: no second request
+        moco.zoneGroupTopology.GetZoneGroupAttributes.assert_called_once_with()
 
 class TestAVTransport:
     @pytest.fixture
