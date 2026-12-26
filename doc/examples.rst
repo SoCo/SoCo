@@ -259,6 +259,16 @@ Clearing the queue is done with the
 Adding and removing favorites
 -----------------------------
 
+Use :meth:`~soco.favorites.Favorites.get` to browse Sonos Favorites.
+The speaker filters by category before applying the requested page size::
+
+  >>> favorites = device.favorites.get(complete_result=True)
+  >>> stations = device.favorites.get(category="stations", max_items=10)
+
+The same filter is available on
+:meth:`~soco.music_library.MusicLibrary.get_sonos_favorites`. Categories
+can overlap. For example, an album can also be a browse-only shortcut.
+
 Use :meth:`~soco.favorites.Favorites.add` to add a music library item to
 Sonos Favorites. For example, assuming the library contains an album with
 at least one track::
