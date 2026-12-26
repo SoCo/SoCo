@@ -12,7 +12,6 @@ from functools import wraps
 import urllib.parse
 from xml.sax.saxutils import escape
 from xml.parsers.expat import ExpatError
-import warnings
 import xmltodict
 
 
@@ -63,7 +62,6 @@ from .services import (
 )
 from .utils import (
     camel_to_underscore,
-    deprecated,
     really_utf8,
 )
 from .xml import XML
@@ -365,7 +363,7 @@ class SoCo(_SocoSingletonBase):
         voice_service_configured
         mic_enabled
 
-    ..  rubric:: Playlists and Favorites
+    ..  rubric:: Playlists
     ..  autosummary::
 
         get_sonos_playlists
@@ -378,9 +376,6 @@ class SoCo(_SocoSingletonBase):
         move_in_sonos_playlist
         remove_from_sonos_playlist
         get_sonos_playlist_by_attr
-        get_favorite_radio_shows
-        get_favorite_radio_stations
-        get_sonos_favorites
 
     ..  rubric:: Miscellaneous
     ..  autosummary::
@@ -3072,117 +3067,6 @@ class SoCo(_SocoSingletonBase):
         insert_before = new_pos + 1 if new_pos > start else new_pos
         self._reorder_queue(start, 1, insert_before, queue_length)
 
-    @deprecated("0.13", "soco.music_library.get_favorite_radio_shows", "0.15", True)
-    def get_favorite_radio_shows(self, start=0, max_items=100):
-        """Get favorite radio shows from Sonos' Radio app.
-
-        Returns:
-            dict: A dictionary containing the total number of favorites, the
-            number of favorites returned, and the actual list of favorite radio
-            shows, represented as a dictionary with ``'title'`` and ``'uri'``
-            keys.
-
-        Depending on what you're building, you'll want to check to see if the
-        total number of favorites is greater than the amount you
-        requested (``max_items``), if it is, use ``start`` to page through and
-        get the entire list of favorites.
-        """
-        message = (
-            "The output type of this method will probably change in "
-            "the future to use SoCo data structures"
-        )
-        warnings.warn(message, stacklevel=2)
-        return self.__get_favorites(RADIO_SHOWS, start, max_items)
-
-    @deprecated("0.13", "soco.music_library.get_favorite_radio_stations", "0.15", True)
-    def get_favorite_radio_stations(self, start=0, max_items=100):
-        """Get favorite radio stations from Sonos' Radio app.
-
-        See :meth:`get_favorite_radio_shows` for return type and remarks.
-        """
-        message = (
-            "The output type of this method will probably change in "
-            "the future to use SoCo data structures"
-        )
-        warnings.warn(message, stacklevel=2)
-        return self.__get_favorites(RADIO_STATIONS, start, max_items)
-
-    @deprecated("0.13", "soco.music_library.get_sonos_favorites", "0.15", True)
-    def get_sonos_favorites(self, start=0, max_items=100):
-        """Get Sonos favorites.
-
-        See :meth:`get_favorite_radio_shows` for return type and remarks.
-        """
-        message = (
-            "The output type of this method will probably change in "
-            "the future to use SoCo data structures"
-        )
-        warnings.warn(message, stacklevel=2)
-        return self.__get_favorites(SONOS_FAVORITES, start, max_items)
-
-    def __get_favorites(self, favorite_type, start=0, max_items=100):
-        """Helper method for `get_favorite_radio_*` methods.
-
-        Args:
-            favorite_type (str): Specify either `RADIO_STATIONS` or
-                `RADIO_SHOWS`. Any other value returns Sonos favorites.
-            start (int): Which number to start the retrieval from. Used for
-                paging.
-            max_items (int): The total number of results to return.
-
-        """
-        if favorite_type not in (RADIO_SHOWS, RADIO_STATIONS):
-            favorite_type = SONOS_FAVORITES
-
-        response = self.contentDirectory.Browse(
-            [
-                (
-                    "ObjectID",
-                    (
-                        "FV:2"
-                        if favorite_type is SONOS_FAVORITES
-                        else f"R:0/{favorite_type}"
-                    ),
-                ),
-                ("BrowseFlag", "BrowseDirectChildren"),
-                ("Filter", "*"),
-                ("StartingIndex", start),
-                ("RequestedCount", max_items),
-                ("SortCriteria", ""),
-            ]
-        )
-        result = {}
-        favorites = []
-        results_xml = response["Result"]
-
-        if results_xml != "":
-            # Favorites are returned in DIDL-Lite format
-            metadata = XML.fromstring(really_utf8(results_xml))
-
-            for item in metadata.findall(
-                "{urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/}container"
-                if favorite_type == RADIO_SHOWS
-                else "{urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/}item"
-            ):
-                favorite = {}
-                favorite["title"] = item.findtext(
-                    "{http://purl.org/dc/elements/1.1/}title"
-                )
-                favorite["uri"] = item.findtext(
-                    "{urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/}res"
-                )
-                if favorite_type == SONOS_FAVORITES:
-                    favorite["meta"] = item.findtext(
-                        "{urn:schemas-rinconnetworks-com:metadata-1-0/}resMD"
-                    )
-                favorites.append(favorite)
-
-        result["total"] = response["TotalMatches"]
-        result["returned"] = len(favorites)
-        result["favorites"] = favorites
-
-        return result
-
     def create_sonos_playlist(self, title):
         """Create a new empty Sonos playlist.
 
@@ -3743,10 +3627,6 @@ def soco_reset():
 
 
 # definition section
-
-RADIO_STATIONS = 0
-RADIO_SHOWS = 1
-SONOS_FAVORITES = 2
 
 NS = {
     "dc": "{http://purl.org/dc/elements/1.1/}",
