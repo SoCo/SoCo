@@ -20,19 +20,20 @@ import requests
 from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import ConnectTimeout, ReadTimeout
 
-from . import capabilities as player_capabilities
 from . import config
-from .capabilities import Capabilities, only_on_soundbars
 from .data_structures import (
     DidlMusicTrack,
     DidlObject,
     DidlPlaylistContainer,
     DidlResource,
     Queue,
+    playlist_track_from_queue,
     to_didl_string,
 )
 from .data_structures_entry import from_didl_string
+from .device_features import get_device_features
 from .exceptions import (
+    DIDLMetadataError,
     SoCoSlaveException,
     SoCoUPnPException,
     NotSupportedException,
@@ -88,6 +89,62 @@ AUDIO_INPUT_FORMATS = {
     118489146: "Dolby Digital Plus 7.1",
     118489148: "Dolby TrueHD 7.1",
 }
+
+
+# The low 16 bits of HTAudioIn identify the native stream format.
+_AUDIO_INPUT_CODECS = {
+    2: "PCM",
+    # PCM that carries no audio, labelled as in AUDIO_INPUT_FORMATS
+    22: "PCM",
+    56: "Dolby",
+    57: "Dolby",
+    58: "Dolby Digital Plus",
+    59: "Dolby Atmos (DD+)",
+    60: "Dolby TrueHD",
+    61: "Dolby Atmos (TrueHD)",
+    62: "Dolby Multichannel PCM",
+    63: "Dolby Atmos (MAT)",
+    64: "MPEG AAC",
+    65: "DTS",
+    66: "DTS",
+    67: "DTS",
+}
+
+
+def _decode_audio_input_format(format_code):
+    """Decode a packed native home theater input format."""
+    # Keep the existing format labels, including legacy unencoded values.
+    if format_code in AUDIO_INPUT_FORMATS:
+        return AUDIO_INPUT_FORMATS[format_code]
+
+    codec = format_code & 0xFFFF
+    ground_channels = format_code >> 24
+    lfe_channels = (format_code >> 20) & 0xF
+    height_channels = (format_code >> 16) & 0xF
+
+    # Native firmware identifies these as non-audio input states.
+    if codec in (0, 19, 20, 21):
+        return "No input" if codec in (0, 21) else "No audio"
+    if codec == 1 or 23 <= codec <= 55:
+        return "Unsupported"
+
+    if codec not in _AUDIO_INPUT_CODECS:
+        message = f"Unknown audio input format: {format_code}"
+        _LOG.debug(message)
+        return message
+
+    label = _AUDIO_INPUT_CODECS[codec]
+    if codec in (2, 22) and ground_channels + lfe_channels + height_channels > 2:
+        label = "Multichannel PCM"
+    suffix = " no audio" if codec == 22 else ""
+
+    if not (ground_channels or lfe_channels or height_channels):
+        return label + suffix
+
+    channels = f"{ground_channels}.{lfe_channels}"
+    if height_channels:
+        channels = f"{channels}.{height_channels}"
+    return f"{label} {channels}{suffix}"
 
 
 _LOG = logging.getLogger(__name__)
@@ -182,9 +239,25 @@ def only_on_master(function):
     return inner_function
 
 
+def only_on_soundbars(function):
+    """Decorator to raise an exception on soundbar property access on non-soundbars."""
+
+    @wraps(function)
+    def inner_function(self, *args, **kwargs):
+        if not self.is_home_theater_source:
+            raise NotSupportedException(
+                "The device is not a soundbar and doesn't support %s."
+                % function.__name__
+            )
+
+        return function(self, *args, **kwargs)
+
+    return inner_function
+
+
 def _format_channel_map(channels):
-    """Encode a DeviceProperties ChannelMapSet in player order."""
-    return ";".join(f"{uid}:{role}" for uid, role in channels.items())
+    """Format a dict of channels by player uid as a channel map string."""
+    return ";".join(f"{uid}:{channel}" for uid, channel in channels.items())
 
 
 # pylint: disable=R0904
@@ -253,13 +326,17 @@ class SoCo(_SocoSingletonBase):
         player_name
         uid
         household_id
+        muse_household_id
+        customer_id
         is_visible
         is_bridge
         is_coordinator
-        capabilities
+        features
+        is_home_theater_source
         is_soundbar
         is_satellite
         has_satellites
+        supports_sub_crossover
         sub_crossover
         sub_enabled
         sub_gain
@@ -394,6 +471,7 @@ class SoCo(_SocoSingletonBase):
         self.favorites = Favorites(self)
 
         # Some private attributes
+        self._features = None
         self._boot_seqnum = None
         self._channel_map = None
         self._ht_sat_chan_map = None
@@ -403,12 +481,13 @@ class SoCo(_SocoSingletonBase):
         self._has_satellites = False
         self._satellite_parent = None
         self._channel = None
-        self._capabilities = Capabilities(self)
         self._voice_config_state = None
         self._mic_enabled = None
         self._player_name = None
         self._uid = None
         self._household_id = None
+        self._muse_household_id = None
+        self._customer_id = None
 
         _LOG.debug("Created SoCo instance for ip: %s", ip_address)
 
@@ -495,6 +574,43 @@ class SoCo(_SocoSingletonBase):
         return self._household_id
 
     @property
+    def muse_household_id(self):
+        """str: A unique cloud identifier for all players in a household.
+
+        The Muse HouseholdID is a superset of the Household ID, as it contains
+        the Household ID along with a period and an additional 20 characters.
+
+        Looks like: ``'Sonos_asahHKgjgJGjgjGjggjJgjJG34.MrEV2m1PksLuGfH03njh'``
+        """
+        if self._muse_household_id is None:
+            self._muse_household_id = (
+                self.zoneGroupTopology.GetZoneGroupAttributes().get(
+                    "CurrentMuseHouseholdId"
+                )
+            )
+        return self._muse_household_id
+
+    @property
+    def customer_id(self):
+        """str: A unique identifier of the system owner of household.
+
+        Also known as the ``sonos_account_id`` or simply ``account_id``.
+
+        Privacy Note: This value is the identity of the owner's Sonos Account.
+        Treat it as private and do not include it in logs or bug reports.
+
+        SoCo debug logs include raw response. The ``customer_id`` will
+        appear in the logs if debug logging is enabled.
+
+        Looks like: ``'198765432'``
+        """
+        if self._customer_id is None:
+            self._customer_id = self.systemProperties.GetString(
+                [("VariableName", "R_CustomerID")]
+            )["StringValue"]
+        return self._customer_id
+
+    @property
     def is_visible(self):
         """bool: Is this zone visible?
 
@@ -546,24 +662,32 @@ class SoCo(_SocoSingletonBase):
         return self._has_satellites
 
     @property
-    def capabilities(self) -> Capabilities:
-        """Player features, including live AirPlay availability.
-
-        Hardware flags refresh with ``get_speaker_info(refresh=True)``.
-        """
-        return self._capabilities
-
-    @property
-    @deprecated("0.34", "capabilities.is_subwoofer", alternative_not_referable=True)
     def is_subwoofer(self):
-        """bool: Is this player a Sub?"""
-        return self.capabilities.is_subwoofer
+        """bool: Is this player a Sonos Sub?"""
+        # Check the topology first: it avoids fetching the device description.
+        return self.channel == "SW" or bool(self.features["SUB"])
 
     @property
-    @deprecated("0.34", "capabilities.has_subwoofer", alternative_not_referable=True)
     def has_subwoofer(self):
-        """bool: Does this room support Sub controls?"""
-        return self.capabilities.has_subwoofer
+        """bool: Is this zone configured with a subwoofer?
+
+        Only provides reliable results when called on the soundbar
+        or subwoofer devices if configured in a home theater setup.
+
+        Players with a wired subwoofer output always report True,
+        regardless of whether a subwoofer is connected.
+        """
+        if self._feature_or_model("SUB_OUT", "sonos amp"):
+            return True
+
+        self.zone_group_state.poll(self)
+        channel_map = self._channel_map or self._ht_sat_chan_map
+        if not channel_map:
+            return False
+
+        if ":SW" in channel_map:  # pylint: disable=E1135
+            return True
+        return False
 
     @property
     def channel(self):
@@ -580,28 +704,64 @@ class SoCo(_SocoSingletonBase):
         return self._channel
 
     @property
-    @deprecated(
-        "0.34", "capabilities.is_home_theater_source", alternative_not_referable=True
-    )
+    def features(self):
+        """dict: Named feature flags from the device description.
+
+        True or False indicates whether a reported flag is set. None
+        indicates the corresponding feature word is missing or invalid.
+        Refresh with :meth:`get_speaker_info` using ``refresh=True``.
+        """
+        if self._features is None:
+            self.get_speaker_info(refresh=bool(self.speaker_info))
+        return self._features.copy()
+
+    def _feature_or_model(self, feature, models):
+        """Use the feature flag, or a legacy model check when unavailable."""
+        supported = self.features[feature]
+        if supported is not None:
+            return supported
+        return (self.speaker_info.get("model_name") or "").lower().endswith(models)
+
+    @property
+    def is_home_theater_source(self):
+        """bool: Is this player a home theater source (including Amp)?"""
+        return self._feature_or_model("HT_SOURCE", SOUNDBARS)
+
+    @property
     def is_soundbar(self):
-        """bool: Is this a home theater source, including Amp?"""
-        return self.capabilities.is_home_theater_source
+        """bool: Is this a home theater source (historically including Amp)?"""
+        return self.is_home_theater_source
 
     @property
-    @deprecated(
-        "0.34", "capabilities.is_arc_ultra_soundbar", alternative_not_referable=True
-    )
     def is_arc_ultra_soundbar(self):
-        """bool: Is this player an Arc Ultra?"""
-        return self.capabilities.is_arc_ultra_soundbar
+        """bool: Is this zone an arc ultra sound bar?"""
+        if not self.speaker_info:
+            self.get_speaker_info()
+
+        return self.speaker_info["model_name"].lower().endswith(ARC_ULTRA_PRODUCT_NAME)
 
     @property
-    @deprecated(
-        "0.34", "capabilities.is_ultra_soundbar", alternative_not_referable=True
-    )
     def is_ultra_soundbar(self):
-        """bool: Is this player an Ultra soundbar?"""
-        return self.capabilities.is_ultra_soundbar
+        """bool: Is this zone an Ultra sound bar (Arc Ultra, Beam Ultra)?
+
+        Ultra sound bars expose a 5-level dialog level and a separate
+        speech enhancement on/off switch.
+        """
+        if not self.speaker_info:
+            self.get_speaker_info()
+
+        return self.speaker_info["model_name"].lower().endswith(ULTRA_SOUNDBARS)
+
+    @property
+    def supports_multilevel_speech_enhancement(self):
+        """bool: Supports a separate speech enhancement switch and level.
+
+        Sonos controllers identify this support by hardware model number.
+        The presence of the EQ fields alone does not establish support.
+        """
+        if not self.speaker_info:
+            self.get_speaker_info()
+        return self.speaker_info.get("model_number") in ("S45", "S59")
 
     @property
     def play_mode(self):
@@ -917,7 +1077,13 @@ class SoCo(_SocoSingletonBase):
 
     @only_on_master
     def pause(self):
-        """Pause the currently playing track."""
+        """Pause the currently playing track.
+
+        Raises:
+            SoCoUPnPException: UPnP Error 701 (Transition not available) if
+                there is nothing to pause, e.g. the speaker is stopped. See
+                :ref:`upnp_errors`.
+        """
         self.avTransport.Pause([("InstanceID", 0), ("Speed", 1)])
 
     @only_on_master
@@ -1051,6 +1217,35 @@ class SoCo(_SocoSingletonBase):
         )
 
     @property
+    def volume_limit(self):
+        """int: The speaker's volume limit as a percentage.
+
+        An integer between 1 and 100, where 100 means no limit.
+
+        The limit applies to the whole room, so on a bonded set (such as a
+        stereo pair) setting it on one speaker sets it for all of them. It
+        does not change the values reported by `volume`.
+        """
+        response = self.renderingControl.GetEQ(
+            [("InstanceID", 0), ("EQType", "VolumeScalingFactor")]
+        )
+        return int(response["CurrentValue"])
+
+    @volume_limit.setter
+    def volume_limit(self, limit):
+        """Set the speaker's volume limit (1 to 100)."""
+        if not 1 <= limit <= 100:
+            raise ValueError("Value must be [1, 100]")
+
+        self.renderingControl.SetEQ(
+            [
+                ("InstanceID", 0),
+                ("EQType", "VolumeScalingFactor"),
+                ("DesiredValue", int(limit)),
+            ]
+        )
+
+    @property
     def bass(self):
         """int: The speaker's bass EQ.
 
@@ -1127,6 +1322,36 @@ class SoCo(_SocoSingletonBase):
             ]
         )
 
+    def reset_basic_eq(self):
+        """Reset bass, treble, loudness and left/right balance to defaults.
+
+        The reset applies to the whole room, so on a bonded set (such as a
+        stereo pair) it resets all of its speakers.
+
+        Returns:
+            dict: The values after the reset, in the same form as the
+            corresponding properties, e.g. ``{"bass": 0, "treble": 0,
+            "loudness": True, "balance": (100, 100)}``.
+        """
+        response = self.renderingControl.ResetBasicEQ([("InstanceID", 0)])
+        return {
+            "bass": int(response["Bass"]),
+            "treble": int(response["Treble"]),
+            "loudness": response["Loudness"] == "1",
+            "balance": (int(response["LeftVolume"]), int(response["RightVolume"])),
+        }
+
+    def reset_extended_eq(self, eq_type):
+        """Reset an extended EQ category to defaults.
+
+        Categories include ``Sub``, ``HT_Dialog``, ``HT_Surround`` and
+        ``HT_HeightChannel``. Supported categories depend on the speaker.
+
+        Raises:
+            SoCoUPnPException: if the speaker does not support ``eq_type``.
+        """
+        self.renderingControl.ResetExtEQ([("InstanceID", 0), ("EQType", eq_type)])
+
     @property
     def surround_enabled(self):
         """bool: Reports if the home theater surround speakers are enabled.
@@ -1135,7 +1360,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.capabilities.is_home_theater_source:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1160,12 +1385,18 @@ class SoCo(_SocoSingletonBase):
         )
 
     @property
+    def supports_sub_crossover(self):
+        """bool: Does this player support tunable subwoofer crossover?"""
+        return self._feature_or_model("TUNABLE_CROSSOVER", "sonos amp")
+
+    @property
     def sub_crossover(self):
         """int: Reports the current subwoofer crossover frequency in Hz.
 
-        Only supported on Amp devices.
+        Only supported on players with tunable crossover. A Sub can report
+        0, which is outside the usual 50-110 Hz range.
         """
-        if not self.capabilities.supports_sub_crossover:
+        if not self.supports_sub_crossover:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1175,18 +1406,19 @@ class SoCo(_SocoSingletonBase):
 
     @sub_crossover.setter
     def sub_crossover(self, frequency):
-        """Set the subwoofer crossover frequency. Only supported on Amp devices.
+        """Set the subwoofer crossover frequency on a supported player.
 
         :param frequency: Desired subwoofer crossover frequency in Hz
+            (50 to 110), or 0 to restore the value that a Sub can report
         :type frequency: int
         """
-        if not self.capabilities.supports_sub_crossover:
+        if not self.supports_sub_crossover:
             message = "Subwoofer crossover not supported on this device."
             raise NotSupportedException(message)
 
-        if not 50 <= frequency <= 110:
+        if frequency != 0 and not 50 <= frequency <= 110:
             raise ValueError(
-                "Invalid value, must be integer between 50 and 110 inclusive"
+                "Invalid value, must be 0 or an integer between 50 and 110 inclusive"
             )
 
         self.renderingControl.SetEQ(
@@ -1203,7 +1435,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.capabilities.has_subwoofer:
+        if not self.has_subwoofer:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1218,7 +1450,7 @@ class SoCo(_SocoSingletonBase):
         :param enable: Enable or disable the subwoofer
         :type enable: bool
         """
-        if not self.capabilities.has_subwoofer:
+        if not self.has_subwoofer:
             message = "This group does not have a subwoofer"
             raise NotSupportedException(message)
 
@@ -1236,7 +1468,7 @@ class SoCo(_SocoSingletonBase):
 
         Returns the current value or None if not supported.
         """
-        if not self.capabilities.has_subwoofer:
+        if not self.has_subwoofer:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1251,7 +1483,7 @@ class SoCo(_SocoSingletonBase):
         :param level: Desired subwoofer gain level (-15 to 15)
         :type level: int
         """
-        if not self.capabilities.has_subwoofer:
+        if not self.has_subwoofer:
             raise NotSupportedException("This group does not have a subwoofer")
 
         if not -15 <= level <= 15:
@@ -1316,7 +1548,7 @@ class SoCo(_SocoSingletonBase):
 
         Returns the current value or None if not supported.
         """
-        if not self.capabilities.is_home_theater_source:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1334,7 +1566,7 @@ class SoCo(_SocoSingletonBase):
         :raises NotSupportedException: If device does not support audio delay.
         :raises ValueError: If provided delay is not an acceptable value.
         """
-        if not self.capabilities.is_home_theater_source:
+        if not self.is_home_theater_source:
             message = "This device does not support audio delay"
             raise NotSupportedException(message)
 
@@ -1355,7 +1587,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.capabilities.is_home_theater_source:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1387,7 +1619,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.capabilities.is_home_theater_source:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1422,7 +1654,7 @@ class SoCo(_SocoSingletonBase):
 
         Note: does not apply to TV playback.
         """
-        if not self.capabilities.is_home_theater_source:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1461,7 +1693,7 @@ class SoCo(_SocoSingletonBase):
     def surround_volume_tv(self):
         """Get the relative volume for surround speakers in TV
         playback mode. Ranges from -15 to +15."""
-        if not self.capabilities.is_home_theater_source:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1501,7 +1733,7 @@ class SoCo(_SocoSingletonBase):
         """Return the relative volume for surround speakers in music mode,
         in the range -15 to +15.
         """
-        if not self.capabilities.is_home_theater_source:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1551,7 +1783,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.capabilities.is_ultra_soundbar:
+        if not self.supports_multilevel_speech_enhancement:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1568,10 +1800,9 @@ class SoCo(_SocoSingletonBase):
         :raises NotSupportedException: If the device does not support
         speech enhancement.
         """
-        if not self.capabilities.is_ultra_soundbar:
+        if not self.supports_multilevel_speech_enhancement:
             raise NotSupportedException(
-                "The device is not an Ultra soundbar and doesn't support "
-                "speech_enhance_enabled."
+                "The device does not support speech_enhance_enabled."
             )
         self.renderingControl.SetEQ(
             [
@@ -1592,7 +1823,7 @@ class SoCo(_SocoSingletonBase):
         Note that setting `dialog_mode` or `dialog_level` to True sets
         this level to 1.
         """
-        if not self.capabilities.is_ultra_soundbar:
+        if not self.supports_multilevel_speech_enhancement:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1610,10 +1841,9 @@ class SoCo(_SocoSingletonBase):
         speech enhancement levels.
         :raises ValueError: If the level is out of range.
         """
-        if not self.capabilities.is_ultra_soundbar:
+        if not self.supports_multilevel_speech_enhancement:
             raise NotSupportedException(
-                "The device is not an Ultra soundbar and doesn't support "
-                "speech_enhance_level."
+                "The device does not support speech_enhance_level."
             )
         if not 0 <= level <= 4:
             raise ValueError("Value must be [0, 4]")
@@ -1683,7 +1913,7 @@ class SoCo(_SocoSingletonBase):
         See also :func:`soundbar_audio_input_format` for obtaining a
         human-readable description of the format.
         """
-        if not self.capabilities.is_home_theater_source:
+        if not self.is_home_theater_source:
             return None
 
         response = self.deviceProperties.GetZoneInfo()
@@ -1700,25 +1930,19 @@ class SoCo(_SocoSingletonBase):
 
         See also :func:`soundbar_audio_input_format_code` for the raw value.
         """
-        if not self.capabilities.is_home_theater_source:
+        if not self.is_home_theater_source:
             return None
 
         format_code = self.soundbar_audio_input_format_code
 
-        if format_code not in AUDIO_INPUT_FORMATS:
-            error_message = f"Unknown audio input format: {format_code}"
-            logging.debug(error_message)
-            return error_message
-
-        return AUDIO_INPUT_FORMATS[format_code]
+        return _decode_audio_input_format(format_code)
 
     @property
-    @deprecated(
-        "0.34", "capabilities.supports_fixed_volume", alternative_not_referable=True
-    )
     def supports_fixed_volume(self):
-        """bool: Does this player support fixed volume?"""
-        return self.capabilities.supports_fixed_volume
+        """bool: Whether the device supports fixed volume output."""
+
+        response = self.renderingControl.GetSupportsOutputFixed([("InstanceID", 0)])
+        return response["CurrentSupportsFixed"] == "1"
 
     @property
     def fixed_volume(self):
@@ -1875,7 +2099,7 @@ class SoCo(_SocoSingletonBase):
         # become the master (the left-hand speaker of the pair).
         # Note that if either speaker is part of a group, the call will
         # succeed.
-        param = _format_channel_map({self.uid: "LF,LF", rh_slave_speaker.uid: "RF,RF"})
+        param = self.uid + ":LF,LF;" + rh_slave_speaker.uid + ":RF,RF"
         self.deviceProperties.AddBondedZones([("ChannelMapSet", param)])
         self.zone_group_state.clear_cache()
 
@@ -1893,75 +2117,96 @@ class SoCo(_SocoSingletonBase):
         )
         self.zone_group_state.clear_cache()
 
-    def _subwoofer_map(self):
-        """Read the room primary's map and select its DeviceProperties actions."""
+    def _room_channels(self):
+        """Return how this room is bonded, checking this is its primary player.
+
+        Returns:
+            tuple: Whether the room uses home theater bonding, and a dict of
+            the channels assigned to each player's uid.
+        """
         self.zone_group_state.poll(self)
-        theater = self.capabilities.is_home_theater_source
+        theater = self.is_home_theater_source
         channels = parse_channel_map(
             self._ht_sat_chan_map if theater else self._channel_map
         )
         if (
-            not self.uid
-            or self._is_satellite
-            or self.capabilities.is_subwoofer
+            self._is_satellite
+            or self.is_subwoofer
             or (channels and channels.get(self.uid) not in ("LF,RF", "LF,LF"))
         ):
-            raise NotSupportedException("Call this on the room primary or left speaker")
+            raise NotSupportedException(
+                "Call this on the room's primary player (left in a stereo pair)"
+            )
         return theater, channels
 
     def add_subwoofer(self, subwoofer):
-        """Bond an unpaired Sonos Sub in this household to this room.
+        """Bond an unpaired Sonos Sub to this room.
 
-        Call on the primary speaker (left for a stereo pair). To move a Sub,
-        first remove it from the old room and wait for topology to update.
-        Changing a bond can reset Trueplay tuning. Dual Subs are unsupported.
+        Call this on the room's primary player, which is the left-hand speaker
+        of a stereo pair. Existing stereo pairs and surrounds are kept. The Sub
+        must already be set up in the same household. To move a Sub, first call
+        `remove_subwoofer` on its current room, then wait for `channel` on the
+        Sub to become `None`.
+
+        Adding a second Sub to a room is not supported.
+
+        Warning:
+            This can reset the Trueplay tuning for the room.
+
+        Args:
+            subwoofer (SoCo): The Sub to add.
+
+        Raises:
+            NotSupportedException: if this is not the room's primary player, or
+                the room already has a Sub.
+            ValueError: if ``subwoofer`` is not an unpaired Sub in the same
+                household.
         """
-        theater, channels = self._subwoofer_map()
-        if (
-            not subwoofer.uid
-            or subwoofer.uid == self.uid
-            or subwoofer.household_id != self.household_id
-        ):
-            raise ValueError("Expected a Sub in the same household")
-        if (
-            subwoofer.channel
-            or subwoofer.is_satellite
-            or not subwoofer.capabilities.is_subwoofer
-        ):
-            raise ValueError("Expected an unpaired Sub")
-        if any(role in SUB_CHANNELS for role in channels.values()):
+        theater, channels = self._room_channels()
+        if any(channel in SUB_CHANNELS for channel in channels.values()):
             raise NotSupportedException("The room already has a Sub")
+        if subwoofer.household_id != self.household_id:
+            raise ValueError("The Sub is not in the same household")
+        if subwoofer.channel or subwoofer.is_satellite or not subwoofer.is_subwoofer:
+            raise ValueError("Expected an unpaired Sub")
+
         channels.setdefault(self.uid, "LF,RF")
-        # Ordinary bonds assign both audio channels, even for a mono Sub.
-        channels[subwoofer.uid] = "SW" if theater else "SW,SW"
         if theater:
-            self._add_ht_satellites(channels)
+            channels[subwoofer.uid] = "SW"
+            self._set_satellite_mapping(_format_channel_map(channels))
         else:
+            # Outside home theater, both audio channels are assigned to the Sub
+            channels[subwoofer.uid] = "SW,SW"
             self.deviceProperties.AddBondedZones(
                 [("ChannelMapSet", _format_channel_map(channels))]
             )
             self.zone_group_state.clear_cache()
 
-    def _add_ht_satellites(self, channels):
-        """Send the complete home theater map to the primary."""
-        self.deviceProperties.AddHTSatellite(
-            [("HTSatChanMapSet", _format_channel_map(channels))]
-        )
-        self.zone_group_state.clear_cache()
-
     def remove_subwoofer(self, subwoofer):
-        """Unbond this room's Sub, retaining the stereo pair or surrounds.
+        """Unbond a Sonos Sub from this room.
 
-        Changing a bond can reset Trueplay tuning.
+        Call this on the room's primary player, which is the left-hand speaker
+        of a stereo pair. Existing stereo pairs and surrounds are kept.
+
+        Warning:
+            This can reset the Trueplay tuning for the room.
+
+        Args:
+            subwoofer (SoCo): The Sub to remove.
+
+        Raises:
+            NotSupportedException: if this is not the room's primary player.
+            ValueError: if ``subwoofer`` is not bonded to this room.
         """
-        theater, channels = self._subwoofer_map()
+        theater, channels = self._room_channels()
         if channels.get(subwoofer.uid) not in SUB_CHANNELS:
-            raise ValueError("This Sub does not belong to this room")
+            raise ValueError("The Sub is not bonded to this room")
+
         if theater:
             self.deviceProperties.RemoveHTSatellite([("SatRoomUUID", subwoofer.uid)])
         else:
             del channels[subwoofer.uid]
-            # A single remaining player is represented by an empty map.
+            # An empty map leaves a single player on its own
             remaining = _format_channel_map(channels) if len(channels) > 1 else ""
             self.deviceProperties.RemoveBondedZones(
                 [("ChannelMapSet", remaining), ("KeepGrouped", "0")]
@@ -1969,8 +2214,29 @@ class SoCo(_SocoSingletonBase):
         self.zone_group_state.clear_cache()
 
     @only_on_soundbars
+    def _set_satellite_mapping(self, channel_map):
+        """Set the satellite channel mapping for this soundbar.
+
+        This is used internally by :meth:`add_satellite_speakers` and
+        :meth:`add_subwoofer`. The channel-map string format is:
+        ``RINCON_<soundbar>:LF,RF;RINCON_<right>:RR;RINCON_<left>:LR``
+
+        Channel abbreviations:
+        - LF = left front
+        - RF = right front
+        - LR = left rear
+        - RR = right rear
+        - SW = subwoofer
+
+        Args:
+            channel_map (str): The channel mapping string.
+        """
+        self.deviceProperties.AddHTSatellite([("HTSatChanMapSet", channel_map)])
+        self.zone_group_state.clear_cache()
+
+    @only_on_soundbars
     def add_satellite_speakers(self, left_rear, right_rear):
-        """Add rear satellite speakers to this soundbar.
+        """Add rear satellite speakers to this soundbar, keeping any Sub.
 
         Args:
             left_rear (SoCo): The speaker to use as the left rear satellite.
@@ -1981,14 +2247,16 @@ class SoCo(_SocoSingletonBase):
         """
         self.zone_group_state.poll(self)
         channels = {self.uid: "LF,RF", right_rear.uid: "RR", left_rear.uid: "LR"}
-        for uid, role in parse_channel_map(self._ht_sat_chan_map).items():
-            if role == "SW":
-                channels[uid] = role
-        self._add_ht_satellites(channels)
+        for uid, channel in parse_channel_map(self._ht_sat_chan_map).items():
+            if channel in SUB_CHANNELS:
+                channels[uid] = channel
+        self._set_satellite_mapping(_format_channel_map(channels))
 
     @only_on_soundbars
     def separate_satellite_speakers(self):
-        """Remove the rear speakers from this soundbar, retaining any Sub.
+        """Remove all satellite speakers from this soundbar, keeping any Sub.
+
+        Use `remove_subwoofer` to remove a Sub.
 
         Warning:
             This will reset the Trueplay tuning for the device.
@@ -1997,10 +2265,11 @@ class SoCo(_SocoSingletonBase):
             NotSupportedException: If this device is not a soundbar.
         """
         self.zone_group_state.poll(self)
-        for uid, role in parse_channel_map(self._ht_sat_chan_map).items():
-            if role in ("LR", "RR", "LR,RR"):
+        for uid, channel in parse_channel_map(self._ht_sat_chan_map).items():
+            if uid != self.uid and channel not in SUB_CHANNELS:
+                _LOG.debug("Removing satellite %s from %s", uid, self.uid)
                 self.deviceProperties.RemoveHTSatellite([("SatRoomUUID", uid)])
-                self.zone_group_state.clear_cache()
+        self.zone_group_state.clear_cache()
 
     def switch_to_line_in(self, source=None):
         """Switch the speaker's input to line-in.
@@ -2020,6 +2289,120 @@ class SoCo(_SocoSingletonBase):
                 ("CurrentURI", f"x-rincon-stream:{uid}"),
                 ("CurrentURIMetaData", ""),
             ]
+        )
+
+    @property
+    def line_in_level(self):
+        """tuple: Left and right line-in gain levels.
+
+        Each level is an integer from 0 to 12. Setting a level outside that
+        range raises `ValueError`.
+
+        Only players with a line-in input support this. On other players
+        the request fails, for example with a connection error or an
+        `UnknownSoCoException`.
+        """
+        response = self.audioIn.GetLineInLevel()
+        return (
+            int(response["CurrentLeftLineInLevel"]),
+            int(response["CurrentRightLineInLevel"]),
+        )
+
+    @line_in_level.setter
+    def line_in_level(self, levels):
+        """Set the left and right line-in gain levels (0 to 12)."""
+        left, right = levels
+        if not (0 <= left <= 12 and 0 <= right <= 12):
+            raise ValueError("Line-in levels must be between 0 and 12")
+        self.audioIn.SetLineInLevel(
+            [
+                ("DesiredLeftLineInLevel", int(left)),
+                ("DesiredRightLineInLevel", int(right)),
+            ]
+        )
+
+    @property
+    def line_in_attributes(self):
+        """tuple: The line-in source name and icon.
+
+        Only players with a line-in input support this. On other players
+        the request fails, for example with a connection error or an
+        `UnknownSoCoException`.
+        """
+        response = self.audioIn.GetAudioInputAttributes()
+        return response["CurrentName"], response["CurrentIcon"]
+
+    @line_in_attributes.setter
+    def line_in_attributes(self, attributes):
+        """Set the line-in source name and icon together."""
+        name, icon = attributes
+        self.audioIn.SetAudioInputAttributes(
+            [("DesiredName", name), ("DesiredIcon", icon)]
+        )
+
+    def get_autoplay_room_uuid(self, source):
+        """Get the autoplay target room UUID, or an empty string if disabled.
+
+        Pass "Line" for line-in or "TV" for television audio. Some players
+        also support individual input identifiers such as "RCA", "LINEIN0"
+        and "LINEIN1". The player may not reject a source it does not have:
+        on S1, "TV" on a player without a TV input gave the same values as
+        "Line".
+        """
+        response = self.deviceProperties.GetAutoplayRoomUUID([("Source", source)])
+        return response["RoomUUID"]
+
+    def set_autoplay_room_uuid(self, source, room_uuid):
+        """Set the autoplay target room UUID, or use "" to disable autoplay."""
+        self.deviceProperties.SetAutoplayRoomUUID(
+            [("RoomUUID", room_uuid), ("Source", source)]
+        )
+
+    def get_autoplay_linked_zones(self, source):
+        """Return whether autoplay includes rooms grouped with the target room.
+
+        When enabled, autoplay plays through the target's existing group.
+        When disabled, autoplay can separate the target from its current
+        group so that only that room plays.
+        """
+        response = self.deviceProperties.GetAutoplayLinkedZones([("Source", source)])
+        return bool(int(response["IncludeLinkedZones"]))
+
+    def set_autoplay_linked_zones(self, source, enabled):
+        """Set whether autoplay includes rooms grouped with the target room.
+
+        This changes the behavior when the input next triggers autoplay;
+        it does not immediately change room grouping.
+        """
+        self.deviceProperties.SetAutoplayLinkedZones(
+            [("IncludeLinkedZones", int(enabled)), ("Source", source)]
+        )
+
+    def get_autoplay_volume(self, source):
+        """Get the configured autoplay volume (0 to 100).
+
+        When this volume is enabled and linked rooms are included, autoplay
+        applies it to each room in the group.
+        """
+        response = self.deviceProperties.GetAutoplayVolume([("Source", source)])
+        return int(response["CurrentVolume"])
+
+    def set_autoplay_volume(self, source, volume):
+        """Set the autoplay volume (0 to 100)."""
+        volume = max(0, min(int(volume), 100))
+        self.deviceProperties.SetAutoplayVolume(
+            [("Volume", volume), ("Source", source)]
+        )
+
+    def get_use_autoplay_volume(self, source):
+        """Return whether autoplay uses its configured volume."""
+        response = self.deviceProperties.GetUseAutoplayVolume([("Source", source)])
+        return bool(int(response["UseVolume"]))
+
+    def set_use_autoplay_volume(self, source, enabled):
+        """Set whether autoplay uses its configured volume."""
+        self.deviceProperties.SetUseAutoplayVolume(
+            [("UseVolume", int(enabled)), ("Source", source)]
         )
 
     @property
@@ -2219,8 +2602,18 @@ class SoCo(_SocoSingletonBase):
             if not title:
                 return False
 
-            if self.music_source_from_uri(track["uri"]) == MUSIC_SRC_LIBRARY:
+            source = self.music_source_from_uri(track["uri"])
+            if source == MUSIC_SRC_LIBRARY:
                 return False
+
+            # HTTP files can have a zero duration (notably Ogg on S2).
+            # A tag matching part of the filename is still a valid title.
+            if source == MUSIC_SRC_WEB_FILE:
+                path = urllib.parse.urlsplit(track["uri"]).path
+                filename = urllib.parse.unquote(path.rsplit("/", 1)[-1])
+                stem, _, extension = filename.rpartition(".")
+                if extension and title in stem:
+                    return False
 
             return title in track["uri"] or title in urllib.parse.unquote(track["uri"])
 
@@ -2292,13 +2685,13 @@ class SoCo(_SocoSingletonBase):
             track["artist"] = track["artist"] or md_artist or ""
             track["album"] = track["album"] or md_album or ""
 
-            album_art_url = metadata.findtext(
-                ".//{urn:schemas-upnp-org:metadata-1-0/upnp/}albumArtURI"
+        album_art_url = metadata.findtext(
+            ".//{urn:schemas-upnp-org:metadata-1-0/upnp/}albumArtURI"
+        )
+        if album_art_url:
+            track["album_art"] = self.music_library.build_album_art_full_uri(
+                album_art_url
             )
-            if album_art_url is not None:
-                track["album_art"] = self.music_library.build_album_art_full_uri(
-                    album_art_url
-                )
 
         return track
 
@@ -2307,23 +2700,37 @@ class SoCo(_SocoSingletonBase):
 
         Returns:
             dict: A dictionary containing information about the currently
-            playing media: uri, channel.
+            playing media: uri, channel, channel_art (an absolute artwork
+            URI, for example a radio station logo).
 
         If we're unable to return data for a field, we'll return an empty
         string.
         """
         response = self.avTransport.GetMediaInfo([("InstanceID", 0)])
-        media = {"uri": "", "channel": ""}
+        media = {"uri": "", "channel": "", "channel_art": ""}
 
         media["uri"] = response["CurrentURI"]
 
         metadata = response.get("CurrentURIMetaData")
-        if metadata:
-            metadata = XML.fromstring(really_utf8(metadata))
-            md_title = metadata.findtext(".//{http://purl.org/dc/elements/1.1/}title")
+        if metadata not in ("", "NOT_IMPLEMENTED", None):
+            try:
+                items = from_didl_string(metadata)
+            except DIDLMetadataError:
+                # Other controllers may set metadata that is not valid DIDL,
+                # e.g. with no upnp:class. Fall back to just the title.
+                items = None
+                md_title = XML.fromstring(really_utf8(metadata)).findtext(
+                    ".//{http://purl.org/dc/elements/1.1/}title"
+                )
+                media["channel"] = md_title or ""
+            if items:
+                item = items[0]
+                media["channel"] = item.title or ""
 
-            if md_title:
-                media["channel"] = md_title
+                if artwork := getattr(item, "album_art_uri", None):
+                    media["channel_art"] = self.music_library.build_album_art_full_uri(
+                        artwork
+                    )
 
         return media
 
@@ -2331,7 +2738,7 @@ class SoCo(_SocoSingletonBase):
         """Get information about the Sonos speaker.
 
         Arguments:
-            refresh (bool): Refresh the speaker info cache.
+            refresh (bool): Refresh the speaker info and feature caches.
             timeout: How long to wait for the server to send
                 data before giving up, as a float, or a
                 ``(connect timeout, read timeout)`` tuple
@@ -2382,13 +2789,13 @@ class SoCo(_SocoSingletonBase):
                 "{urn:schemas-upnp-org:device-1-0}displayVersion"
             )
 
-            self._capabilities._update(device)
-
             # no mac address - extract from serial number
             mac = self.speaker_info["serial_number"].split(":")[0]
             self.speaker_info["mac_address"] = mac
 
+            self._features = get_device_features(device)
             return self.speaker_info
+        self._features = get_device_features(None)
         return None
 
     def get_current_transport_info(self):
@@ -2490,6 +2897,10 @@ class SoCo(_SocoSingletonBase):
     @property
     def queue_size(self):
         """int: Size of the queue."""
+        return self.get_queue_info()["queue_size"]
+
+    def get_queue_info(self):
+        """Return queue_size and update_id without loading track metadata."""
         response = self.contentDirectory.Browse(
             [
                 ("ObjectID", "Q:0"),
@@ -2509,7 +2920,7 @@ class SoCo(_SocoSingletonBase):
             if child_count is not None:
                 queue_size = int(child_count)
 
-        return queue_size
+        return {"queue_size": queue_size, "update_id": int(response["UpdateID"])}
 
     def get_sonos_playlists(self, *args, **kwargs):
         """Convenience method for calling
@@ -2955,7 +3366,9 @@ class SoCo(_SocoSingletonBase):
         update_id = response["UpdateID"]
 
         # Form the metadata for queueable_item
-        metadata = to_didl_string(queueable_item)
+        metadata = to_didl_string(
+            playlist_track_from_queue(queueable_item, sonos_playlist.item_id)
+        )
 
         # Make the request
         self.avTransport.AddURIToSavedQueue(
@@ -3349,7 +3762,7 @@ class SoCo(_SocoSingletonBase):
             device.get_sonos_playlist_by_attr('item_id', 'SQ:3')
 
         """
-        for sonos_playlist in self.get_sonos_playlists():
+        for sonos_playlist in self.get_sonos_playlists(complete_result=True):
             if getattr(sonos_playlist, attr_name) == match:
                 return sonos_playlist
         raise ValueError(f'No match on "{attr_name}" for value "{match}"')
@@ -3483,10 +3896,22 @@ SOURCES = {
     r"^x-sonos-vli:.*,spotify:": MUSIC_SRC_SPOTIFY_CONNECT,
 }
 
-# Preserve imports from soco.core for existing callers.
-ARC_ULTRA_PRODUCT_NAME = player_capabilities.ARC_ULTRA_PRODUCT_NAME
-BEAM_ULTRA_PRODUCT_NAME = player_capabilities.BEAM_ULTRA_PRODUCT_NAME
-ULTRA_SOUNDBARS = player_capabilities.ULTRA_SOUNDBARS
+# Soundbar product names
+SOUNDBARS = (
+    "arc",
+    "arc sl",
+    "arc ultra",
+    "beam",
+    "beam ultra",
+    "playbase",
+    "playbar",
+    "ray",
+    "sonos amp",
+)
+
+ARC_ULTRA_PRODUCT_NAME = "arc ultra"
+BEAM_ULTRA_PRODUCT_NAME = "beam ultra"
+ULTRA_SOUNDBARS = (ARC_ULTRA_PRODUCT_NAME, BEAM_ULTRA_PRODUCT_NAME)
 
 if config.SOCO_CLASS is None:
     config.SOCO_CLASS = SoCo

@@ -1,16 +1,124 @@
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import pytest
 
 from soco.data_structures import (
     DidlMusicAlbum,
     DidlMusicAlbumCompilation,
     DidlMusicTrack,
+    DidlPlaylistContainer,
     DidlResource,
     SearchResult,
 )
 from soco.exceptions import SoCoUPnPException
+from soco.music_library import MusicLibrary
 
 
 class TestMusicLibrary:
+    @pytest.mark.parametrize(
+        "track_uri,path",
+        [
+            (
+                "x-file-cifs://server/Music/My%20Song.mp3",
+                "/getaa?u=x-file-cifs%3A%2F%2Fserver%2FMusic%2FMy%2520Song.mp3",
+            ),
+            (
+                "x-sonos-http:track%3A123.mp3?sid=204&flags=8224&sn=1",
+                "/getaa?s=1&u=x-sonos-http%3Atrack%253A123.mp3"
+                "%3Fsid%3D204%26flags%3D8224%26sn%3D1",
+            ),
+            (
+                "x-sonos-spotify:spotify%3atrack%3a5bcTCx?sid=12&flags=8224&sn=3",
+                "/getaa?s=1&u=x-sonos-spotify%3Aspotify%253atrack%253a5bcTCx"
+                "%3Fsid%3D12%26flags%3D8224%26sn%3D3",
+            ),
+            (
+                "x-sonosapi-hls-static:track-%3esoundcloud%3atracks%3a1610992905"
+                "?sid=160&flags=8232&sn=25",
+                "/getaa?s=1&u=x-sonosapi-hls-static%3Atrack-%253esoundcloud"
+                "%253atracks%253a1610992905%3Fsid%3D160%26flags%3D8232%26sn%3D25",
+            ),
+            (
+                "x-file-cifs://server/Música/A+B #1.mp3",
+                "/getaa?u=x-file-cifs%3A%2F%2Fserver%2FM%C3%BAsica"
+                "%2FA%2BB%20%231.mp3",
+            ),
+        ],
+    )
+    def test_build_track_album_art_uri(self, moco, track_uri, path):
+        assert moco.music_library.build_track_album_art_uri(track_uri) == (
+            moco.base_url + path
+        )
+        moco.contentDirectory.Browse.assert_not_called()
+        moco.avTransport.GetPositionInfo.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "scheme",
+        [
+            "x-sonos-http",
+            "x-sonosprog-http",
+            "x-sonos-mms",
+            "x-sonosprog-mms",
+            "x-sonosapi-stream",
+            "x-sonosapi-hls",
+            "x-sonosapi-hls-static",
+            "x-sonosapi-radio",
+            "x-sonosapi-rtrecent",
+            "x-sonos-spotify",
+            "x-sonosprog-spotify",
+        ],
+    )
+    def test_build_track_album_art_service_schemes(self, moco, scheme):
+        assert moco.music_library.build_track_album_art_uri(f"{scheme}:item") == (
+            f"{moco.base_url}/getaa?s=1&u={scheme}%3Aitem"
+        )
+
+    @pytest.mark.parametrize(
+        "uri,expected",
+        [
+            (
+                "http://server/track.mp3?name=A+B",
+                "http%3A%2F%2Fserver%2Ftrack.mp3%3Fname%3DA%2BB",
+            ),
+            (
+                "https://server/track.mp3",
+                "https%3A%2F%2Fserver%2Ftrack.mp3",
+            ),
+            (
+                "x-unknown:item",
+                "x-unknown%3Aitem",
+            ),
+            (
+                "x-sonos-http-other:item",
+                "x-sonos-http-other%3Aitem",
+            ),
+        ],
+    )
+    def test_build_track_album_art_nonservice_schemes(self, moco, uri, expected):
+        assert moco.music_library.build_track_album_art_uri(uri) == (
+            f"{moco.base_url}/getaa?u={expected}"
+        )
+
+    @pytest.mark.parametrize("scheme", ["http", "HTTP"])
+    def test_build_track_album_art_wmp(self, moco, scheme):
+        uri = f"{scheme}://server.x-udn/WMPNSSv4/track.mp3"
+        assert moco.music_library.build_track_album_art_uri(uri) == (
+            f"{moco.base_url}/getaa?m=1&u={scheme}%3A%2F%2Fserver.x-udn"
+            "%2FWMPNSSv4%2Ftrack.mp3%3FalbumArt%3Dtrue"
+        )
+
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            "https://server.x-udn/WMPNSSv4/track.mp3",
+            "http://server.x-udn/track.mp3",
+            "http://server.x-udn/wmpnssv4/track.mp3",
+        ],
+    )
+    def test_build_track_album_art_invalid_wmp(self, moco, uri):
+        assert moco.music_library.build_track_album_art_uri(uri) is None
+
     def test_search_track_no_result(self, moco):
         moco.contentDirectory.reset_mock()
         # Browse returns an exception if the artist can't be found
@@ -356,3 +464,85 @@ class TestMusicLibrary:
         assert album in result
         assert compilation in result
         assert track not in result
+
+
+def test_playlist_cover_url(moco):
+    # Sonos Browse(SQ:) may supply multiple albumArtURI elements per playlist.
+    # Expose all artwork without changing the first URI used by existing callers.
+    moco.contentDirectory.Browse.return_value = {
+        "NumberReturned": "2",
+        "TotalMatches": "2",
+        "UpdateID": "0",
+        "Result": (
+            '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" '
+            'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+            'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
+            '<container id="SQ:1" parentID="SQ:" restricted="false">'
+            "<dc:title>Playlist</dc:title>"
+            "<upnp:class>object.container.playlistContainer</upnp:class>"
+            "<upnp:albumArtURI>/getaa?u=1</upnp:albumArtURI>"
+            "<upnp:albumArtURI>/getaa?u=2</upnp:albumArtURI>"
+            "<upnp:albumArtURI>/getaa?u=3</upnp:albumArtURI>"
+            "<upnp:albumArtURI>/getaa?u=4</upnp:albumArtURI>"
+            '</container><container id="SQ:2" parentID="SQ:" restricted="false">'
+            "<dc:title>Empty playlist</dc:title>"
+            "<upnp:class>object.container.playlistContainer</upnp:class>"
+            "</container></DIDL-Lite>"
+        ),
+    }
+    playlist, empty = moco.music_library.get_music_library_information(
+        "sonos_playlists"
+    )
+    assert playlist.album_art_uri == "/getaa?u=1"
+    assert playlist.album_art_uris == [f"/getaa?u={i}" for i in range(1, 5)]
+    assert not getattr(empty, "album_art_uri", None)
+
+    playlist, empty = moco.music_library.get_music_library_information(
+        "sonos_playlists", full_album_art_uri=True
+    )
+    assert playlist.album_art_uri == moco.base_url + "/getaa?u=1"
+    assert playlist.album_art_uris == [
+        moco.base_url + f"/getaa?u={i}" for i in range(1, 5)
+    ]
+    relative = moco.music_library.get_music_library_information("sonos_playlists")[0]
+    assert relative.album_art_uris == [f"/getaa?u={i}" for i in range(1, 5)]
+    assert not getattr(empty, "album_art_uri", None)
+
+
+def test_relative_artwork_is_independent_between_speakers():
+    # Both speakers return an identical DIDL playlist track page; the relative
+    # artwork URL must be resolved against the speaker queried by this caller.
+    result = {
+        "NumberReturned": "1",
+        "TotalMatches": "1",
+        "UpdateID": "0",
+        "Result": (
+            '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" '
+            'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+            'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
+            '<item id="SQ:3/1" parentID="SQ:3" restricted="true">'
+            "<dc:title>Playlist track</dc:title>"
+            "<upnp:class>object.item.audioItem.musicTrack</upnp:class>"
+            "<upnp:albumArtURI>/getaa?u=artwork</upnp:albumArtURI>"
+            "</item></DIDL-Lite>"
+        ),
+    }
+
+    def library(ip):
+        content_directory = Mock()
+        content_directory.Browse.return_value = result
+        return MusicLibrary(
+            SimpleNamespace(
+                base_url=f"http://{ip}:1400", contentDirectory=content_directory
+            )
+        )
+
+    first_library = library("192.0.2.1")
+    second_library = library("192.0.2.2")
+    playlist = DidlPlaylistContainer("Playlist", "SQ:", "SQ:3")
+    first = first_library.browse(playlist, full_album_art_uri=True)[0]
+    second = second_library.browse(playlist, full_album_art_uri=True)[0]
+    relative = first_library.browse(playlist)[0]
+    assert first.album_art_uri == "http://192.0.2.1:1400/getaa?u=artwork"
+    assert second.album_art_uri == "http://192.0.2.2:1400/getaa?u=artwork"
+    assert relative.album_art_uri == "/getaa?u=artwork"

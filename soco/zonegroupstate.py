@@ -106,16 +106,20 @@ ZGS_TRANSFORM = LXML.XSLT(LXML.fromstring(ZGS_XSLT))  # pylint:disable=I1101
 _LOG = logging.getLogger(__name__)
 
 
+# Channels assigned to a Sub in a home theater room and in any other room
 SUB_CHANNELS = ("SW", "SW,SW")
 
 
 def parse_channel_map(channel_map):
-    """Return the channel assignment for each player, preserving wire order."""
+    """Parse a channel map string into a dict of channels by player uid.
+
+    The order of the players is preserved. `None` gives an empty dict.
+    """
     channels = {}
     for entry in (channel_map or "").split(";"):
-        uid, _, role = entry.partition(":")
-        if uid and role:
-            channels[uid] = role
+        uid, _, channel = entry.partition(":")
+        if uid and channel:
+            channels[uid] = channel
     return channels
 
 
@@ -416,18 +420,14 @@ class ZoneGroupState:
         for key, attrib in ZGS_ATTRIB_MAPPING.items():
             setattr(zone, attrib, member_attribs.get(key))
 
-        capabilities = getattr(zone, "_capabilities", None)
-        if capabilities is not None:
-            capabilities._update_topology(member_attribs)
-
         # Example ChannelMapSet (stereo pair) contents:
         #   RINCON_001XXX1400:LF,LF;RINCON_002XXX1400:RF,RF
         # Example HTSatChanMapSet (home theater) contents:
         #   RINCON_001XXX1400:LF,RF;RINCON_002XXX1400:LR;RINCON_003XXX1400:RR
-        # A player can lose its assignment between topology updates.
-        zone._channel = parse_channel_map(zone._ht_sat_chan_map).get(
-            zone._uid
-        ) or parse_channel_map(zone._channel_map).get(zone._uid)
+        # The channel is cleared if the player is no longer in either map.
+        channels = parse_channel_map(zone._channel_map)
+        channels.update(parse_channel_map(zone._ht_sat_chan_map))
+        zone._channel = channels.get(zone._uid)
 
         # Add the zone to the set of all members, and to the set
         # of visible members if appropriate

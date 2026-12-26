@@ -48,7 +48,7 @@ def soco(request):
         pytest.fail("No ip address specified. Use the --ip option.")
     soco_instance = soco_module.SoCo(ip)
     # Check the device is playing and has items in the queue
-    if len(soco_instance.get_queue()) == 0:
+    if soco_instance.queue_size == 0:
         pytest.fail(
             "Integration tests on the SoCo class must be run "
             "with at least 1 item in the playlist."
@@ -60,11 +60,13 @@ def soco(request):
             "Integration tests on the SoCo class must be run "
             "with the Sonos unit playing."
         )
-    # Save the device's state
-    state = {
-        "queue": soco_instance.get_queue(0, 1000),
-        "current_track_info": soco_instance.get_current_track_info(),
-    }
+    # Save the device's state. The queue is saved to a temporary Sonos
+    # playlist by the speaker itself: re-adding the items returned by
+    # get_queue() would drop their metadata (titles, artists, albums).
+    current_track_info = soco_instance.get_current_track_info()
+    queue_backup = soco_instance.create_sonos_playlist_from_queue(
+        "zSocoIntegrationQueueBackup"
+    )
 
     # Yield the device to the test function
     yield soco_instance
@@ -72,18 +74,39 @@ def soco(request):
     # Tear down. Restore state
     soco_instance.stop()
     soco_instance.clear_queue()
-    for track in state["queue"]:
-        soco_instance.add_to_queue(track)
-    soco_instance.play_from_queue(
-        int(state["current_track_info"]["playlist_position"]) - 1
-    )
-    soco_instance.seek(state["current_track_info"]["position"])
+    soco_instance.add_to_queue(queue_backup)
+    soco_instance.remove_sonos_playlist(queue_backup)
+    soco_instance.play_from_queue(int(current_track_info["playlist_position"]) - 1)
+    soco_instance.seek(current_track_info["position"])
     soco_instance.play()
 
 
 def wait(interval=0.1):
     """Convenience function to adjust sleep interval for all tests."""
     time.sleep(interval)
+
+
+def wait_for_state(soco, state, timeout=10):
+    """Wait for the transport state, allowing time for buffering.
+
+    Streams can stay TRANSITIONING for a few seconds after play().
+    """
+    deadline = time.time() + timeout
+    while True:
+        current = soco.get_current_transport_info()["current_transport_state"]
+        if current == state or time.time() > deadline:
+            return current
+        wait(0.25)
+
+
+def full_queue(soco):
+    """Return the whole queue, not just the default first page of 100."""
+    return soco.get_queue(0, 1000)
+
+
+def playlist_items(soco, playlist):
+    """Return all the items in a Sonos playlist, not just the first 100."""
+    return soco.music_library.browse(ml_item=playlist, max_items=1000)
 
 
 class TestVolume:
@@ -258,24 +281,16 @@ class TestTransport:
     def test_pause_and_play(self, soco):
         """Test if the pause and play methods work."""
         soco.pause()
-        wait(1)
-        on_pause = soco.get_current_transport_info()["current_transport_state"]
-        assert on_pause == "PAUSED_PLAYBACK"
+        assert wait_for_state(soco, "PAUSED_PLAYBACK") == "PAUSED_PLAYBACK"
         soco.play()
-        wait(1)
-        on_play = soco.get_current_transport_info()["current_transport_state"]
-        assert on_play == "PLAYING"
+        assert wait_for_state(soco, "PLAYING") == "PLAYING"
 
     def test_stop(self, soco):
         """Test if the stop method works."""
         soco.stop()
-        wait(1)
-        new = soco.get_current_transport_info()["current_transport_state"]
-        assert new == "STOPPED"
+        assert wait_for_state(soco, "STOPPED") == "STOPPED"
         soco.play()
-        wait(1)
-        on_play = soco.get_current_transport_info()["current_transport_state"]
-        assert on_play == "PLAYING"
+        assert wait_for_state(soco, "PLAYING") == "PLAYING"
 
     def test_seek_valid(self, soco):
         """Test if the seek method works with valid input."""
@@ -336,6 +351,7 @@ class TestGetCurrentMediaInfo:
         [
             "uri",
             "channel",
+            "channel_art",
         ]
     )
 
@@ -394,7 +410,7 @@ class TestGetQueue:
         the objects contain the attributes: album, creator, resources,
         album_art_uri and title.
         """
-        queue = soco.get_queue(0, 100)
+        queue = full_queue(soco)
         assert isinstance(queue, list)
         for item in queue:
             assert isinstance(item, DidlMusicTrack)
@@ -408,15 +424,18 @@ class TestAddToQueue:
     def test_add_to_queue(self, soco):
         """Get the current queue, add the last item of the current queue and
         then compare the length of the old queue with the new and check that
-        the last two elements are identical."""
+        the last two elements are identical.
 
-        old_queue = soco.get_queue(0, 1000)
+        The URIs are compared, not the titles: the speaker may store a re-added
+        queue item without its metadata."""
+
+        old_queue = full_queue(soco)
         # Add new element and check
         assert (soco.add_to_queue(old_queue[-1])) == len(old_queue) + 1
         wait()
-        new_queue = soco.get_queue()
+        new_queue = full_queue(soco)
         assert (len(new_queue) - 1) == len(old_queue)
-        assert (new_queue[-1].title) == (new_queue[-2].title)
+        assert new_queue[-1].resources[0].uri == new_queue[-2].resources[0].uri
 
 
 class TestRemoveFromQueue:
@@ -424,10 +443,10 @@ class TestRemoveFromQueue:
 
     def test(self, soco):
         """Test if the remove_from_queue method works."""
-        old_queue = soco.get_queue()
+        old_queue = full_queue(soco)
         soco.remove_from_queue(len(old_queue) - 1)  # queue index is 0 based
         wait()
-        new_queue = soco.get_queue()
+        new_queue = full_queue(soco)
         assert old_queue != new_queue, (
             "No difference between " "queues before and after removing the last item"
         )
@@ -469,8 +488,8 @@ class TestSonosPlaylist:
         playlist = soco.create_sonos_playlist_from_queue(self.playlist_name)
         assert type(playlist) is DidlPlaylistContainer
 
-        prslt = soco.music_library.browse(ml_item=playlist)
-        qrslt = soco.get_queue()
+        prslt = playlist_items(soco, playlist)
+        qrslt = full_queue(soco)
         assert len(prslt) == len(qrslt)
         assert prslt.total_matches == qrslt.total_matches
         assert prslt.number_returned == qrslt.number_returned
@@ -550,7 +569,7 @@ def restore_sonos_playlists(request, soco):
         msg = "%s is an existing playlist." % cls.playlist_name
         pytest.fail(msg)
 
-    queue_list = soco.get_queue()
+    queue_list = full_queue(soco)
     if len(queue_list) < 2:
         msg = "You must have 3 or more items in your queue for testing."
         pytest.fail(msg)
@@ -592,8 +611,8 @@ class TestReorderSonosPlaylist:
         assert response["change"] == 0
         assert response["length"] == num_tracks
         assert response["update_id"] != 0
-        spl = soco.music_library.browse(ml_item=test_playlist)
-        for s_item, q_item in zip(spl, reversed(soco.get_queue())):
+        spl = playlist_items(soco, test_playlist)
+        for s_item, q_item in zip(spl, reversed(full_queue(soco))):
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
     def test_swap_first_two_items(self, soco):
@@ -616,8 +635,8 @@ class TestReorderSonosPlaylist:
         assert response["change"] == 0
         assert response["length"] == num_tracks
         assert response["update_id"] != 0
-        spl = soco.music_library.browse(ml_item=test_playlist)
-        que = soco.get_queue()
+        spl = playlist_items(soco, test_playlist)
+        que = full_queue(soco)
         assert spl[0].resources[0].uri == que[1].resources[0].uri
         assert spl[1].resources[0].uri == que[0].resources[0].uri
         # FIXME remove the list on spl and que before slicing, when
@@ -645,10 +664,10 @@ class TestReorderSonosPlaylist:
         assert response["change"] == -1
         assert response["length"] == num_tracks - 1
         assert response["update_id"] != 0
-        spl = soco.music_library.browse(ml_item=test_playlist)
+        spl = playlist_items(soco, test_playlist)
         # FIXME remove the list on queue() call, when the deprecated
         # __getitem__ on ListOfMusicInfoItems is removed
-        que = list(soco.get_queue())[1:]
+        que = list(full_queue(soco))[1:]
         for s_item, q_item in zip(spl, que):
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
@@ -670,10 +689,10 @@ class TestReorderSonosPlaylist:
         assert response["change"] == -1
         assert response["length"] == num_tracks - 1
         assert response["update_id"] != 0
-        spl = soco.music_library.browse(ml_item=test_playlist)
+        spl = playlist_items(soco, test_playlist)
         # FIXME remove the list on queue() call, when the deprecated
         # __getitem__ on ListOfMusicInfoItems is removed
-        que = list(soco.get_queue())[1:]
+        que = list(full_queue(soco))[1:]
         for s_item, q_item in zip(spl, que):
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
@@ -693,10 +712,10 @@ class TestReorderSonosPlaylist:
         assert response["change"] == -1
         assert response["length"] == num_tracks - 1
         assert response["update_id"] != 0
-        spl = soco.music_library.browse(ml_item=test_playlist)
+        spl = playlist_items(soco, test_playlist)
         # FIXME remove the list on queue() call, when the deprecated
         # __getitem__ on ListOfMusicInfoItems is removed
-        que = list(soco.get_queue())[:-1]
+        que = list(full_queue(soco))[:-1]
         for s_item, q_item in zip(spl, que):
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
@@ -715,8 +734,8 @@ class TestReorderSonosPlaylist:
         assert response["change"] == -1
         assert response["length"] == num_tracks - 1
         assert response["update_id"] != 0
-        spl = soco.music_library.browse(ml_item=test_playlist)
-        que = soco.get_queue()
+        spl = playlist_items(soco, test_playlist)
+        que = full_queue(soco)
         del que[ndx]
         for s_item, q_item in zip(spl, que):
             assert s_item.resources[0].uri == q_item.resources[0].uri
@@ -736,8 +755,8 @@ class TestReorderSonosPlaylist:
         assert response["change"] == -1 * len(new_pos)
         assert response["length"] == num_tracks + response["change"]
         assert response["update_id"] != 0
-        spl = soco.music_library.browse(ml_item=test_playlist)
-        que = soco.get_queue()
+        spl = playlist_items(soco, test_playlist)
+        que = full_queue(soco)
         for ndx in tracks:
             del que[ndx]
         for s_item, q_item in zip(spl, que):
@@ -759,7 +778,7 @@ class TestReorderSonosPlaylist:
         assert response["length"] == num_tracks + response["change"]
         assert response["length"] == 0
         assert response["update_id"] != 0
-        spl = soco.music_library.browse(ml_item=test_playlist)
+        spl = playlist_items(soco, test_playlist)
         assert len(spl) == 0
 
     def test_reorder_and_remove_track(self, soco):
@@ -776,8 +795,8 @@ class TestReorderSonosPlaylist:
         assert response["change"] == -1
         assert response["length"] == num_tracks + response["change"]
         assert response["update_id"] != 0
-        spl = soco.music_library.browse(ml_item=test_playlist)
-        que = soco.get_queue()
+        spl = playlist_items(soco, test_playlist)
+        que = full_queue(soco)
         assert spl[0].resources[0].uri == que[1].resources[0].uri
 
     def test_object_id_is_object(self, soco):
@@ -794,7 +813,7 @@ class TestReorderSonosPlaylist:
         assert response["length"] == num_tracks + response["change"]
         assert response["length"] == 0
         assert response["update_id"] != 0
-        spl = soco.music_library.browse(ml_item=test_playlist)
+        spl = playlist_items(soco, test_playlist)
         assert len(spl) == 0
 
     def test_remove_all_string(self, soco):
@@ -809,7 +828,7 @@ class TestReorderSonosPlaylist:
         assert response["length"] == num_tracks + response["change"]
         assert response["length"] == 0
         assert response["update_id"] != 0
-        spl = soco.music_library.browse(ml_item=test_playlist)
+        spl = playlist_items(soco, test_playlist)
         assert len(spl) == 0
 
     def test_remove_and_reorder_string(self, soco):
@@ -822,8 +841,8 @@ class TestReorderSonosPlaylist:
         assert response["change"] == -1
         assert response["length"] == num_tracks + response["change"]
         assert response["update_id"] != 0
-        spl = soco.music_library.browse(ml_item=test_playlist)
-        que = soco.get_queue()
+        spl = playlist_items(soco, test_playlist)
+        que = full_queue(soco)
         assert spl[0].resources[0].uri == que[2].resources[0].uri
         assert spl[1].resources[0].uri == que[1].resources[0].uri
 
@@ -841,8 +860,8 @@ class TestReorderSonosPlaylist:
         assert response["change"] == 0
         assert response["length"] == num_tracks
         assert response["update_id"] != 0
-        spl = soco.music_library.browse(ml_item=test_playlist)
-        que = soco.get_queue()
+        spl = playlist_items(soco, test_playlist)
+        que = full_queue(soco)
         assert spl[0].resources[0].uri == que[1].resources[0].uri
         assert spl[1].resources[0].uri == que[0].resources[0].uri
         # FIXME remove the list on spl and que before slicing, when
@@ -865,8 +884,8 @@ class TestReorderSonosPlaylist:
         assert response["change"] == 0
         assert response["length"] == num_tracks
         assert response["update_id"] != 0
-        spl = soco.music_library.browse(ml_item=test_playlist)
-        que = soco.get_queue()
+        spl = playlist_items(soco, test_playlist)
+        que = full_queue(soco)
         assert spl[0].resources[0].uri == que[1].resources[0].uri
         assert spl[1].resources[0].uri == que[0].resources[0].uri
         # FIXME remove the list on spl and que before slicing, when
@@ -883,7 +902,7 @@ class TestReorderSonosPlaylist:
         assert response["length"] == num_tracks + response["change"]
         assert response["length"] == 0
         assert response["update_id"] != 0
-        spl = soco.music_library.browse(ml_item=test_playlist)
+        spl = playlist_items(soco, test_playlist)
         assert len(spl) == 0
 
     def test_clear_empty_sonos_playlist(self, soco):
@@ -905,8 +924,8 @@ class TestReorderSonosPlaylist:
         assert response["change"] == 0
         assert response["length"] == num_tracks
         assert response["update_id"] != 0
-        spl = soco.music_library.browse(ml_item=test_playlist)
-        que = soco.get_queue()
+        spl = playlist_items(soco, test_playlist)
+        que = full_queue(soco)
         assert spl[0].resources[0].uri == que[1].resources[0].uri
         assert spl[1].resources[0].uri == que[0].resources[0].uri
         # FIXME remove the list on spl and que before slicing, when
@@ -923,10 +942,10 @@ class TestReorderSonosPlaylist:
         assert response["change"] == -1
         assert response["length"] == num_tracks - 1
         assert response["update_id"] != 0
-        spl = soco.music_library.browse(ml_item=test_playlist)
+        spl = playlist_items(soco, test_playlist)
         # FIXME remove the list on queue() call, when the deprecated
         # __getitem__ on ListOfMusicInfoItems is removed
-        que = list(soco.get_queue())[1:]
+        que = list(full_queue(soco))[1:]
         for s_item, q_item in zip(spl, que):
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
@@ -993,7 +1012,7 @@ class TestFavorites:
 
     def test_add_update_remove_favorite(self, soco):
         """Round-trip a favorite: add, verify, rename, verify, remove."""
-        queue = soco.get_queue()
+        queue = full_queue(soco)
         if len(queue) == 0:
             pytest.skip("Speaker queue is empty")
         track = queue[0]

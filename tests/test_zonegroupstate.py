@@ -265,17 +265,16 @@ def test_update_zgs_by_event_asyncio_stops_listener_when_subscribe_fails():
     fake_listener.async_stop.assert_awaited_once_with()
 
 
-def test_channel_assignment_cleared_after_unbonding():
-    """A reused player loses its channel when the map disappears."""
+def test_channel_cleared_when_unbonded():
+    """A player's channel follows the channel maps, and is cleared without one."""
     zgs = ZoneGroupState()
     zone = SoCo("192.168.1.101")
-    for mapping, expected in [
-        ("P:LF,RF;RINCON_000XXX1400:SW,SW", "SW,SW"),
-        ("RINCON_000XXX14001:LR", None),
-        ("P:LF,RF;RINCON_000XXX1400:SW", "SW"),
+    for attribute, expected in [
+        ('ChannelMapSet="P:LF,RF;RINCON_000XXX1400:SW,SW"', "SW,SW"),
+        ('ChannelMapSet="RINCON_000XXX14001:RF,RF"', None),
+        ('HTSatChanMapSet="P:LF,RF;RINCON_000XXX1400:SW"', "SW"),
         ("", None),
     ]:
-        field = f'ChannelMapSet="{mapping}"' if mapping else ""
-        payload = ZGS_PAYLOAD.replace('ZoneName="Living Room"', field)
-        zgs.process_payload(payload=payload, source="event", source_ip=zone.ip_address)
+        payload = ZGS_PAYLOAD.replace('ZoneName="Living Room"', attribute)
+        zgs.process_payload(payload=payload, source="event", source_ip="192.168.1.101")
         assert zone._channel == expected

@@ -160,6 +160,8 @@ def form_uri(item_id, service, is_track):
         uri = service.sonos_uri_from_id(item_id)
     else:
         uri = "x-rincon-cpcontainer:" + item_id
+        if service and service.account_serial:
+            uri += f"?sid={service.service_id}&sn={service.account_serial}"
     return uri
 
 
@@ -209,6 +211,9 @@ class MetadataDictBase:
 
     def __getattr__(self, key):
         """Return item from metadata in case of unknown attribute"""
+        # "metadata" is unset while an instance is being copied
+        if key == "metadata":
+            raise AttributeError(key)
         try:
             return self.metadata[key]
         except KeyError as error:

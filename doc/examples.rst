@@ -213,7 +213,7 @@ Getting the queue is done with the :meth:`~soco.core.SoCo.get_queue` method::
 
   >>> queue = device.get_queue()
   >>> queue
-  Queue(items=[<DidlMusicTrack 'b'Blackened'' at 0x7f2237006dd8>, ..., <DidlMusicTrack 'b'Dyers Eve'' at 0x7f2237006828>])
+  Queue(items=[<DidlMusicTrack 'Blackened' at 0x7f2237006dd8>, ..., <DidlMusicTrack 'Dyers Eve' at 0x7f2237006828>])
 
 The returned :class:`~soco.data_structures.Queue` object is a sequence
 of items from the queue, meaning that it can be iterated over and its
@@ -253,6 +253,42 @@ Clearing the queue is done with the
   >>> queue = device.get_queue()
   >>> len(queue)
   0
+
+.. _examples_favorites:
+
+Adding and removing favorites
+-----------------------------
+
+Use :meth:`~soco.favorites.Favorites.add` to add a music library item to
+Sonos Favorites. For example, assuming the library contains an album with
+at least one track::
+
+  >>> album = device.music_library.get_albums(max_items=1)[0]
+  >>> track = device.music_library.browse(album, max_items=1)[0]
+  >>> favorite = device.favorites.add(track)
+
+A custom internet radio stream can also be added as a favorite using a
+:class:`~soco.data_structures.DidlAudioBroadcast`.
+Replace the example stream URL with your own::
+
+  >>> from soco.data_structures import DidlAudioBroadcast, DidlResource
+  >>> station = DidlAudioBroadcast(
+  ...     title="My Station",
+  ...     parent_id="R:0/0",
+  ...     item_id="R:0/0/my-station",
+  ...     resources=[
+  ...         DidlResource(
+  ...             uri="x-rincon-mp3radio://https://example.com/stream.mp3",
+  ...             protocol_info="x-rincon-mp3radio:*:*:*",
+  ...         )
+  ...     ],
+  ... )
+  >>> favorite = device.favorites.add(station)
+
+The station is stored in Sonos Favorites, not the legacy My Radio Stations
+container. To remove a favorite, use :meth:`~soco.favorites.Favorites.remove`::
+
+  >>> device.favorites.remove(favorite)
 
 Listing and deleting music library shares
 -----------------------------------------

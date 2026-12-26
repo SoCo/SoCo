@@ -89,6 +89,11 @@ class Vartype(namedtuple("VartypeBase", "datatype, default, list, range")):
         return self.datatype
 
 
+def _is_read_only_action(action):
+    """Return whether a UPnP action only reads state, so may be cached."""
+    return action.startswith("Get") or action == "Browse"
+
+
 class Service:
     """A class representing a UPnP service.
 
@@ -193,6 +198,10 @@ class Service:
         Returns:
             callable: The callable to be invoked.
         """
+
+        # Special method lookups, such as __deepcopy__, are not UPnP actions
+        if action.startswith("__") and action.endswith("__"):
+            raise AttributeError(action)
 
         # Define a function to be invoked as the method, which calls
         # send_command.
@@ -432,13 +441,21 @@ class Service:
                 service description XML file) to be sent.
             args (list, optional): Relevant arguments as a list of (name,
                 value) tuples, as an alternative to ``kwargs``.
-            cache (Cache): A cache is operated so that the result will be
-                stored for up to ``cache_timeout`` seconds, and a subsequent
-                call with the same arguments within that period will be
-                returned from the cache, saving a further network call. The
-                cache may be invalidated or even primed from another thread
-                (for example if a UPnP event is received to indicate that
-                the state of the Sonos device has changed). If
+            cache (Cache): A cache is operated so that the result of a
+                read-only action (one whose name starts with ``Get``, or
+                ``Browse``) will be stored for up to ``cache_timeout``
+                seconds, and a subsequent call with the same arguments within
+                that period will be returned from the cache, saving a further
+                network call. Other actions, which may change the state of the
+                device, are always sent, and when they succeed they clear
+                this cache and the service's default cache, so that later
+                reads are not stale. An `AVTransport` action that changes
+                a queue also clears the default cache of the
+                `ContentDirectory` service, whose ``Browse`` results
+                include queues. The cache may be invalidated or even
+                primed from another thread (for example if a UPnP event
+                is received to indicate that the state of the Sonos device
+                has changed). If
                 ``cache_timeout`` is missing or `None`, the cache will use a
                 default value (which may be 0 - see
                 :attr:`~soco.services.Service.cache`). By default, the cache
@@ -471,10 +488,12 @@ class Service:
             args = self.compose_args(action, kwargs)
         if cache is None:
             cache = self.cache
-        result = cache.get(action, args)
-        if result is not None:
-            log.debug("Cache hit")
-            return result
+        read_only = _is_read_only_action(action)
+        if read_only:
+            result = cache.get(action, args)
+            if result is not None:
+                log.debug("Cache hit")
+                return result
 
         # Cache miss, so go ahead and make a network call
         headers, body = self.build_command(action, args)
@@ -497,9 +516,19 @@ class Service:
             # params are returned. By using response.text, we rely upon
             # the requests library to convert to unicode for us.
             result = self.unwrap_arguments(response.text) or True
-            # Store in the cache. There is no need to do this if there was an
-            # error, since we would want to try a network call again.
-            cache.put(result, action, args, timeout=cache_timeout)
+            # Store the result of a read in the cache. There is no need to do
+            # this if there was an error, since we would want to try a network
+            # call again. Any other action may have changed the device's
+            # state, so drop anything cached rather than serve stale reads.
+            if read_only:
+                cache.put(result, action, args, timeout=cache_timeout)
+            else:
+                self.cache.clear()
+                if cache is not self.cache:
+                    cache.clear()
+                # AVTransport writes the queues that ContentDirectory browses.
+                if self.service_type == "AVTransport" and "Queue" in action:
+                    self.soco.contentDirectory.cache.clear()
             return result
         elif status == 405:
             raise NotSupportedException(

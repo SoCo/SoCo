@@ -3,11 +3,22 @@
 # These tests require pytest.
 
 
+import copy
+import time
+
 import pytest
 
 from soco import SoCo
+from soco.cache import TimedCache
 from soco.exceptions import SoCoUPnPException, UnknownSoCoException
-from soco.services import ContentDirectory, Service, Action, Argument, Vartype
+from soco.services import (
+    AVTransport,
+    ContentDirectory,
+    Service,
+    Action,
+    Argument,
+    Vartype,
+)
 
 from unittest import mock
 
@@ -166,6 +177,16 @@ def test_method_dispatcher_function_creation(service):
     assert service.testing(service) == "Hello testing"
 
 
+def test_copy_sends_no_action(service):
+    """Special method lookups are not sent to the device as actions."""
+    with mock.patch("requests.post") as post:
+        assert getattr(service, "__deepcopy__", None) is None
+        duplicate = copy.copy(service)
+    post.assert_not_called()
+    assert duplicate.soco is service.soco
+    assert duplicate.cache is service.cache
+
+
 def test_method_dispatcher_arg_count(service):
     """_dispatcher should pass its args to send_command."""
     service.send_command = mock.Mock()
@@ -263,14 +284,17 @@ def test_build_command(service):
     }
 
 
-def test_send_command(service):
-    """Calling a command should result in a http request, unless the cache is
-    hit."""
+def _ok_response():
     response = mock.MagicMock()
     response.headers = {}
     response.status_code = 200
     response.text = DUMMY_VALID_RESPONSE
-    with mock.patch("requests.post", return_value=response) as fake_post:
+    return response
+
+
+def test_send_command(service):
+    """Sending a command should result in an http request."""
+    with mock.patch("requests.post", return_value=_ok_response()) as fake_post:
         result = service.send_command(
             "SetAVTransportURI",
             [
@@ -279,7 +303,6 @@ def test_send_command(service):
                 ("CurrentURIMetaData", ""),
                 ("Unicode", "μИⅠℂ☺ΔЄ💋"),
             ],
-            cache_timeout=2,
         )
         assert result == {"CurrentLEDState": "On", "Unicode": "μИⅠℂ☺ΔЄ💋"}
         fake_post.assert_called_once_with(
@@ -288,47 +311,117 @@ def test_send_command(service):
             data=DUMMY_VALID_ACTION.encode("utf-8"),
             timeout=20,
         )
-        # Now the cache should be primed, so try it again
-        fake_post.reset_mock()
-        result = service.send_command(
-            "SetAVTransportURI",
-            [
-                ("InstanceID", 0),
-                ("CurrentURI", "URI"),
-                ("CurrentURIMetaData", ""),
-                ("Unicode", "μИⅠℂ☺ΔЄ💋"),
-            ],
-            cache_timeout=0,
-        )
-        # The cache should be hit, so there should be no http request
-        assert not fake_post.called
-        # but this should not affect a call with different params
-        fake_post.reset_mock()
-        result = service.send_command(
-            "SetAVTransportURI",
-            [
-                ("InstanceID", 1),
-                ("CurrentURI", "URI2"),
-                ("CurrentURIMetaData", "abcd"),
-                ("Unicode", "μИⅠℂ☺ΔЄ💋"),
-            ],
-        )
-        assert fake_post.called
-        # calling again after the time interval will avoid the cache
-        fake_post.reset_mock()
-        import time
 
-        time.sleep(2)
-        result = service.send_command(
-            "SetAVTransportURI",
-            [
-                ("InstanceID", 0),
-                ("CurrentURI", "URI"),
-                ("CurrentURIMetaData", ""),
-                ("Unicode", "μИⅠℂ☺ΔЄ💋"),
-            ],
+
+@pytest.mark.parametrize("action", ["GetMediaInfo", "Browse"])
+def test_send_command_caches_read_only_action(service, action):
+    """A read-only action is cached for cache_timeout seconds."""
+    args = [("InstanceID", 0)]
+    with mock.patch("requests.post", return_value=_ok_response()) as fake_post:
+        service.send_command(action, args, cache_timeout=2)
+        assert fake_post.call_count == 1
+        # The cache is primed, so the same call doesn't hit the network
+        result = service.send_command(action, args)
+        assert result == {"CurrentLEDState": "On", "Unicode": "μИⅠℂ☺ΔЄ💋"}
+        assert fake_post.call_count == 1
+        # but a call with different arguments does
+        service.send_command(action, [("InstanceID", 1)])
+        assert fake_post.call_count == 2
+        # and so does the same call once the cache entry has expired
+        with mock.patch("soco.cache.time", return_value=time.time() + 3):
+            service.send_command(action, args)
+        assert fake_post.call_count == 3
+
+
+def test_send_command_never_caches_other_actions(service):
+    """An action that may change state is always sent, even if a
+    cache_timeout is given or the cache has a default timeout."""
+    service.cache.default_timeout = 10
+    args = [("InstanceID", 0), ("Speed", 1)]
+    with mock.patch("requests.post", return_value=_ok_response()) as fake_post:
+        service.send_command("Play", args, cache_timeout=10)
+        service.send_command("Play", args, cache_timeout=10)
+        service.send_command("Play", args)
+        assert fake_post.call_count == 3
+
+
+def test_send_command_other_action_clears_cache(service):
+    """A successful state-changing action drops cached reads."""
+    get_args = [("InstanceID", 0), ("Channel", "Master")]
+    with mock.patch("requests.post", return_value=_ok_response()) as fake_post:
+        service.send_command("GetVolume", get_args, cache_timeout=10)
+        service.send_command("GetVolume", get_args)
+        assert fake_post.call_count == 1
+        service.send_command(
+            "SetVolume",
+            [("InstanceID", 0), ("Channel", "Master"), ("DesiredVolume", 5)],
         )
-        assert fake_post.called
+        assert fake_post.call_count == 2
+        # The cached volume is gone, so it is read again
+        service.send_command("GetVolume", get_args)
+        assert fake_post.call_count == 3
+
+
+def test_write_with_custom_cache_invalidates_service_cache(service):
+    """A successful write invalidates both the custom and default caches."""
+    args = [("InstanceID", 0), ("Channel", "Master")]
+    other = TimedCache(default_timeout=10)
+    with mock.patch("requests.post", return_value=_ok_response()) as post:
+        before = service.send_command("GetMute", args, cache_timeout=10)
+        service.send_command("GetMute", args, cache=other)
+        post.return_value.text = DUMMY_VALID_RESPONSE.replace(
+            "CurrentLEDState>On", "CurrentLEDState>Off"
+        )
+        service.send_command("SetMute", args, cache=other)
+        assert service.send_command("GetMute", args) != before
+        assert service.send_command("GetMute", args, cache=other) != before
+        assert post.call_count == 5
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "AddURIToQueue",
+        "AddMultipleURIsToQueue",
+        "AddURIToSavedQueue",
+        "RemoveTrackFromQueue",
+        "RemoveTrackRangeFromQueue",
+        "RemoveAllTracksFromQueue",
+        "ReorderTracksInQueue",
+        "ReorderTracksInSavedQueue",
+        "CreateSavedQueue",
+        "SaveQueue",
+    ],
+)
+def test_transport_write_invalidates_browse(service, action):
+    """Queue mutations invalidate cached ContentDirectory Browse results."""
+    directory = ContentDirectory(service.soco)
+    service.soco.contentDirectory = directory
+    transport = AVTransport(service.soco)
+    args = [("ObjectID", "Q:0")]
+    with mock.patch("requests.post", return_value=_ok_response()) as post:
+        before = directory.send_command("Browse", args, cache_timeout=10)
+        assert directory.send_command("Browse", args) == before
+        assert post.call_count == 1
+        post.return_value.text = DUMMY_VALID_RESPONSE.replace(
+            "CurrentLEDState>On", "CurrentLEDState>Off"
+        )
+        transport.send_command(action, [("InstanceID", 0)])
+        assert directory.send_command("Browse", args) != before
+        assert post.call_count == 3
+
+
+def test_transport_non_queue_write_keeps_browse_cache(service):
+    """Do not invalidate ContentDirectory for unrelated transport writes."""
+    directory = ContentDirectory(service.soco)
+    service.soco.contentDirectory = directory
+    transport = AVTransport(service.soco)
+    args = [("ObjectID", "Q:0")]
+    with mock.patch("requests.post", return_value=_ok_response()) as post:
+        before = directory.send_command("Browse", args, cache_timeout=10)
+        transport.send_command("Stop", [("InstanceID", 0)])
+        assert directory.send_command("Browse", args) == before
+        assert post.call_count == 2
 
 
 def test_build_command_content_directory(content_directory_service):
