@@ -650,3 +650,15 @@ def test_parsed_didl_objects_are_independent():
     data_structures_entry.from_didl_string.cache_clear()
     cache_info = data_structures_entry.from_didl_string.cache_info()
     assert cache_info.hits == cache_info.misses == cache_info.currsize == 0
+
+
+def test_audio_line_in_didl_round_trip():
+    """A line-in item can be parsed back from its own DIDL-Lite string."""
+    from soco.data_structures_entry import from_didl_string
+
+    line_in = data_structures.DidlAudioLineIn(
+        title="Line-In", parent_id="AI:", item_id="AI:0"
+    )
+    parsed = from_didl_string(data_structures.to_didl_string(line_in))
+    assert parsed == [line_in]
+    assert parsed[0].title == "Line-In"
