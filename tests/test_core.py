@@ -660,6 +660,7 @@ class TestSoco:
             [("VariableName", "R_CustomerID")]
         )
 
+
 class TestAVTransport:
     @pytest.fixture
     def moco_queue_3(self, moco):
