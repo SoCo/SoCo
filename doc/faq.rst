@@ -10,16 +10,17 @@ This page contains answers to a few commonly asked questions.
 Why can't I play a URI from music service X with the :meth:`~soco.core.SoCo.play_uri` method?
 ---------------------------------------------------------------------------------------------
 
-The :meth:`~soco.core.SoCo.play_uri` method is only for playing URIs
-with un-restricted access such as podcasts, certain radio stations or
-sound clips on webpages. In short, the
-:meth:`~soco.core.SoCo.play_uri` method is for anything that will play
-as a sound file in your browser without authentication.
+A speaker needs a resource it can resolve and the metadata required by
+the service. A link to a service's web page usually identifies a page
+for a human reader. For configured accounts,
+:class:`~soco.music_services.browser.MusicServiceBrowser` builds the player
+URI and DIDL metadata together. Use ``browser.play(item)`` for direct
+playback or ``browser.play_now(item)`` for queue playback. Use the matching
+account when the same service is linked more than once.
 
-To play music from a music service, you will need to go via the
-:mod:`~soco.music_services.music_service` module. Here you can search
-or browse to obtain music service items, which can be added to the
-queue and played.
+See :doc:`controller-features` for queue insertion, replacement and
+provider limitations. The legacy :mod:`~soco.music_services.music_service`
+API also supports browsing and searching.
 
 Why can't I add a URI from music service X to the queue with the :meth:`~soco.core.SoCo.add_uri_to_queue` method?
 -----------------------------------------------------------------------------------------------------------------
@@ -50,7 +51,7 @@ How can I save, then restore the previous playing Sonos state ?
 
 This is useful for scenarios such as when you want to switch to radio,
 an announcement or doorbell sound and then back to what was playing previously.
-Documentation of the Snapshot :mod:`~soco.snapshot` module.
+See :mod:`~soco.snapshot` for details.
 
 SoCo provides a snapshot module that captures the current state of a player and
 then when requested re-instates that state. Examples of its use are:

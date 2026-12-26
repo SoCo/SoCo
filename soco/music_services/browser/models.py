@@ -57,6 +57,7 @@ class MusicServiceBrowseItem:
         renameable=None,
         is_user_content=None,
         can_shuffle=None,
+        dynamic=None,
     ):
         self.item_id = item_id
         self.title = title
@@ -94,6 +95,7 @@ class MusicServiceBrowseItem:
         self.renameable = renameable
         self.is_user_content = is_user_content
         self.can_shuffle = can_shuffle
+        self.dynamic = dynamic
         self.is_favorite = is_favorite
         self.is_explicit = is_explicit
         self.can_seek = can_seek
@@ -134,9 +136,11 @@ class MusicServiceBrowseItem:
         """
         if self.can_enumerate is not None:
             return self.can_enumerate
+        # Providers often wrap a station in a collection for display.
+        # Opening its detail is independent of enumerating children.
+        if self.resource_type in ("station", "stream", "program"):
+            return False
         if self.source_transport == "content":
-            if self.item_type == "station":
-                return False
             if self.item_type == "unknown" and not self.title:
                 return False
         return self.kind == "mediaCollection"
@@ -173,6 +177,25 @@ class MusicServiceBrowseSection:
         self.layout = layout or {}
         self.raw = raw or {}
 
+    def as_item(self):
+        """Project a preview as a navigable item for the flat result list."""
+        return MusicServiceBrowseItem(
+            item_id=self.section_id,
+            title=self.title,
+            kind="mediaCollection",
+            item_type="section",
+            album_art_uri=_artwork_uri(self.raw)
+            or _artwork_uri(self.raw.get("content")),
+            source_transport="content-section",
+            display_type=self.display_type,
+            can_play=self.can_play,
+            can_enumerate=self.can_enumerate,
+            can_add_to_favorites=self.can_add_to_favorites,
+            is_ephemeral=self.is_ephemeral,
+            is_favorite=self.is_favorite,
+            raw=dict(self.raw),
+        )
+
     def __repr__(self):
         return (
             f"<{self.__class__.__name__} {self.title!r} "
@@ -187,6 +210,11 @@ class MusicServiceBrowseResult:
     consumed SOAP page size for advancing the provider index, or ``None``
     for a modern root preview or a merged multi-route search. Merged searches
     carry individual offsets/counts in ``variant_pages``.
+
+    Pass ``next_variant_indices`` to search as ``variant_indices`` for the
+    next page. A None offset skips that route. Stop when every offset is
+    None. Check ``pagination_error`` for a wrong page or a stalled provider
+    before treating the results as complete.
     """
 
     def __init__(
@@ -218,6 +246,8 @@ class MusicServiceBrowseResult:
         self.presentation = presentation
         self.presentation_error = presentation_error
         self.variant_pages = list(variant_pages or [])
+        self.next_variant_indices = {}
+        self.pagination_error = ""
         self.raw = raw
 
     def __repr__(self):
@@ -254,6 +284,7 @@ def _resource_fields(field, policy):
         "renameable": policy("renameable"),
         "is_user_content": policy("userContent"),
         "can_shuffle": policy("canShuffle"),
+        "dynamic": field("dynamic"),
     }
 
 

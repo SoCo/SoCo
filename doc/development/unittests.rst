@@ -58,6 +58,14 @@ where the IP address should be replaced with the IP address of the Sonos® unit
 you want to use for the tests. The unit must be playing, with at least one item
 in its queue, when the tests are started.
 
+.. warning::
+
+   Use a dedicated test room. The hardware fixture saves a temporary
+   playlist, clears and rebuilds the queue, and restarts playback. Some
+   tests change volume, equalization, favorites and playlists. An interrupted
+   run may leave those changes in place. For offline tests only, run
+   ``python -m pytest -m "not integration"``.
+
 Writing unit tests
 ==================
 

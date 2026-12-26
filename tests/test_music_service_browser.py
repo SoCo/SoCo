@@ -3670,3 +3670,196 @@ def test_metadata_retry_limit(monkeypatch, code, status, expected):
         client.get_metadata()
     assert not isinstance(error.value, MusicServiceAuthException)
     assert len(calls) == expected
+
+
+def audit_browser(monkeypatch, *replies, **kwargs):
+    service = FakeService(**kwargs)
+    monkeypatch.setattr(browser, "MusicService", lambda *a, **kw: service)
+    session = FakeSession(post_responses=[FakeResponse(content=r) for r in replies])
+    return MusicServiceBrowser(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+
+@pytest.mark.parametrize("operation", ["browse", "search"])
+@pytest.mark.parametrize(
+    "bad", [b"<unrelated/>", b"<count>-1</count>", b"<total>bad</total>"]
+)
+def test_bad_page_is_not_a_successful_empty_result(monkeypatch, operation, bad):
+    xml = SMAPI_METADATA if operation == "browse" else SEARCH_RESPONSE
+    if bad.startswith(b"<unrelated"):
+        xml = bad
+    else:
+        xml = re.sub(rb"<(count|total)>[0-9]+</\1>", bad, xml, count=1)
+    client = audit_browser(monkeypatch, xml)
+    with pytest.raises(MusicServiceException):
+        if operation == "browse":
+            client.get_metadata()
+        else:
+            client.search("tracks")
+
+
+def test_soap_fault_status_and_provider_code_are_independent(monkeypatch):
+    client = audit_browser(
+        monkeypatch,
+        b"""<Envelope><Body><Fault>
+      <faultcode>Client.ItemNotFound</faultcode><faultstring>unavailable</faultstring>
+      <detail><SonosError>12</SonosError></detail></Fault></Body></Envelope>""",
+    )
+    with pytest.raises(MusicServiceException) as caught:
+        client.get_metadata("station")
+    assert caught.value.http_status == 200
+    assert caught.value.fault_code == "Client.ItemNotFound"
+    assert caught.value.sonos_error == "12"
+
+
+def test_classic_search_stalled_page_is_not_cached(monkeypatch):
+    stalled = SMAPI_METADATA.replace(b"<count>2", b"<count>0")
+    client = audit_browser(monkeypatch, stalled, SMAPI_METADATA, search_variants={})
+    with pytest.raises(MusicServiceException, match="pagination"):
+        client.available_search_categories
+    assert client.available_search_categories == []
+    assert len(client.session.post_calls) == 2
+
+
+def test_search_skips_exhausted_routes_and_preserves_order(monkeypatch):
+    client = audit_browser(
+        monkeypatch,
+        SEARCH_RESPONSE,
+        SEARCH_RESPONSE.replace(b"<total>1", b"<total>2"),
+        SEARCH_RESPONSE.replace(b"track:1", b"track:2"),
+        search_variants={"tracks": [("same", "a"), ("same", "b")]},
+    )
+    first = client.search("tracks")
+    a, b = first.variant_pages
+    assert first.next_variant_indices == {a["route_key"]: None, b["route_key"]: 1}
+    second = client.search("tracks", variant_indices=first.next_variant_indices)
+    assert [i.item_id for i in second.items] == ["track:2"]
+    assert len(client.session.post_calls) == 3
+    assert second.variant_pages[0]["mapped_id"] == "b"
+    assert second.next_variant_indices == {a["route_key"]: None, b["route_key"]: None}
+
+
+def test_misaligned_search_does_not_offer_a_continuation(monkeypatch):
+    xml = SEARCH_RESPONSE.replace(b"<count>", b"<index>100</index><count>").replace(
+        b"<total>1", b"<total>903"
+    )
+    result = audit_browser(monkeypatch, xml).search("tracks", index=81)
+    assert result.index == 100
+    assert result.pagination_error == "wrong-page"
+    assert list(result.next_variant_indices.values()) == [None]
+
+
+def test_change_check_respects_disabled_and_partial_updates(monkeypatch):
+    def reply(fields):
+        return f"<getLastUpdateResult>{fields}</getLastUpdateResult>".encode()
+
+    client = audit_browser(
+        monkeypatch,
+        reply("<catalog>a</catalog><favorites>1</favorites>"),
+        reply("<catalog>b</catalog><autoRefreshEnabled>false</autoRefreshEnabled>"),
+        reply("<favorites>1</favorites>"),
+        reply("<catalog>b</catalog>"),
+        reply("<favorites>2</favorites>"),
+    )
+    client._classic_search_cache = ["cached"]
+    assert not client.refresh_if_changed()
+    assert not client.refresh_if_changed()
+    assert not client.refresh_if_changed()
+    assert client._classic_search_cache == ["cached"]
+    assert client.refresh_if_changed()
+    assert client._classic_search_cache is None
+    assert client.refresh_if_changed()
+
+
+@pytest.mark.parametrize("value", [None, True, "1.+0", "1.0 ", "0._5", "1.0.0"])
+def test_malformed_explicit_schema_version(value):
+    from soco.music_services.browser.content import _validate_manifest_schema
+
+    with pytest.raises(MusicServiceException):
+        _validate_manifest_schema({"schemaVersion": value}, "Example")
+
+
+@pytest.mark.parametrize(
+    "kind", ["station.broadcast", "trackList.program", "stream", "program"]
+)
+def test_station_detail_does_not_imply_children(kind):
+    for policy in [None, True, False]:
+        item = MusicServiceBrowseItem(
+            "x", "Example", "mediaCollection", kind, can_enumerate=policy
+        )
+        assert item.can_browse is (policy is True)
+        assert item.can_enumerate is policy
+
+
+def test_dynamic_properties_preserve_zero_and_multiple_values(monkeypatch):
+    body = SMAPI_METADATA.replace(
+        b"<title>Library</title>",
+        b"""<title>Library</title>
+      <dynamic><property><name>rating</name><value>0</value></property>
+      <property><name>other</name><value>live</value></property></dynamic>""",
+    )
+    item = audit_browser(monkeypatch, body).get_metadata().items[0]
+    assert item.dynamic == {
+        "property": [
+            {"name": "rating", "value": "0"},
+            {"name": "other", "value": "live"},
+        ]
+    }
+
+
+def test_typed_section_named_root_uses_soap_and_keeps_identity(monkeypatch):
+    view = {
+        "id": {"objectId": "root"},
+        "content": {"container": {"name": "Home collection"}},
+        "browsePolicies": {"canEnumerate": True, "canPlay": False},
+        "items": [{"id": {"objectId": "song"}, "content": {"track": {"name": "Song"}}}],
+    }
+    client = audit_browser(
+        monkeypatch,
+        SMAPI_METADATA,
+        SMAPI_METADATA,
+        manifest_uri="https://test.invalid/manifest",
+    )
+    client.session.get_responses.extend(
+        [
+            FakeResponse(
+                json_value={
+                    "endpoints": [
+                        {"type": "browse", "uri": "https://test.invalid/home"}
+                    ]
+                }
+            ),
+            FakeResponse(json_value={"views": [view]}),
+        ]
+    )
+    home = client.get_metadata()
+    section = home.sections[0]
+    assert section.items[0].section == "root"
+    assert home.items[0].can_play is section.can_play is False
+    for entry in (section, home.items[0]):
+        assert client.get_metadata(entry).transport == "smapi"
+    assert len(client.session.get_calls) == len(client.session.post_calls) == 2
+
+
+def test_browse_retains_reported_display_type_and_missing_counts(monkeypatch):
+    xml = SMAPI_METADATA.replace(
+        b"<index>0</index><count>2</count><total>2</total>",
+        b"<displayType>GridView</displayType>",
+    )
+    client = audit_browser(monkeypatch, xml)
+    result = client.get_metadata("albums", index=3)
+    assert result.raw["displayType"] == "GridView"
+    assert result.raw["reported"] == {}
+    assert result.count == 2 and result.index == 3
+
+
+@pytest.mark.parametrize("body", [b"", b"<getMetadataResponse/>"])
+def test_empty_optional_search_response_only_on_first_page(monkeypatch, body):
+    response = b"<Envelope><Body>" + body + b"</Body></Envelope>"
+    client = audit_browser(monkeypatch, response, response, response, search_variants={})
+    assert client.available_search_categories == []
+    with pytest.raises(MusicServiceException, match="result"):
+        client.get_metadata("songs")
+    with pytest.raises(MusicServiceException, match="result"):
+        client.get_metadata("search", index=100)

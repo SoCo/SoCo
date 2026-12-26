@@ -221,6 +221,16 @@ class _SocoSingletonBase(metaclass=_ArgsSingleton):
     """The base class for the SoCo class."""
 
 
+def _validate_queue_index(index):
+    """Reject invalid track numbers before making any transport changes."""
+    if (
+        not isinstance(index, int)
+        or isinstance(index, bool)
+        or not 0 <= index < 0xFFFFFFFF
+    ):
+        raise ValueError("Expected a nonnegative queue index")
+
+
 def only_on_master(function):
     """Decorator that raises SoCoSlaveException on master call on slave."""
 
@@ -293,6 +303,8 @@ class SoCo(_SocoSingletonBase):
     ..  autosummary::
 
         get_queue
+        iter_queue_items
+        get_queue_info
         queue_size
         add_to_queue
         add_uri_to_queue
@@ -861,6 +873,7 @@ class SoCo(_SocoSingletonBase):
             index (int): 0-based index of the track to play
             start (bool): If the item that has been set should start playing
         """
+        _validate_queue_index(index)
         # Grab the speaker's information if we haven't already since we'll need
         # it in the next step.
         if not self.speaker_info:
@@ -1041,7 +1054,7 @@ class SoCo(_SocoSingletonBase):
             track (int): The (zero-based) track index in the queue
 
         Raises:
-            ValueError: If neither position nor track are specified.
+            ValueError: If both arguments are absent or either is invalid.
             SoCoUPnPException: UPnP Error 701 if seeking is not supported,
                 UPnP Error 711 if the target is invalid.
 
@@ -1059,15 +1072,19 @@ class SoCo(_SocoSingletonBase):
         if track is None and position is None:
             raise ValueError("No position or track information given")
 
+        if position is not None and (
+            not isinstance(position, str)
+            or not re.fullmatch(r"[0-9]{1,2}:[0-5][0-9]:[0-5][0-9]", position)
+        ):
+            raise ValueError("invalid timestamp, use HH:MM:SS format")
+
         if track is not None:
+            _validate_queue_index(track)
             self.avTransport.Seek(
                 [("InstanceID", 0), ("Unit", "TRACK_NR"), ("Target", track + 1)]
             )
 
         if position is not None:
-            if not re.match(r"^[0-9][0-9]?:[0-9][0-9]:[0-9][0-9]$", position):
-                raise ValueError("invalid timestamp, use HH:MM:SS format")
-
             self.avTransport.Seek(
                 [("InstanceID", 0), ("Unit", "REL_TIME"), ("Target", position)]
             )
@@ -2708,6 +2725,35 @@ class SoCo(_SocoSingletonBase):
         # pylint: disable=star-args
         return Queue(queue, **metadata)
 
+    def iter_queue_items(self, page_size=100, full_album_art_uri=False):
+        """Yield tracks in order, fetching each page only when needed.
+
+        A speaker can return fewer items than requested. Advance by the
+        actual number received. If the queue changes between pages or a page
+        is unexpectedly empty, raise SoCoException so the caller can restart.
+        """
+        if (
+            not isinstance(page_size, int)
+            or isinstance(page_size, bool)
+            or page_size < 1
+        ):
+            raise ValueError("page_size must be a positive integer")
+        start = 0
+        while True:
+            page = self.get_queue(
+                start=start, max_items=page_size, full_album_art_uri=full_album_art_uri
+            )
+            if start == 0:
+                revision, total = page.update_id, page.total_matches
+            elif (page.update_id, page.total_matches) != (revision, total):
+                raise SoCoException("Queue changed during pagination")
+            if not page and start < total:
+                raise SoCoException("Queue returned an empty page before the end")
+            yield from page
+            start += len(page)
+            if start >= total:
+                return
+
     @property
     def queue_size(self):
         """int: Size of the queue."""
@@ -2850,21 +2896,21 @@ class SoCo(_SocoSingletonBase):
             )
 
     @only_on_master
-    def remove_from_queue(self, index):
+    def remove_from_queue(self, index, update_id=0):
         """Remove a track from the queue by index. The index number is
         required as an argument, where the first index is 0.
 
         Args:
             index (int): The (0-based) index of the track to remove
+            update_id (int): Queue revision to edit, or 0 for the current queue.
         """
-        # TODO: what do these parameters actually do?
-        updid = "0"
+        _validate_queue_index(index)
         objid = "Q:0/" + str(index + 1)
         self.avTransport.RemoveTrackFromQueue(
             [
                 ("InstanceID", 0),
                 ("ObjectID", objid),
-                ("UpdateID", updid),
+                ("UpdateID", str(update_id)),
             ]
         )
 
@@ -2908,7 +2954,7 @@ class SoCo(_SocoSingletonBase):
         return int(response["NewUpdateID"])
 
     @only_on_master
-    def reorder_queue(self, start, num_tracks, insert_before):
+    def reorder_queue(self, start, num_tracks, insert_before, update_id=0):
         """Move a block of tracks within the queue.
 
         ``insert_before`` is evaluated against the queue before the move;
@@ -2919,14 +2965,17 @@ class SoCo(_SocoSingletonBase):
             num_tracks (int): The number of tracks to move.
             insert_before (int): The 0-based index before which to insert
                 the block.
+            update_id (int): Queue revision to edit, or 0 for the current queue.
 
         Raises:
             ValueError: If the arguments are out of range, or
                 ``insert_before`` falls inside the moved block.
         """
-        self._reorder_queue(start, num_tracks, insert_before, self.queue_size)
+        self._reorder_queue(
+            start, num_tracks, insert_before, self.queue_size, update_id
+        )
 
-    def _reorder_queue(self, start, num_tracks, insert_before, queue_length):
+    def _reorder_queue(self, start, num_tracks, insert_before, queue_length, update_id):
         """Move a block of tracks within a queue of the given length.
 
         See :py:meth:`reorder_queue`.
@@ -2952,12 +3001,12 @@ class SoCo(_SocoSingletonBase):
                 ("StartingIndex", start + 1),
                 ("NumberOfTracks", num_tracks),
                 ("InsertBefore", insert_before + 1),
-                ("UpdateID", 0),
+                ("UpdateID", update_id),
             ]
         )
 
     @only_on_master
-    def move_in_queue(self, start, new_pos):
+    def move_in_queue(self, start, new_pos, update_id=0):
         """Move a single track to a new position in the queue.
 
         This is a convenience method for :py:meth:`reorder_queue`. As with
@@ -2973,6 +3022,7 @@ class SoCo(_SocoSingletonBase):
             start (int): The 0-based index of the track to move.
             new_pos (int): The 0-based index the track should have after the
                 move.
+            update_id (int): Queue revision to edit, or 0 for the current queue.
 
         Raises:
             ValueError: If ``start`` or ``new_pos`` is out of range.
@@ -2985,7 +3035,7 @@ class SoCo(_SocoSingletonBase):
         # reorder_queue inserts before an index in the queue as it was before
         # the move, so moving a track later needs the index after new_pos
         insert_before = new_pos + 1 if new_pos > start else new_pos
-        self._reorder_queue(start, 1, insert_before, queue_length)
+        self._reorder_queue(start, 1, insert_before, queue_length, update_id)
 
     @deprecated("0.13", "soco.music_library.get_favorite_radio_shows", "0.15", True)
     def get_favorite_radio_shows(self, start=0, max_items=100):

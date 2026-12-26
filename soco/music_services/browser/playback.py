@@ -14,7 +14,7 @@ their own together with :meth:`SoCo.play_uri` /
 from xml.sax.saxutils import escape, quoteattr
 
 from ...exceptions import MusicServiceAuthException, MusicServiceException
-from .models import MusicServiceBrowseItem
+from .models import MusicServiceBrowseItem, _legacy_item
 from .util import _explicit_bool
 
 # MIME type -> file extension for ``x-sonos-http:`` track URIs.
@@ -116,10 +116,21 @@ def normalize_item_type(item_type):
     return str(item_type).rsplit(".", 1)[-1].lower()
 
 
-def _prefix_for(browser, item_type):
+def _amazon_hls_track(browser, item_type, mime):
+    """Match Amazon tracks returned by the player's SOAP queue expansion."""
+    return (
+        int(browser.service_id) == 201
+        and item_type == "track"
+        and mime.lower() in _HLS_MIME_TYPES
+    )
+
+
+def _prefix_for(browser, item_type, mime=""):
     """Choose the Sonos prefix separately from the opaque provider ID."""
     if item_type not in _ITEM_ID_PREFIXES:
         raise MusicServiceException(f"Unsupported playback type {item_type!r}")
+    if _amazon_hls_track(browser, item_type, mime):
+        return "10030028"
     if item_type == "track":
         return _TRACK_PREFIX_OVERRIDES.get(
             int(browser.service_id), _ITEM_ID_PREFIXES["track"]
@@ -132,12 +143,15 @@ def _flags_from_prefix(prefix):
     return int(prefix, 16) & 0xFFFF
 
 
-def resolve_item(browser, item):
+def resolve_item(browser, item, *, for_playback=False):
     """Resolve the fields needed to build a playback URI and DIDL.
 
     Args:
         browser (MusicServiceBrowser): The service/account to play through.
-        item (MusicServiceBrowseItem or str): A browsed item or raw item id.
+        item (MusicServiceBrowseItem or str):
+            A browsed item or raw item id.
+        for_playback (bool): Reject explicit play denials. Other consumers
+            such as favorites can still resolve the resource.
 
     Returns:
         tuple: ``(item_id, item_type, mime, title)``. ``item_type`` is the
@@ -145,6 +159,8 @@ def resolve_item(browser, item):
         when the provider does not advertise them).
     """
     if isinstance(item, MusicServiceBrowseItem):
+        if for_playback and item.can_play is False:
+            raise MusicServiceException("Provider item is not playable")
         item_id = item.item_id
         title = item.title
         item_type = normalize_item_type(item.item_type)
@@ -172,7 +188,12 @@ def resolve_item(browser, item):
                 raise
             metadata = None
         if metadata:
-            metadata_type = normalize_item_type(metadata.get("itemType"))
+            resolved = _legacy_item(metadata)
+            if resolved.item_id and resolved.item_id != item_id:
+                raise MusicServiceException("Provider returned different item metadata")
+            if for_playback and resolved.can_play is False:
+                raise MusicServiceException("Provider item is not playable")
+            metadata_type = normalize_item_type(resolved.item_type)
             if item_type not in _ITEM_CLASSES:
                 item_type = metadata_type or item_type
             mime = str(metadata.get("mimeType") or mime or "").lower()
@@ -216,7 +237,7 @@ def build_uri(browser, item_id, item_type, mime=""):
 
     service_id = int(browser.service_id)
     serial = browser.account.serial_number
-    prefix = _prefix_for(browser, item_type)
+    prefix = _prefix_for(browser, item_type, mime or "")
     flags = _flags_from_prefix(prefix)
     mime = (mime or "").lower()
 
@@ -247,6 +268,8 @@ def build_uri(browser, item_id, item_type, mime=""):
         return _uri("x-sonosapi-rtrecent:", item_id, "", service_id, flags, serial)
 
     if mime in _HLS_MIME_TYPES:
+        if _amazon_hls_track(browser, item_type, mime):
+            item_id = escape_id(item_id)
         return _uri("x-sonosapi-hls-static:", item_id, "", service_id, flags, serial)
 
     extension = _MIME_TO_EXT.get(mime)
@@ -291,13 +314,18 @@ def build_metadata(browser, item_id, title, item_type, mime="", uri=""):
     matching protocolInfo.
     """
     item_type = normalize_item_type(item_type)
-    prefix = _prefix_for(browser, item_type)
+    prefix = _prefix_for(browser, item_type, mime or "")
     klass = _ITEM_CLASSES[item_type]
-    if uri.startswith("x-sonos-http:"):
+    amazon_hls = _amazon_hls_track(browser, item_type, mime or "")
+    if uri.startswith("x-sonos-http:") or amazon_hls:
         item_id = escape_id(item_id)
     full_id = prefix + item_id
     desc = browser.account.udn or browser.music_service.desc
-    protocol_info = _protocol_info(item_type, mime)
+    protocol_info = (
+        "sonos.com-http:*:application/x-mpegURL:*"
+        if amazon_hls
+        else _protocol_info(item_type, mime)
+    )
     res = ""
     if uri and protocol_info:
         res = f'<res protocolInfo="{protocol_info}">' f"{escape(uri)}</res>"

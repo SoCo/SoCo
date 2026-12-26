@@ -1,5 +1,6 @@
 """Manifest-driven content home-page browsing."""
 
+import re
 import uuid
 from collections.abc import Mapping
 
@@ -24,21 +25,20 @@ def _validate_manifest_schema(manifest, service_name):
     Older descriptors can omit the version; retain that backward-compatible
     exception rather than accepting unsupported future schema versions.
     """
-    version = manifest.get("schemaVersion")
-    if version is None:
+    if "schemaVersion" not in manifest:
         return
-    parts = str(version).split(".")
-    if len(parts) != 2:
+    version = manifest["schemaVersion"]
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+", version):
         raise MusicServiceException(
             f"{service_name} manifest has invalid schemaVersion {version!r}"
         )
     try:
-        major, minor = map(int, parts)
+        major, minor = map(int, version.split("."))
     except ValueError as error:
         raise MusicServiceException(
             f"{service_name} manifest has invalid schemaVersion {version!r}"
         ) from error
-    if min(major, minor) < 0 or (major, minor) > (1, 0):
+    if (major, minor) > (1, 0):
         raise MusicServiceException(
             f"{service_name} manifest schemaVersion {version!r} is unsupported"
         )

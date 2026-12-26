@@ -843,3 +843,185 @@ def test_optional_metadata_failure_keeps_typed_uri(kind):
     browser.get_media_metadata.side_effect = MusicServiceAuthException("expired")
     with pytest.raises(MusicServiceAuthException):
         resolve_item(browser, item)
+
+
+def queue_track(**kwargs):
+    return MusicServiceBrowseItem(
+        "song:1", "A & B", "mediaMetadata", "track", mime_type="audio/mpeg", **kwargs
+    )
+
+
+@pytest.mark.parametrize("container", [False, True])
+@pytest.mark.parametrize("active, expected", [(True, 4), (False, 1)])
+def test_play_next_uses_active_source_and_shuffle_flag(container, active, expected):
+    browser = make_collection_browser()
+    player = browser.device
+    player.get_current_media_info.return_value = {
+        "uri": "x-rincon-queue:RINCON_1#0" if active else "x-sonosapi-radio:test"
+    }
+    player.get_current_track_info.return_value = {"playlist_position": "3"}
+    item = make_collection() if container else queue_track()
+    browser.add_to_queue(item, as_next=True)
+    fields = dict(player.avTransport.AddURIToQueue.call_args.args[0])
+    assert fields["DesiredFirstTrackNumberEnqueued"] == expected
+    assert fields["EnqueueAsNext"] == 1
+    if not active:
+        player.get_current_track_info.assert_not_called()
+    player.play_from_queue.assert_not_called()
+
+
+def test_track_append_matches_direct_playback():
+    browser = make_collection_browser()
+    player = browser.device
+    player.avTransport.AddURIToQueue.return_value = {
+        "FirstTrackNumberEnqueued": "9",
+        "NumTracksAdded": "1",
+    }
+    assert browser.add_to_queue(queue_track(), timeout=7) == (9, 1)
+    call = player.avTransport.AddURIToQueue.call_args
+    fields = dict(call.args[0])
+    assert call.kwargs == {"timeout": 7}
+    assert fields["DesiredFirstTrackNumberEnqueued"] == fields["EnqueueAsNext"] == 0
+    player.get_current_media_info.assert_not_called()
+    player.play_uri.assert_not_called()
+    browser.play(queue_track())
+    player.play_uri.assert_called_once_with(
+        fields["EnqueuedURI"], meta=fields["EnqueuedURIMetaData"]
+    )
+
+
+@pytest.mark.parametrize("track", ["NOT_IMPLEMENTED", "-1", None, "4294967295"])
+def test_next_rejects_unresolved_track(track):
+    browser = make_collection_browser()
+    browser.device.get_current_media_info.return_value = {"uri": "x-rincon-queue:A#0"}
+    browser.device.get_current_track_info.return_value = {"playlist_position": track}
+    with pytest.raises(MusicServiceException):
+        browser.add_to_queue(queue_track(), as_next=True)
+    browser.device.avTransport.AddURIToQueue.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "field", [{"id": "other"}, {"trackMetadata": {"canPlay": "false"}}]
+)
+def test_play_rejects_mismatched_or_denied_metadata(field):
+    browser = make_collection_browser()
+    browser.get_media_metadata = Mock(
+        return_value={"itemType": "track", "mimeType": "audio/mpeg", **field}
+    )
+    with pytest.raises(MusicServiceException):
+        browser.play("song:1")
+    browser.device.play_uri.assert_not_called()
+
+
+def test_replace_rejects_same_size_queue_revision_change():
+    browser = make_collection_browser()
+    browser.device.queue_size = 2
+    browser.device.avTransport.AddURIToQueue.return_value["NewUpdateID"] = "18"
+    browser.device.get_queue.return_value = SimpleNamespace(
+        total_matches=7, update_id=19
+    )
+    with pytest.raises(MusicServiceException, match="Queue changed"):
+        browser.play_container(make_collection(), replace_queue=True)
+    browser.device.remove_range_from_queue.assert_not_called()
+    browser.device.play_from_queue.assert_not_called()
+
+
+@pytest.mark.parametrize("replace", [True, False])
+def test_play_now_uses_selected_room_and_queue_position(replace):
+    browser = make_collection_browser()
+    target = Mock(is_coordinator=True, queue_size=2)
+    target.get_current_media_info.return_value = {"uri": "x-rincon-queue:A#0"}
+    target.get_current_track_info.return_value = {"playlist_position": "1"}
+    target.avTransport.AddURIToQueue.return_value = {
+        "FirstTrackNumberEnqueued": "3" if replace else "2",
+        "NumTracksAdded": "1",
+    }
+    target.get_queue.return_value = SimpleNamespace(total_matches=3, update_id=13)
+    assert browser.play_now(queue_track(), device=target, replace_queue=replace) == 1
+    fields = dict(target.avTransport.AddURIToQueue.call_args.args[0])
+    assert fields["DesiredFirstTrackNumberEnqueued"] == (0 if replace else 2)
+    if replace:
+        target.remove_range_from_queue.assert_called_once_with(0, 2, update_id=13)
+    else:
+        target.remove_range_from_queue.assert_not_called()
+    target.play_from_queue.assert_called_once_with(0 if replace else 1)
+    assert not browser.device.mock_calls
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"as_next": "false"},
+        {"position": True},
+        {"position": -1},
+        {"position": 2, "as_next": True},
+        {"position": 2**32},
+    ],
+)
+def test_bad_queue_options_never_enqueue(kwargs):
+    browser = make_collection_browser()
+    with pytest.raises(ValueError):
+        browser.add_to_queue(queue_track(), **kwargs)
+    browser.device.avTransport.AddURIToQueue.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        {},
+        {"FirstTrackNumberEnqueued": None},
+        {"FirstTrackNumberEnqueued": "1", "NumTracksAdded": "NaN"},
+    ],
+)
+def test_bad_insert_response_never_starts_or_deletes(response):
+    browser = make_collection_browser()
+    browser.device.queue_size = 4
+    browser.device.avTransport.AddURIToQueue.return_value = response
+    with pytest.raises(MusicServiceException, match="insertion response"):
+        browser.play_now(queue_track(), replace_queue=True)
+    browser.device.remove_range_from_queue.assert_not_called()
+    browser.device.play_from_queue.assert_not_called()
+
+
+def test_denied_metadata_still_resolves_for_nonplayback_uses():
+    browser = make_collection_browser()
+    browser.get_media_metadata = Mock(
+        return_value={
+            "id": "song:1",
+            "itemType": "track",
+            "mimeType": "audio/mpeg",
+            "canPlay": False,
+        }
+    )
+    assert browser.sonos_uri_from_id("song:1").startswith("x-sonos-http:")
+    with pytest.raises(MusicServiceException, match="not playable"):
+        browser.add_to_queue("song:1")
+    browser.device.avTransport.AddURIToQueue.assert_not_called()
+
+
+@pytest.mark.parametrize("hydrate", [True, False])
+def test_collection_shuffle_denial_precedes_queue_mutation(hydrate):
+    browser = make_collection_browser()
+    album = make_collection()
+    album.can_shuffle = False
+    browser.get_extended_metadata.return_value = {"primary": album}
+    with pytest.raises(MusicServiceException, match="shuffle"):
+        browser.play_container(
+            make_collection(None) if hydrate else album, shuffle=True
+        )
+    browser.device.avTransport.AddURIToQueue.assert_not_called()
+    browser.device.play_from_queue.assert_not_called()
+
+
+def test_amazon_hls_track_matches_player_expanded_playlist():
+    browser = make_browser(service_id=201)
+    item_id = "catalog:track:asin:EXAMPLE"
+    mime = "application/vnd.apple.mpegurl"
+    uri = build_uri(browser, item_id, "track", mime)
+    assert (
+        uri
+        == "x-sonosapi-hls-static:catalog%3atrack%3aasin%3aEXAMPLE?sid=201&flags=40&sn=3"
+    )
+    metadata = build_metadata(browser, item_id, "Example", "track", mime, uri)
+    assert 'id="10030028catalog%3atrack%3aasin%3aEXAMPLE"' in metadata
+    assert 'protocolInfo="sonos.com-http:*:application/x-mpegURL:*"' in metadata

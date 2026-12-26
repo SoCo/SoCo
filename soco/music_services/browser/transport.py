@@ -33,6 +33,48 @@ def _normalize_media_record(node, provider_kind=None):
     return record
 
 
+def _media_page(root, operation, requested_index):
+    """Keep consumed rows separate from the number of usable media records."""
+    results = _children(root, operation + "Result")
+    if not results:
+        raise MusicServiceException(f"{operation} response did not contain a result")
+    result = results[0]
+    nodes = [
+        node
+        for node in result
+        if _local_name(node.tag) in ("mediaCollection", "mediaMetadata")
+    ]
+    records = [_normalize_media_record(node) for node in nodes]
+
+    reported = {}
+
+    def number(name, default):
+        value = _child_text(result, name, None)
+        if value is None:
+            return default
+        text = value.strip()
+        if not re.fullmatch("[0-9]+", text):
+            raise MusicServiceException(f"{operation} returned an invalid {name}")
+        try:
+            reported[name] = int(text)
+            return reported[name]
+        except ValueError as error:
+            raise MusicServiceException(
+                f"{operation} returned an invalid {name}"
+            ) from error
+
+    index = number("index", requested_index)
+    count = number("count", len(nodes))
+    return {
+        "index": index,
+        "count": count,
+        "total": number("total", index + count),
+        "reported": reported,
+        "displayType": _child_text(result, "displayType"),
+        "items": [record for record in records if record is not None],
+    }
+
+
 def _descriptor_record(node):
     """Return a read-only descriptor mapping, preserving XML attributes."""
     value = _element_value(node)
@@ -269,20 +311,6 @@ class _ConfiguredSmapiClient:
             )
         return root
 
-    @staticmethod
-    def _is_expired_fault(fault):
-        combined = f"{fault.code} {fault.message}".lower()
-        return (
-            "authtokenexpired" in combined
-            or "invalidtoken" in combined
-            or "tokenrefreshrequired" in combined
-            or "token expired" in combined
-            or "unauthorized" in combined
-            or "logindisabled" in combined
-            or "logininvalid" in combined
-            or fault.http_status == 401
-        )
-
     def _non_xml_response_error(self, payload, status_code):
         """Return the right exception for a response that is not XML.
 
@@ -411,10 +439,7 @@ class _ConfiguredSmapiClient:
                 self.session_id = ""
                 self._ensure_session()
                 return self._request(action, fields)
-            if (
-                self.music_service.auth_type == "Anonymous"
-                or not self._is_expired_fault(fault)
-            ):
+            if self.music_service.auth_type == "Anonymous" or not fault.is_expired:
                 raise
             if not self.allow_credential_refresh:
                 raise
@@ -457,8 +482,6 @@ class _ConfiguredSmapiClient:
                 root = self._request_with_refresh("getMetadata", fields)
                 break
             except _BrowseSoapFault as fault:
-                if self._is_expired_fault(fault):
-                    raise MusicServiceAuthException(str(fault)) from fault
                 error = fault.as_music_service_exception()
                 if (
                     attempt == 2
@@ -468,23 +491,29 @@ class _ConfiguredSmapiClient:
                 ):
                     raise error from fault
 
-        results = _children(root, "getMetadataResult")
-        result = results[0] if results else root
-        records = []
-        for node in result:
-            provider_kind = _local_name(node.tag)
-            if provider_kind not in ("mediaCollection", "mediaMetadata"):
-                continue
-            record = _normalize_media_record(node, provider_kind)
-            if record is not None:
-                records.append(record)
-
-        return {
-            "index": int(_child_text(result, "index", str(index))),
-            "count": int(_child_text(result, "count", str(len(records)))),
-            "total": int(_child_text(result, "total", str(len(records)))),
-            "items": records,
-        }
+        # Some services without search answer the optional discovery call
+        # with an empty SOAP Body or an empty getMetadataResponse.
+        if object_id == "search" and index == 0 and not recursive:
+            bodies = _children(root, "Body")
+            if len(bodies) == 1:
+                body = bodies[0]
+                if not (body.text or "").strip() and (
+                    len(body) == 0
+                    or (
+                        len(body) == 1
+                        and _local_name(body[0].tag) == "getMetadataResponse"
+                        and not len(body[0])
+                        and not (body[0].text or "").strip()
+                    )
+                ):
+                    return {
+                        "index": 0,
+                        "count": 0,
+                        "total": 0,
+                        "items": [],
+                        "reported": {},
+                    }
+        return _media_page(root, "getMetadata", index)
 
     def search(self, category_id, term, index=0, count=100):
         """Search a provider category and return normalized records."""
@@ -499,33 +528,14 @@ class _ConfiguredSmapiClient:
                 },
             )
         except _BrowseSoapFault as fault:
-            if self._is_expired_fault(fault):
-                raise MusicServiceAuthException(str(fault)) from fault
             raise fault.as_music_service_exception() from fault
-        results = _children(root, "searchResult")
-        result = results[0] if results else root
-        records = []
-        for node in result:
-            provider_kind = _local_name(node.tag)
-            if provider_kind not in ("mediaCollection", "mediaMetadata"):
-                continue
-            record = _normalize_media_record(node, provider_kind)
-            if record is not None:
-                records.append(record)
-        return {
-            "index": int(_child_text(result, "index", str(index))),
-            "count": int(_child_text(result, "count", str(len(records)))),
-            "total": int(_child_text(result, "total", str(len(records)))),
-            "items": records,
-        }
+        return _media_page(root, "search", index)
 
     def get_media_metadata(self, object_id):
         """Return provider metadata for one item id."""
         try:
             root = self._request_with_refresh("getMediaMetadata", {"id": object_id})
         except _BrowseSoapFault as fault:
-            if self._is_expired_fault(fault):
-                raise MusicServiceAuthException(str(fault)) from fault
             raise fault.as_music_service_exception() from fault
         results = _children(root, "getMediaMetadataResult")
         if not results:
@@ -545,8 +555,6 @@ class _ConfiguredSmapiClient:
         try:
             root = self._request_with_refresh("getExtendedMetadata", {"id": object_id})
         except _BrowseSoapFault as fault:
-            if self._is_expired_fault(fault):
-                raise MusicServiceAuthException(str(fault)) from fault
             raise fault.as_music_service_exception() from fault
         results = _children(root, "getExtendedMetadataResult")
         if not results:
@@ -613,8 +621,6 @@ class _ConfiguredSmapiClient:
                 {"id": object_id, "type": metadata_type},
             )
         except _BrowseSoapFault as fault:
-            if self._is_expired_fault(fault):
-                raise MusicServiceAuthException(str(fault)) from fault
             raise fault.as_music_service_exception() from fault
         results = _children(root, "getExtendedMetadataTextResult")
         if not results:
@@ -627,12 +633,10 @@ class _ConfiguredSmapiClient:
         return value.strip() if isinstance(value, str) else value
 
     def get_last_update(self):
-        """Return catalog/favorites change timestamps from the provider."""
+        """Return opaque catalog and favorites versions from the provider."""
         try:
             root = self._request_with_refresh("getLastUpdate", {})
         except _BrowseSoapFault as fault:
-            if self._is_expired_fault(fault):
-                raise MusicServiceAuthException(str(fault)) from fault
             raise fault.as_music_service_exception() from fault
         results = _children(root, "getLastUpdateResult")
         if not results:
@@ -652,8 +656,6 @@ class _ConfiguredSmapiClient:
         try:
             root = self._request_with_refresh("getScrollIndices", {"id": object_id})
         except _BrowseSoapFault as fault:
-            if self._is_expired_fault(fault):
-                raise MusicServiceAuthException(str(fault)) from fault
             raise fault.as_music_service_exception() from fault
         results = _children(root, "getScrollIndicesResult")
         if not results:
@@ -702,8 +704,6 @@ class _ConfiguredSmapiClient:
                 "setPlayedSeconds", {"id": object_id, "seconds": str(int(seconds))}
             )
         except _BrowseSoapFault as fault:
-            if self._is_expired_fault(fault):
-                raise MusicServiceAuthException(str(fault)) from fault
             raise fault.as_music_service_exception() from fault
 
 
@@ -720,11 +720,27 @@ class _BrowseSoapFault(Exception):
     def __str__(self):
         return f"{self.code}: {self.message} (HTTP {self.http_status})"
 
+    @property
+    def is_expired(self):
+        """Whether this fault can indicate an expired login."""
+        combined = f"{self.code} {self.message}".lower()
+        return (
+            "authtokenexpired" in combined
+            or "invalidtoken" in combined
+            or "tokenrefreshrequired" in combined
+            or "token expired" in combined
+            or "unauthorized" in combined
+            or "logindisabled" in combined
+            or "logininvalid" in combined
+            or self.http_status == 401
+        )
+
     def as_music_service_exception(self):
         """Return the appropriate existing public SoCo exception."""
         combined = f"{self.code} {self.message}".lower()
         if (
-            "token" in combined
+            self.is_expired
+            or "token" in combined
             or "authorization" in combined
             or "unauthorized" in combined
             or ("login" in combined and "loginunsupported" not in combined)
@@ -732,5 +748,10 @@ class _BrowseSoapFault(Exception):
             or "devicecert" in combined
             or self.http_status == 401
         ):
-            return MusicServiceAuthException(str(self))
-        return MusicServiceException(str(self))
+            error = MusicServiceAuthException(str(self))
+        else:
+            error = MusicServiceException(str(self))
+        error.http_status = self.http_status
+        error.fault_code = self.code
+        error.sonos_error = _as_mapping(self.detail).get("SonosError")
+        return error

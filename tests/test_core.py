@@ -937,7 +937,6 @@ class TestAVTransport:
             # '12:34', # Should this be valid?
             "1:23:45",
             "10:23:45",
-            "12:78:78",  # Should this really be valid?
         ],
     )
     def test_soco_seek_valid(self, moco, timestamp):
@@ -2417,7 +2416,7 @@ class TestDeviceProperties:
             moco.add_satellite_speakers(mock.Mock(), mock.Mock())
 
     def test_separate_satellite_speakers(self, moco):
-        """Test separate_satellite_speakers calls RemoveHTSatellite for each satellite."""
+        """Remove each satellite individually."""
         moco._is_soundbar = True
         moco._uid = "RINCON_000XXX1400"
 
@@ -2445,7 +2444,7 @@ class TestDeviceProperties:
         assert called_uids == {"RINCON_SAT1_1400", "RINCON_SAT2_1400"}
 
     def test_separate_satellite_speakers_not_soundbar(self, moco):
-        """Test separate_satellite_speakers raises NotSupportedException on non-soundbars."""
+        """Reject satellite removal on non-soundbars."""
         moco._is_soundbar = False
         with pytest.raises(NotSupportedException):
             moco.separate_satellite_speakers()
@@ -2673,3 +2672,65 @@ def test_not_on_master_false(moco_only_on_master):
         with pytest.raises(SoCoSlaveException):
             moco_only_on_master.play()
         is_coord.assert_called_once_with()
+
+
+@pytest.mark.parametrize("position", ["bad", "0:60:00", "0:00:60", "0:01:00\n", 3])
+def test_invalid_combined_seek_never_changes_track(moco, position):
+    with pytest.raises(ValueError):
+        moco.seek(track=1, position=position)
+    moco.avTransport.Seek.assert_not_called()
+
+
+@pytest.mark.parametrize("index", [-1, True, 1.5, "1"])
+def test_bad_track_index_has_no_transport_side_effects(moco, index):
+    for action in (moco.play_from_queue, moco.remove_from_queue):
+        with pytest.raises(ValueError):
+            action(index)
+    with pytest.raises(ValueError):
+        moco.seek(track=index)
+    assert not moco.avTransport.method_calls
+
+
+@pytest.mark.parametrize("change", ["revision", "size", "empty", None])
+def test_iter_queue_items_handles_short_pages_and_detects_changes(moco, change):
+    from soco.data_structures import Queue
+    from soco.exceptions import SoCoException
+
+    last = [] if change == "empty" else ["b", "c"]
+    moco.get_queue = mock.Mock(
+        side_effect=[
+            Queue(["a"], 1, 3, 9),
+            Queue(
+                last,
+                len(last),
+                4 if change == "size" else 3,
+                10 if change == "revision" else 9,
+            ),
+        ]
+    )
+    items = moco.iter_queue_items(page_size=3)
+    assert next(items) == "a"
+    if change:
+        with pytest.raises(SoCoException):
+            next(items)
+    else:
+        assert list(items) == ["b", "c"]
+    assert moco.get_queue.call_args.kwargs["start"] == 1
+
+
+def test_queue_edits_send_expected_revision(moco):
+    with mock.patch.object(SoCo, "queue_size", 3):
+        moco.reorder_queue(1, 2, 0, update_id=11)
+        moco.move_in_queue(0, 1, update_id=12)
+        moco.remove_from_queue(2, update_id=13)
+    moves = moco.avTransport.ReorderTracksInQueue.call_args_list
+    assert [dict(call.args[0])["UpdateID"] for call in moves] == [11, 12]
+    removal = moco.avTransport.RemoveTrackFromQueue.call_args
+    assert dict(removal.args[0])["UpdateID"] == "13"
+
+
+@pytest.mark.parametrize("size", [0, -1, True, 1.5])
+def test_invalid_queue_page_size(moco, size):
+    with pytest.raises(ValueError):
+        list(moco.iter_queue_items(size))
+    moco.contentDirectory.Browse.assert_not_called()

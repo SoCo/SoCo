@@ -13,7 +13,7 @@ import xmltodict
 from . import discovery
 from .data_structures import SearchResult, DidlResource, DidlObject, DidlMusicAlbum
 from .data_structures_entry import from_didl_string
-from .exceptions import SoCoUPnPException
+from .exceptions import SoCoException, SoCoUPnPException
 from .utils import url_escape_path, really_unicode, camel_to_underscore
 
 _LOG = logging.getLogger(__name__)
@@ -312,7 +312,8 @@ class MusicLibrary:
                 dive into.
             complete_result (bool): if `True`, will disable
                 paging (ignore ``start`` and ``max_items``) and return all
-                results for the search.
+                results for the search. Raises SoCoException if the speaker
+                reports more matches but returns an empty page.
 
         Warning:
             Getting e.g. all the tracks in a large collection might
@@ -350,8 +351,7 @@ class MusicLibrary:
                 search += ":" + url_escape_path(really_unicode(search_term))
 
         item_list = []
-        metadata = {"total_matches": 100000}
-        while len(item_list) < metadata["total_matches"]:
+        while True:
             # Change start and max for complete searches
             if complete_result:
                 start, max_items = len(item_list), 100000
@@ -375,10 +375,12 @@ class MusicLibrary:
                 # Append the item to the list
                 item_list.append(item)
 
-            # If we are not after the complete results, then stop after 1
-            # iteration
-            if not complete_result:
+            if not complete_result or len(item_list) >= metadata["total_matches"]:
                 break
+            if not items:
+                raise SoCoException(
+                    "Music library returned an empty page before the end"
+                )
 
         metadata["search_type"] = search_type
         if complete_result:

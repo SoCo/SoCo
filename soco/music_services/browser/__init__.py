@@ -76,7 +76,7 @@ from .playback import (
     resolve_item,
 )
 from .transport import _BrowseSoapFault, _ConfiguredSmapiClient
-from .util import _artwork_uri, _as_list, _as_mapping, _as_string, _explicit_bool
+from .util import _as_list, _as_mapping, _as_string, _explicit_bool
 
 _LOG = logging.getLogger(__name__)
 
@@ -121,6 +121,15 @@ def _load_accounts(provider, device=None, timeout=8):
     else:
         accounts = provider(device=device, timeout=timeout)
     return list(accounts or [])
+
+
+def _page_error(page, expected_index):
+    """Report gaps without changing provider data or guessing its page size."""
+    if page["index"] != expected_index:
+        return "wrong-page"
+    if not page["count"] and page["index"] < page["total"]:
+        return "no-progress"
+    return ""
 
 
 class MusicServiceBrowser:
@@ -192,6 +201,7 @@ class MusicServiceBrowser:
             except MusicServiceAuthException:
                 pass
         self._client = self._make_client(household_id)
+        self._versions = {}
         self._manifest = None
         self._presentation_map = None
         self._strings = None
@@ -317,7 +327,9 @@ class MusicServiceBrowser:
                         }
                     )
             next_index = page["index"] + page["count"]
-            if next_index >= page["total"] or next_index <= index:
+            if page["index"] != index or (next_index <= index < page["total"]):
+                raise MusicServiceException("Invalid classic search pagination")
+            if next_index >= page["total"]:
                 break
             index = next_index
         self._classic_search_cache = categories
@@ -456,8 +468,8 @@ class MusicServiceBrowser:
     def strings_uri(self):
         """str: The strings-document URI, if advertised.
 
-        Resolved from the descriptor's ``StringsUri`` when present, and
-        otherwise from the manifest's ``strings.uri`` entry.
+        Prefer the manifest's ``strings.uri`` entry and fall back to the
+        descriptor's ``StringsUri``.
         """
         return _resolve_strings_uri(self.music_service, self.get_manifest())
 
@@ -524,7 +536,7 @@ class MusicServiceBrowser:
         strings document.
 
         Returns:
-            :class:`StringTables` or ``None`.
+            :class:`StringTables` or ``None``.
 
         Raises:
             MusicServiceException: If the strings document cannot be fetched
@@ -723,7 +735,6 @@ class MusicServiceBrowser:
             raise MusicServiceException("Content browse root was not an object")
 
         sections = []
-        section_items = []
         for view_value in _as_list(page.get("views")):
             view = _as_mapping(view_value)
             identity = _as_mapping(view.get("id"))
@@ -735,7 +746,7 @@ class MusicServiceBrowser:
             embedded = [
                 normalized
                 for raw_item in _as_list(view.get("items"))
-                for normalized in [_content_item(raw_item)]
+                for normalized in [_content_item(raw_item, section=object_id)]
                 if normalized is not None
             ]
             title = _as_string(container.get("name"))
@@ -748,22 +759,6 @@ class MusicServiceBrowser:
             total = (
                 int(view["total"]) if view.get("total") is not None else len(embedded)
             )
-            section = MusicServiceBrowseItem(
-                item_id=object_id,
-                title=title,
-                kind="mediaCollection",
-                item_type="section",
-                album_art_uri=_artwork_uri(view) or _artwork_uri(container),
-                source_transport="content-section",
-                display_type=view.get("displayType", ""),
-                can_play=can_play,
-                can_enumerate=can_enumerate,
-                can_add_to_favorites=can_add_to_favorites,
-                is_ephemeral=is_ephemeral,
-                is_favorite=is_favorite,
-                raw=dict(view),
-            )
-            section_items.append(section)
             sections.append(
                 MusicServiceBrowseSection(
                     section_id=object_id,
@@ -781,9 +776,9 @@ class MusicServiceBrowser:
             )
 
         return MusicServiceBrowseResult(
-            section_items,
+            [section.as_item() for section in sections],
             index=0,
-            total=len(section_items),
+            total=len(sections),
             transport="content",
             requested_id="root",
             endpoint=self._content_endpoint,
@@ -802,18 +797,20 @@ class MusicServiceBrowser:
     ):
         """Browse a root/container using the configured service transport.
 
-        Pass a browse item or its provider ID.
+        Pass a browse item, a typed home section or a provider ID.
 
         When ``include_presentation`` is true, each item receives a resolved
         ``layout`` from the service presentation map and the result carries
         the container layout and full presentation data.
         """
+        if isinstance(item, MusicServiceBrowseSection):
+            item = item.as_item()
         object_id = item.item_id if isinstance(item, MusicServiceBrowseItem) else item
 
-        # A REST root contains previews, not the result of enumerating its
-        # views. Every explicitly opened section uses its real SMAPI ID.
+        # Even an explicit section called "root" is an enumeration request.
         if (
-            object_id in ("", "root")
+            isinstance(item, str)
+            and object_id in ("", "root")
             and not recursive
             and self.root_transport == "content"
         ):
@@ -836,6 +833,7 @@ class MusicServiceBrowser:
             raw=page,
             provider_count=page["count"],
         )
+        result.pagination_error = _page_error(page, index)
         return (
             self.attach_presentation(result, lang=lang, parent_item=item)
             if include_presentation
@@ -870,7 +868,8 @@ class MusicServiceBrowser:
             variant_indices (dict, optional): Per-route starting indexes
                 for merged pagination, keyed by the returned route_key.
                 Legacy variant-name keys are also accepted. Routes not
-                present use ``index``.
+                present use ``index``. Set a route's offset to None to
+                skip it, or reuse the previous result's next_variant_indices.
         """
         all_variants = self._search_variants()
         variants = all_variants.get(category)
@@ -909,16 +908,26 @@ class MusicServiceBrowser:
         total = 0
         raw = []
         variant_pages = []
-        for variant_name, mapped_id in variants:
+        next_indices = {}
+        pagination_error = ""
+        offsets = variant_indices or {}
+        for variant_name, route_id in variants:
             # A group can advertise multiple service IDs for one category.
             # Its label alone is not a unique pagination route.
-            route_key = json.dumps([variant_name, mapped_id], separators=(",", ":"))
-            start_index = int(
-                (variant_indices or {}).get(
-                    route_key, (variant_indices or {}).get(variant_name, index)
-                )
-            )
-            page = client.search(mapped_id, term, start_index, count)
+            route_key = json.dumps([variant_name, route_id], separators=(",", ":"))
+            offset = offsets.get(route_key, offsets.get(variant_name, index))
+            next_indices[route_key] = None
+            if offset is None:
+                continue
+            start_index = int(offset)
+            page = client.search(route_id, term, start_index, count)
+            issue = _page_error(page, start_index)
+            next_index = page["index"] + page["count"]
+            if issue:
+                if not pagination_error or issue == "wrong-page":
+                    pagination_error = issue
+            elif next_index < page["total"]:
+                next_indices[route_key] = next_index
             page_items = []
             for record in page["items"]:
                 item = _legacy_item(record)
@@ -930,8 +939,9 @@ class MusicServiceBrowser:
             variant_pages.append(
                 {
                     "variant": variant_name,
-                    "mapped_id": mapped_id,
+                    "mapped_id": route_id,
                     "route_key": route_key,
+                    "reported": page.get("reported", {}),
                     "index": page["index"],
                     "count": page["count"],
                     "total": page["total"],
@@ -950,6 +960,8 @@ class MusicServiceBrowser:
                 variant_pages[0]["count"] if len(variant_pages) == 1 else None
             ),
         )
+        result.next_variant_indices = next_indices
+        result.pagination_error = pagination_error
         return self.attach_presentation(result) if include_presentation else result
 
     def artwork_sizes(self, *, browse_icon=False):
@@ -1024,24 +1036,26 @@ class MusicServiceBrowser:
                 if the service is not added to this household.
         """
         player = device or self.device
+        uri, metadata = self._playback_resource(item)
+        return player.play_uri(uri, meta=metadata, **kwargs)
+
+    def _playback_resource(self, item, *, for_queue=False):
         if self.auth_type == "Anonymous" and not self.account.udn:
             raise MusicServiceException(
                 f"{self.service_name} is not added to this household, so its "
                 "content cannot be played; add the service first"
             )
-        if isinstance(item, MusicServiceBrowseItem) and item.can_play is False:
-            raise MusicServiceException("Provider item is not playable")
-        item_id, item_type, mime, title = resolve_item(self, item)
+        if for_queue and self._is_collection(item):
+            return build_container_playback(self, self._playable_container(item))
+        item_id, item_type, mime, title = resolve_item(self, item, for_playback=True)
+        if for_queue and item_type not in ("track", "episode"):
+            raise MusicServiceException("Select a track or episode for the queue")
         uri = build_uri(self, item_id, item_type, mime)
         metadata = build_metadata(self, item_id, title, item_type, mime=mime, uri=uri)
-        return player.play_uri(uri, meta=metadata, **kwargs)
+        return uri, metadata
 
     def _playable_container(self, item):
-        if not isinstance(item, MusicServiceBrowseItem) or item.item_type not in (
-            "album",
-            "playlist",
-            "show",
-        ):
+        if not self._is_collection(item):
             raise MusicServiceException("Select a provider album, playlist or show")
         if item.can_play is None:
             primary = self.get_extended_metadata(item)["primary"]
@@ -1064,38 +1078,85 @@ class MusicServiceBrowser:
         return item
 
     def add_container_to_queue(self, item, device=None, position=0, **kwargs):
-        """Ask the player to expand an album, playlist or browsable show into its queue.
+        """Expand an album, playlist or browsable show without starting playback.
 
-        A missing play policy is resolved from the same provider item's extended
-        metadata. ``position`` is the 1-based insertion position (0 appends).
-        Returns the player's 1-based first-track position and number added.
-        The existing queue and transport are not cleared or started.
+        See :meth:`add_to_queue` for insertion options and return values.
         """
-        player = device or self.device
+        if not self._is_collection(item):
+            raise MusicServiceException("Select a provider album, playlist or show")
+        return self.add_to_queue(item, device, position, **kwargs)
+
+    @staticmethod
+    def _is_collection(item):
+        return isinstance(item, MusicServiceBrowseItem) and item.item_type in (
+            "album",
+            "playlist",
+            "show",
+        )
+
+    def add_to_queue(self, item, device=None, position=0, *, as_next=False, **kwargs):
+        """Queue a track, episode, album, playlist or browsable show.
+
+        Use a browse item for collections. A track or episode can also be
+        supplied by provider ID. Position is one-based, with 0 for append.
+        Set as_next=True instead of specifying a position to insert after
+        the current track, or first if another source is selected. This also
+        requests priority in shuffle mode. Playback stays unchanged.
+
+        Returns the one-based first position and number of tracks added.
+        """
+        first, count, _ = self._enqueue(
+            item, device or self.device, position, as_next, **kwargs
+        )
+        return first, count
+
+    @staticmethod
+    def _next_position(player):
+        uri = player.get_current_media_info()["uri"]
+        if not isinstance(uri, str):
+            raise MusicServiceException("Player did not report its source")
+        if not uri.startswith("x-rincon-queue:"):
+            return 1
+        track = player.get_current_track_info().get("playlist_position")
+        if not re.fullmatch(r"[0-9]{1,10}", str(track)) or int(track) >= 0xFFFFFFFF:
+            raise MusicServiceException("Player did not report a valid queue position")
+        return int(track) + 1
+
+    def _enqueue(self, item, player, position, as_next, *, play_now=False, **kwargs):
+        if (
+            not isinstance(position, int)
+            or isinstance(position, bool)
+            or not 0 <= position <= 0xFFFFFFFF
+        ):
+            raise ValueError("position must be a nonnegative integer")
+        if not isinstance(as_next, bool) or (as_next and position):
+            raise ValueError("as_next requires a boolean and no explicit position")
         if not player.is_coordinator:
             raise MusicServiceException("Queue playback requires the group coordinator")
-        if self.auth_type == "Anonymous" and not self.account.udn:
-            raise MusicServiceException(
-                f"{self.service_name} is not added to this household"
-            )
-        uri, metadata = build_container_playback(self, self._playable_container(item))
+        uri, metadata = self._playback_resource(item, for_queue=True)
+        if as_next or play_now:
+            position = self._next_position(player)
         response = player.avTransport.AddURIToQueue(
             [
                 ("InstanceID", 0),
                 ("EnqueuedURI", uri),
                 ("EnqueuedURIMetaData", metadata),
                 ("DesiredFirstTrackNumberEnqueued", position),
-                ("EnqueueAsNext", 0),
+                ("EnqueueAsNext", int(as_next)),
             ],
             **kwargs,
         )
-        first = int(response["FirstTrackNumberEnqueued"])
-        count = int(response["NumTracksAdded"])
+        try:
+            first = int(response["FirstTrackNumberEnqueued"])
+            count = int(response["NumTracksAdded"])
+            revision = response.get("NewUpdateID")
+            if revision is not None:
+                revision = int(revision)
+        except (KeyError, TypeError, ValueError) as error:
+            raise MusicServiceException("Invalid queue insertion response") from error
         if first < 1 or count < 1:
-            raise MusicServiceException(
-                "Provider container did not add playable tracks"
-            )
-        return first, count
+            raise MusicServiceException("Provider did not add playable tracks")
+        return first, count, revision
 
     def play_container(
         self, item, device=None, *, replace_queue=False, shuffle=None, start_index=None
@@ -1115,6 +1176,41 @@ class MusicServiceBrowser:
         does not start.
         Returns the number of tracks added.
         """
+        if not self._is_collection(item):
+            raise MusicServiceException("Select a provider album, playlist or show")
+        return self._play_queued(
+            item,
+            device or self.device,
+            replace_queue=replace_queue,
+            shuffle=shuffle,
+            start_index=start_index,
+        )
+
+    def play_now(self, item, device=None, *, replace_queue=False):
+        """Insert after the current track and immediately play the selection.
+
+        Accepts tracks, episodes, albums and playlists. Supply the coordinator
+        of another room as device to play there. Pass replace_queue=True to
+        remove the existing queue after successful insertion. Returns the
+        number of tracks added. For a show, use play_container with start_index.
+        """
+        return self._play_queued(
+            item,
+            device or self.device,
+            replace_queue=replace_queue,
+            insert_after_current=not replace_queue,
+        )
+
+    def _play_queued(
+        self,
+        item,
+        player,
+        *,
+        replace_queue,
+        shuffle=None,
+        start_index=None,
+        insert_after_current=False,
+    ):
         if shuffle is not None and not isinstance(shuffle, bool):
             raise ValueError("shuffle must be a boolean")
         if not isinstance(replace_queue, bool):
@@ -1131,16 +1227,28 @@ class MusicServiceBrowser:
             or start_index < 0
         ):
             raise ValueError("start_index must be a nonnegative integer")
-        player = device or self.device
         old_count = player.queue_size if replace_queue else 0
-        first, count = self.add_container_to_queue(item, device=player)
+        if old_count is None:
+            raise MusicServiceException("Player did not report the queue size")
+        if shuffle:
+            resolved = self._playable_container(item)
+            if item.can_shuffle is False or resolved.can_shuffle is False:
+                raise MusicServiceException("Provider does not allow shuffle")
+            item = resolved
+        first, count, revision = self._enqueue(
+            item, player, 0, False, play_now=insert_after_current
+        )
         if start_index >= count:
             raise MusicServiceException(
                 "Starting position is outside the expanded collection"
             )
         if replace_queue:
             queue = player.get_queue(max_items=1)
-            if first != old_count + 1 or queue.total_matches != old_count + count:
+            if (
+                first != old_count + 1
+                or queue.total_matches != old_count + count
+                or (revision is not None and revision != queue.update_id)
+            ):
                 raise MusicServiceException("Queue changed during collection expansion")
             if old_count:
                 player.remove_range_from_queue(0, old_count, update_id=queue.update_id)
@@ -1197,8 +1305,33 @@ class MusicServiceBrowser:
         return self._client.get_extended_metadata_text(object_id, metadata_type)
 
     def get_last_update(self):
-        """Return provider catalog/favorites change timestamps."""
+        """Return the provider's opaque catalog and favorites version strings."""
         return self._client.get_last_update()
+
+    def refresh_if_changed(self):
+        """Check the active account once and invalidate stale browse configuration.
+
+        The first observation of each version establishes its baseline.
+        Return True when a known version changes and automatic refresh is
+        enabled. The caller can then reload its visible page. No background
+        requests are scheduled. Disabled refresh leaves the baseline intact.
+        """
+        update = self.get_last_update()
+        if _explicit_bool(update.get("autoRefreshEnabled")) is False:
+            return False
+        versions = {
+            key: update[key]
+            for key in ("catalog", "favorites")
+            if isinstance(update.get(key), str) and update[key]
+        }
+        changed = any(
+            key in self._versions and self._versions[key] != value
+            for key, value in versions.items()
+        )
+        if changed:
+            self.invalidate_caches()
+        self._versions.update(versions)
+        return changed
 
     def get_scroll_indices(self, item):
         """Return the scroll index entries for one container (jump bars)."""
@@ -1210,7 +1343,7 @@ class MusicServiceBrowser:
         return self._client.get_scroll_indices(object_id)
 
     def invalidate_caches(self):
-        """Drop cached manifest, presentation, strings and content pages."""
+        """Drop the manifest, presentation map, strings and search categories."""
         self._manifest = None
         self._presentation_map = None
         self._strings = None

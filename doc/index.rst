@@ -54,6 +54,7 @@ Contents
 
    getting_started
    examples
+   controller-features
    faq
    plugins
    authors

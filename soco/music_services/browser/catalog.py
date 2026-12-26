@@ -83,7 +83,7 @@ class StringTables:
         Missing tokens are replaced with an empty string; when that happens,
         leading/trailing separators left behind by the substitution are
         trimmed so a template such as ``{artist} - {album}`` does not render
-        as ``Artist - ``.
+        with a trailing dash after the artist name.
         """
         if not text or not values:
             return text

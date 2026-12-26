@@ -56,7 +56,16 @@ class DIDLMetadataError(CannotCreateDIDLMetadata):
 
 
 class MusicServiceException(SoCoException):
-    """An error relating to a third party music service."""
+    """An error relating to a third party music service.
+
+    Configured SMAPI faults expose the HTTP status, SOAP fault code and
+    provider's SonosError separately. An HTTP 200 can carry a SOAP fault.
+    Fields are None when unavailable.
+    """
+
+    http_status = None
+    fault_code = None
+    sonos_error = None
 
 
 class MusicServiceDisabledException(MusicServiceException):

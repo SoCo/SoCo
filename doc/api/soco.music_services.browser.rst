@@ -19,4 +19,17 @@ Module contents
 
 .. automodule:: soco.music_services.browser
     :member-order: bysource
-    :members:
+    :members: MusicServiceBrowser, is_disabled_service
+
+Public imports
+--------------
+
+The package also exports these types. Each link leads to its full
+reference in the defining module.
+
+* :class:`~soco.music_services.browser.credentials.ConfiguredMusicServiceAccount`
+* :class:`~soco.music_services.browser.models.MusicServiceBrowseResult`
+* :class:`~soco.music_services.browser.models.MusicServiceBrowseSection`
+* :class:`~soco.music_services.browser.models.MusicServiceBrowseItem`
+* :class:`~soco.music_services.browser.catalog.PresentationMap`
+* :class:`~soco.music_services.browser.catalog.StringTables`

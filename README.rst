@@ -107,6 +107,22 @@ This helper does **not** implement Spotify Connect/DirectControl virtual-line-in
 protocol handling beyond ordinary music-service URI playback, so it is kept
 separate from this high-level playback path for now.
 
+For a physical queue, choose one operation. These calls use the group
+coordinator and the account associated with the browser. A linked service
+may require its account-specific UDN even when the track URI includes the
+account serial number.
+
+.. code:: python
+
+    browser.add_to_queue(track)                # Append without starting
+    browser.add_to_queue(album, as_next=True)  # Play Next, including in shuffle
+    browser.play_now(track)                    # Insert and start
+    browser.play_now(playlist, device=other_room.group.coordinator)
+
+``add_to_queue()`` returns the one-based first position and track count.
+``play_now()`` returns the count. Both support tracks, episodes, albums and
+playlists. Use ``play()`` for direct streams and stations.
+
 Use ``play_container()`` to append a collection and start it, or
 ``add_container_to_queue()`` to enqueue it without starting playback.
 Queue replacement and shuffle changes require explicit arguments.

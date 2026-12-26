@@ -81,8 +81,8 @@ For discovering the Sonos devices in your network, use :meth:`soco.discover`.
     >>> import soco
     >>> speakers = soco.discover()
 
-It returns a :class:`set` of :class:`soco.SoCo` instances, each representing a
-speaker in your network.
+Discovery returns a set of :class:`soco.SoCo` instances or ``None`` when
+it finds no speakers. Check the result before selecting a room.
 
 
 Music
@@ -92,7 +92,9 @@ You can use those SoCo instances to inspect and interact with your speakers.
 
 .. code-block:: python
 
-    >>> speaker = speakers.pop()
+    >>> if not speakers:
+    ...     raise RuntimeError("No Sonos speakers found")
+    >>> speaker = next(iter(speakers))
     >>> speaker.player_name
     'Living Room'
     >>> speaker.ip_address
@@ -101,7 +103,7 @@ You can use those SoCo instances to inspect and interact with your speakers.
     >>> speaker.volume
     10
     >>> speaker.volume = 15
-    >>> speaker.play()
+    >>> speaker.group.coordinator.play()
 
 
 See :class:`soco.SoCo` for all methods that are available for a speaker.
