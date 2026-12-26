@@ -35,9 +35,8 @@ def _escape_xml(value):
 class Favorites:
     """The Sonos favorites list.
 
-    Write access to the favorites (:meth:`add`, :meth:`remove`,
-    :meth:`update`, :meth:`rename`). For reading the list, use
-    `MusicLibrary`, e.g. ``device.music_library.get_sonos_favorites()``.
+    Browse with :meth:`get` and manage favorites with :meth:`add`,
+    :meth:`remove`, :meth:`update` and :meth:`rename`.
     """
 
     # pylint: disable=invalid-name, protected-access
@@ -57,6 +56,14 @@ class Favorites:
         if isinstance(favorite, DidlFavorite):
             return favorite.item_id
         return str(favorite)
+
+    def get(self, *, category=None, **kwargs):
+        """Browse Sonos Favorites, optionally by category.
+
+        See :meth:`~soco.music_library.MusicLibrary.get_sonos_favorites`
+        for categories and paging options.
+        """
+        return self.soco.music_library.get_sonos_favorites(category=category, **kwargs)
 
     def add(self, item, title=None, description=None):
         """Add an item to the Sonos favorites list.

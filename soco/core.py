@@ -31,6 +31,7 @@ from .data_structures import (
     to_didl_string,
 )
 from .data_structures_entry import from_didl_string
+from .device_features import get_device_features
 from .exceptions import (
     DIDLMetadataError,
     SoCoSlaveException,
@@ -53,6 +54,11 @@ from .services import (
     MusicServices,
     AudioIn,
     GroupRenderingControl,
+    GroupManagement,
+    QPlay,
+    MS_ConnectionManager,
+    MR_ConnectionManager,
+    Queue as QueueService,
 )
 from .utils import (
     camel_to_underscore,
@@ -243,7 +249,7 @@ def only_on_soundbars(function):
 
     @wraps(function)
     def inner_function(self, *args, **kwargs):
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             raise NotSupportedException(
                 "The device is not a soundbar and doesn't support %s."
                 % function.__name__
@@ -320,12 +326,17 @@ class SoCo(_SocoSingletonBase):
         player_name
         uid
         household_id
+        muse_household_id
+        customer_id
         is_visible
         is_bridge
         is_coordinator
+        features
+        is_home_theater_source
         is_soundbar
         is_satellite
         has_satellites
+        supports_sub_crossover
         sub_crossover
         sub_enabled
         sub_gain
@@ -442,6 +453,11 @@ class SoCo(_SocoSingletonBase):
 
         # The services which we use
         # pylint: disable=invalid-name
+        self.groupManagement = GroupManagement(self)
+        self.qPlay = QPlay(self)
+        self.msConnectionManager = MS_ConnectionManager(self)
+        self.mrConnectionManager = MR_ConnectionManager(self)
+        self.queue = QueueService(self)
         self.avTransport = AVTransport(self)
         self.contentDirectory = ContentDirectory(self)
         self.deviceProperties = DeviceProperties(self)
@@ -458,6 +474,7 @@ class SoCo(_SocoSingletonBase):
         self.favorites = Favorites(self)
 
         # Some private attributes
+        self._features = None
         self._boot_seqnum = None
         self._channel_map = None
         self._ht_sat_chan_map = None
@@ -467,12 +484,13 @@ class SoCo(_SocoSingletonBase):
         self._has_satellites = False
         self._satellite_parent = None
         self._channel = None
-        self._is_soundbar = None
         self._voice_config_state = None
         self._mic_enabled = None
         self._player_name = None
         self._uid = None
         self._household_id = None
+        self._muse_household_id = None
+        self._customer_id = None
 
         _LOG.debug("Created SoCo instance for ip: %s", ip_address)
 
@@ -559,6 +577,43 @@ class SoCo(_SocoSingletonBase):
         return self._household_id
 
     @property
+    def muse_household_id(self):
+        """str: A unique cloud identifier for all players in a household.
+
+        The Muse HouseholdID is a superset of the Household ID, as it contains
+        the Household ID along with a period and an additional 20 characters.
+
+        Looks like: ``'Sonos_asahHKgjgJGjgjGjggjJgjJG34.MrEV2m1PksLuGfH03njh'``
+        """
+        if self._muse_household_id is None:
+            self._muse_household_id = (
+                self.zoneGroupTopology.GetZoneGroupAttributes().get(
+                    "CurrentMuseHouseholdId"
+                )
+            )
+        return self._muse_household_id
+
+    @property
+    def customer_id(self):
+        """str: A unique identifier of the system owner of household.
+
+        Also known as the ``sonos_account_id`` or simply ``account_id``.
+
+        Privacy Note: This value is the identity of the owner's Sonos Account.
+        Treat it as private and do not include it in logs or bug reports.
+
+        SoCo debug logs include raw response. The ``customer_id`` will
+        appear in the logs if debug logging is enabled.
+
+        Looks like: ``'198765432'``
+        """
+        if self._customer_id is None:
+            self._customer_id = self.systemProperties.GetString(
+                [("VariableName", "R_CustomerID")]
+            )["StringValue"]
+        return self._customer_id
+
+    @property
     def is_visible(self):
         """bool: Is this zone visible?
 
@@ -611,10 +666,9 @@ class SoCo(_SocoSingletonBase):
 
     @property
     def is_subwoofer(self):
-        """bool: Is this zone a subwoofer?"""
-        if self.channel == "SW":
-            return True
-        return False
+        """bool: Is this player a Sonos Sub?"""
+        # Check the topology first: it avoids fetching the device description.
+        return self.channel == "SW" or bool(self.features["SUB"])
 
     @property
     def has_subwoofer(self):
@@ -623,14 +677,10 @@ class SoCo(_SocoSingletonBase):
         Only provides reliable results when called on the soundbar
         or subwoofer devices if configured in a home theater setup.
 
-        Sonos Amp devices support a directly-connected 3rd party subwoofer
-        connected over RCA. This property is always enabled for those devices.
+        Players with a wired subwoofer output always report True,
+        regardless of whether a subwoofer is connected.
         """
-        if not self.speaker_info:
-            self.get_speaker_info()
-
-        model_name = self.speaker_info["model_name"].lower()
-        if model_name.endswith("sonos amp"):
+        if self._feature_or_model("SUB_OUT", "sonos amp"):
             return True
 
         self.zone_group_state.poll(self)
@@ -657,16 +707,33 @@ class SoCo(_SocoSingletonBase):
         return self._channel
 
     @property
+    def features(self):
+        """dict: Named feature flags from the device description.
+
+        True or False indicates whether a reported flag is set. None
+        indicates the corresponding feature word is missing or invalid.
+        Refresh with :meth:`get_speaker_info` using ``refresh=True``.
+        """
+        if self._features is None:
+            self.get_speaker_info(refresh=bool(self.speaker_info))
+        return self._features.copy()
+
+    def _feature_or_model(self, feature, models):
+        """Use the feature flag, or a legacy model check when unavailable."""
+        supported = self.features[feature]
+        if supported is not None:
+            return supported
+        return (self.speaker_info.get("model_name") or "").lower().endswith(models)
+
+    @property
+    def is_home_theater_source(self):
+        """bool: Is this player a home theater source (including Amp)?"""
+        return self._feature_or_model("HT_SOURCE", SOUNDBARS)
+
+    @property
     def is_soundbar(self):
-        """bool: Is this zone a soundbar (i.e. has night mode etc.)?"""
-        if self._is_soundbar is None:
-            if not self.speaker_info:
-                self.get_speaker_info()
-
-            model_name = self.speaker_info["model_name"].lower()
-            self._is_soundbar = any(model_name.endswith(s) for s in SOUNDBARS)
-
-        return self._is_soundbar
+        """bool: Is this a home theater source (historically including Amp)?"""
+        return self.is_home_theater_source
 
     @property
     def is_arc_ultra_soundbar(self):
@@ -687,6 +754,17 @@ class SoCo(_SocoSingletonBase):
             self.get_speaker_info()
 
         return self.speaker_info["model_name"].lower().endswith(ULTRA_SOUNDBARS)
+
+    @property
+    def supports_multilevel_speech_enhancement(self):
+        """bool: Supports a separate speech enhancement switch and level.
+
+        Sonos controllers identify this support by hardware model number.
+        The presence of the EQ fields alone does not establish support.
+        """
+        if not self.speaker_info:
+            self.get_speaker_info()
+        return self.speaker_info.get("model_number") in ("S45", "S59")
 
     @property
     def play_mode(self):
@@ -1285,7 +1363,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1310,13 +1388,18 @@ class SoCo(_SocoSingletonBase):
         )
 
     @property
+    def supports_sub_crossover(self):
+        """bool: Does this player support tunable subwoofer crossover?"""
+        return self._feature_or_model("TUNABLE_CROSSOVER", "sonos amp")
+
+    @property
     def sub_crossover(self):
         """int: Reports the current subwoofer crossover frequency in Hz.
 
-        Only supported on Amp devices.
+        Only supported on players with tunable crossover. A Sub can report
+        0, which is outside the usual 50-110 Hz range.
         """
-        model_name = self.speaker_info["model_name"].lower()
-        if not model_name.endswith("sonos amp"):
+        if not self.supports_sub_crossover:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1326,19 +1409,19 @@ class SoCo(_SocoSingletonBase):
 
     @sub_crossover.setter
     def sub_crossover(self, frequency):
-        """Set the subwoofer crossover frequency. Only supported on Amp devices.
+        """Set the subwoofer crossover frequency on a supported player.
 
         :param frequency: Desired subwoofer crossover frequency in Hz
+            (50 to 110), or 0 to restore the value that a Sub can report
         :type frequency: int
         """
-        model_name = self.speaker_info["model_name"].lower()
-        if not model_name.endswith("sonos amp"):
+        if not self.supports_sub_crossover:
             message = "Subwoofer crossover not supported on this device."
             raise NotSupportedException(message)
 
-        if not 50 <= frequency <= 110:
+        if frequency != 0 and not 50 <= frequency <= 110:
             raise ValueError(
-                "Invalid value, must be integer between 50 and 110 inclusive"
+                "Invalid value, must be 0 or an integer between 50 and 110 inclusive"
             )
 
         self.renderingControl.SetEQ(
@@ -1468,7 +1551,7 @@ class SoCo(_SocoSingletonBase):
 
         Returns the current value or None if not supported.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1486,7 +1569,7 @@ class SoCo(_SocoSingletonBase):
         :raises NotSupportedException: If device does not support audio delay.
         :raises ValueError: If provided delay is not an acceptable value.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             message = "This device does not support audio delay"
             raise NotSupportedException(message)
 
@@ -1507,7 +1590,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1539,7 +1622,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1574,7 +1657,7 @@ class SoCo(_SocoSingletonBase):
 
         Note: does not apply to TV playback.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1613,7 +1696,7 @@ class SoCo(_SocoSingletonBase):
     def surround_volume_tv(self):
         """Get the relative volume for surround speakers in TV
         playback mode. Ranges from -15 to +15."""
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1653,7 +1736,7 @@ class SoCo(_SocoSingletonBase):
         """Return the relative volume for surround speakers in music mode,
         in the range -15 to +15.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1703,7 +1786,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.is_ultra_soundbar:
+        if not self.supports_multilevel_speech_enhancement:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1720,10 +1803,9 @@ class SoCo(_SocoSingletonBase):
         :raises NotSupportedException: If the device does not support
         speech enhancement.
         """
-        if not self.is_ultra_soundbar:
+        if not self.supports_multilevel_speech_enhancement:
             raise NotSupportedException(
-                "The device is not an Ultra soundbar and doesn't support "
-                "speech_enhance_enabled."
+                "The device does not support speech_enhance_enabled."
             )
         self.renderingControl.SetEQ(
             [
@@ -1744,7 +1826,7 @@ class SoCo(_SocoSingletonBase):
         Note that setting `dialog_mode` or `dialog_level` to True sets
         this level to 1.
         """
-        if not self.is_ultra_soundbar:
+        if not self.supports_multilevel_speech_enhancement:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1762,10 +1844,9 @@ class SoCo(_SocoSingletonBase):
         speech enhancement levels.
         :raises ValueError: If the level is out of range.
         """
-        if not self.is_ultra_soundbar:
+        if not self.supports_multilevel_speech_enhancement:
             raise NotSupportedException(
-                "The device is not an Ultra soundbar and doesn't support "
-                "speech_enhance_level."
+                "The device does not support speech_enhance_level."
             )
         if not 0 <= level <= 4:
             raise ValueError("Value must be [0, 4]")
@@ -1835,7 +1916,7 @@ class SoCo(_SocoSingletonBase):
         See also :func:`soundbar_audio_input_format` for obtaining a
         human-readable description of the format.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.deviceProperties.GetZoneInfo()
@@ -1852,7 +1933,7 @@ class SoCo(_SocoSingletonBase):
 
         See also :func:`soundbar_audio_input_format_code` for the raw value.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         format_code = self.soundbar_audio_input_format_code
@@ -2554,7 +2635,7 @@ class SoCo(_SocoSingletonBase):
         """Get information about the Sonos speaker.
 
         Arguments:
-            refresh (bool): Refresh the speaker info cache.
+            refresh (bool): Refresh the speaker info and feature caches.
             timeout: How long to wait for the server to send
                 data before giving up, as a float, or a
                 ``(connect timeout, read timeout)`` tuple
@@ -2609,7 +2690,9 @@ class SoCo(_SocoSingletonBase):
             mac = self.speaker_info["serial_number"].split(":")[0]
             self.speaker_info["mac_address"] = mac
 
+            self._features = get_device_features(device)
             return self.speaker_info
+        self._features = get_device_features(None)
         return None
 
     def get_current_transport_info(self):

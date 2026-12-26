@@ -38,10 +38,8 @@ Example:
             # the group coordinator
             loop = asyncio.get_event_loop()
             device = await loop.run_in_executor(None, _get_device)
-            sub = await device.renderingControl.subscribe()
-            sub2 = await device.avTransport.subscribe()
-            sub.callback = print_event
-            sub2.callback = print_event
+            sub = await device.renderingControl.subscribe(callback=print_event)
+            sub2 = await device.avTransport.subscribe(callback=print_event)
 
             async def before_shutdown():
                 await sub.unsubscribe()

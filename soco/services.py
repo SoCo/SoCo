@@ -103,14 +103,16 @@ class Service:
     same name.
     """
 
+    #: str: The namespace prefix of the service type URN.
+    service_namespace = "urn:schemas-upnp-org:service"
+
     # pylint: disable=bad-continuation
     soap_body_template = (
         '<?xml version="1.0"?>'
         '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"'
         ' s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">'
         "<s:Body>"
-        '<u:{action} xmlns:u="urn:schemas-upnp-org:service:'
-        '{service_type}:{version}">'
+        '<u:{action} xmlns:u="{service_namespace}:{service_type}:{version}">'
         "{arguments}"
         "</u:{action}>"
         "</s:Body>"
@@ -412,14 +414,12 @@ class Service:
         body = self.soap_body_template.format(
             arguments=arguments,
             action=action,
+            service_namespace=self.service_namespace,
             service_type=self.service_type,
             version=self.version,
         )
-        soap_action_template = (
-            "urn:schemas-upnp-org:service:{service_type}:{version}#{action}"
-        )
-        soap_action = soap_action_template.format(
-            service_type=self.service_type, version=self.version, action=action
+        soap_action = (
+            f"{self.service_namespace}:{self.service_type}:{self.version}#{action}"
         )
         headers = {
             "Content-Type": 'text/xml; charset="utf-8"',
@@ -611,7 +611,13 @@ class Service:
             raise UnknownSoCoException(xml_error) from e
 
     def subscribe(
-        self, requested_timeout=None, auto_renew=False, event_queue=None, strict=True
+        self,
+        requested_timeout=None,
+        auto_renew=False,
+        event_queue=None,
+        strict=True,
+        *,
+        callback=None,
     ):
         """Subscribe to the service's events.
 
@@ -631,6 +637,11 @@ class Service:
                 execution, the Exception will be raised or, if False, the
                 Exception will be logged and the Subscription instance will be
                 returned. Default `True`.
+            callback (function, optional): A function called with each event
+                instead of putting it on the event queue. It is registered
+                before subscribing and may be called before this method returns
+                (or its result is ready). With the threaded events module,
+                it must be thread-safe.
 
         Returns:
             :class:`~soco.events.Subscription`: an instance of
@@ -644,6 +655,8 @@ class Service:
         method on the returned object.
         """
         subscription = config.EVENTS_MODULE.Subscription(self, event_queue)
+        if callback is not None:
+            subscription.callback = callback
         return subscription.subscribe(
             requested_timeout=requested_timeout, auto_renew=auto_renew, strict=strict
         )
@@ -800,11 +813,11 @@ class Service:
         scpd_body = requests.get(self.base_url + self.scpd_url, timeout=10).text
         tree = XML.fromstring(scpd_body.encode("utf-8"))
         # parse the state variables to get the relevant variable types
-        statevars = tree.findall(f"{ns}stateVariable")
+        statevars = tree.findall(f"{ns}serviceStateTable/{ns}stateVariable")
         for state in statevars:
             # We are only interested if 'sendEvents' is 'yes', i.e. this
             # is an eventable variable
-            if state.attrib["sendEvents"] == "yes":
+            if state.get("sendEvents", "yes") == "yes":
                 name = state.findtext(f"{ns}name")
                 vartype = state.findtext(f"{ns}dataType")
                 yield (name, vartype)
@@ -874,6 +887,8 @@ class GroupManagement(Service):
 class QPlay(Service):
     """Sonos Tencent QPlay service (a Chinese music service)"""
 
+    service_namespace = "urn:schemas-tencent-com:service"
+
 
 class ContentDirectory(Service):
     """UPnP standard Content Directory service, for functions relating to
@@ -917,6 +932,7 @@ class MS_ConnectionManager(Service):  # pylint: disable=invalid-name
     def __init__(self, soco):
         super().__init__(soco)
         self.service_type = "ConnectionManager"
+        self.scpd_url = f"/xml/ConnectionManager{self.version}.xml"
         self.control_url = "/MediaServer/ConnectionManager/Control"
         self.event_subscription_url = "/MediaServer/ConnectionManager/Event"
 
@@ -938,6 +954,7 @@ class MR_ConnectionManager(Service):  # pylint: disable=invalid-name
     def __init__(self, soco):
         super().__init__(soco)
         self.service_type = "ConnectionManager"
+        self.scpd_url = f"/xml/ConnectionManager{self.version}.xml"
         self.control_url = "/MediaRenderer/ConnectionManager/Control"
         self.event_subscription_url = "/MediaRenderer/ConnectionManager/Event"
 
@@ -992,6 +1009,8 @@ class VirtualLineIn(Service):
 class Queue(Service):
     """Sonos queue service, for functions relating to queue management, saving
     queues etc."""
+
+    service_namespace = "urn:schemas-sonos-com:service"
 
     def __init__(self, soco):
         super().__init__(soco)

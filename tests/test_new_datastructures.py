@@ -534,6 +534,77 @@ class TestDidlFavorite:
         assert parsed.play_mode == "SHUFFLE"
         assert parsed.to_dict()["play_mode"] == "SHUFFLE"
 
+    @pytest.mark.parametrize(
+        "uri,queueable",
+        [
+            ("x-rincon-mp3radio://example.com/stream", False),
+            ("x-sonosapi-stream:s123?sid=333&flags=8224&sn=7", False),
+            ("x-sonosapi-radio:station", False),
+            ("x-sonosapi-hls:live", False),
+            ("x-rincon-stream:line-in", False),
+            ("x-sonos-htastream:tv", False),
+            ("x-rincon-buzzer:0", False),
+            ("hls-radio:live", False),
+            ("hls-aac:live", False),
+            ("x-sonosapi-hls-static:track", True),
+            ("x-sonos-http:song", True),
+            ("x-rincon-cpcontainer:album", True),
+        ],
+    )
+    def test_playback_by_uri(self, uri, queueable):
+        favorite = self.make_favorite(
+            type="instantPlay", resource_meta_data=self.reference_didl
+        )
+        favorite.set_uri(uri, protocol_info="a:b:c:d")
+        assert favorite.is_playable
+        assert favorite.is_queueable is queueable
+
+    @pytest.mark.parametrize("kind", ["audioBook", "audioBook.chapter"])
+    def test_audiobook_plays_directly(self, kind):
+        metadata = self.reference_didl.replace("musicTrack", kind)
+        favorite = self.make_favorite(resource_meta_data=metadata)
+        favorite.set_uri("x-sonos-http:book", protocol_info="a:b:c:d")
+        assert favorite.is_playable
+        assert not favorite.is_queueable
+
+    @pytest.mark.parametrize("scheme", ["http", "https", "aac"])
+    def test_broadcast_plays_directly_with_any_scheme(self, scheme):
+        metadata = self.reference_didl.replace("musicTrack", "audioBroadcast")
+        favorite = self.make_favorite(resource_meta_data=metadata)
+        favorite.set_uri(f"{scheme}://example.com/live", protocol_info="a:b:c:d")
+        assert favorite.is_playable
+        assert not favorite.is_queueable
+
+    def test_shortcut_is_not_queueable(self):
+        favorite = self.make_favorite(
+            type="shortcut", resource_meta_data=self.reference_didl
+        )
+        assert not favorite.is_playable
+        assert not favorite.is_queueable
+        favorite.set_uri("x-rincon-cpcontainer:artist", protocol_info="a:b:c:d")
+        assert not favorite.is_playable
+        assert not favorite.is_queueable
+
+    @pytest.mark.parametrize("uri", [None, "", "missing-scheme", "x-sonos-http: "])
+    def test_unusable_resource(self, uri):
+        favorite = self.make_favorite(type="instantPlay")
+        if uri is not None:
+            favorite.set_uri(uri, protocol_info="a:b:c:d")
+        assert not favorite.is_playable
+        assert not favorite.is_queueable
+
+    def test_queueable_without_type(self):
+        favorite = self.make_favorite(resource_meta_data=self.reference_didl)
+        favorite.set_uri("x-file-cifs://library/song.mp3", protocol_info="a:b:c:d")
+        assert favorite.is_playable
+        assert favorite.is_queueable
+
+    def test_queueable_missing_metadata(self):
+        favorite = self.make_favorite()
+        favorite.set_uri("x-sonos-http:song", protocol_info="a:b:c:d")
+        with pytest.raises(DIDLMetadataError):
+            _ = favorite.is_queueable
+
     def test_reference_returns_referenced_object(self):
         favorite = self.make_favorite(
             resource_meta_data=self.reference_didl,
@@ -646,19 +717,28 @@ def test_parsed_didl_objects_are_independent():
         '<res protocolInfo="http-get:*:audio/mpeg:*">http://example.com/track.mp3</res>'
         "</item></DIDL-Lite>"
     )
-    data_structures._parse_didl_string.cache_clear()
+    from soco.data_structures_entry import from_didl_string
+
+    from_didl_string.cache_clear()
     first = data_structures.from_didl_string(xml)
     first[0].title = "Changed title"
     first[0].album_art_uri = "/getaa?u=changed"
     first[0].resources[0].uri = "http://example.com/changed.mp3"
 
     second = data_structures.from_didl_string(xml)
-    assert data_structures._parse_didl_string.cache_info().hits == 1
+    cache_info = from_didl_string.cache_info()
+    assert cache_info.hits == 1
+    assert cache_info.misses == 1
+    assert cache_info.currsize == 1
+    assert data_structures.from_didl_string.cache_info() == cache_info
     assert second[0].title == "Original title"
     assert second[0].album_art_uri == "/getaa?u=original"
     assert second[0].resources[0].uri == "http://example.com/track.mp3"
     first.clear()
     assert len(data_structures.from_didl_string(xml)) == 1
+    data_structures.from_didl_string.cache_clear()
+    cache_info = from_didl_string.cache_info()
+    assert cache_info.hits == cache_info.misses == cache_info.currsize == 0
 
 
 def test_playlist_multiple_artwork():
@@ -727,3 +807,13 @@ def test_unrelated_metadata_remains_scalar():
     track = data_structures.DidlMusicTrack.from_element(XML.fromstring(xml))
     assert track.album_art_uri == "/getaa?u=1"
     assert "album_art_uris" not in track.to_dict()
+
+
+def test_audio_line_in_didl_round_trip():
+    """A line-in item can be parsed back from its own DIDL-Lite string."""
+    line_in = data_structures.DidlAudioLineIn(
+        title="Line-In", parent_id="AI:", item_id="AI:0"
+    )
+    parsed = data_structures.from_didl_string(data_structures.to_didl_string(line_in))
+    assert parsed == [line_in]
+    assert parsed[0].title == "Line-In"
