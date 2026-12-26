@@ -4,12 +4,7 @@ import requests_mock
 
 from conftest import IP_ADDR
 from soco import SoCo
-from soco.core import (
-    ARC_ULTRA_PRODUCT_NAME,
-    AUDIO_INPUT_FORMATS,
-    BEAM_ULTRA_PRODUCT_NAME,
-    _decode_audio_input_format,
-)
+from soco.core import AUDIO_INPUT_FORMATS, _decode_audio_input_format
 from soco.data_structures import (
     DidlMusicTrack,
     DidlPlaylistContainer,
@@ -457,10 +452,11 @@ class TestSoco:
             ("Sonos Arc SL", True),
             ("Sonos Arc Ultra", True),
             ("Sonos Beam Ultra", True),
+            ("Sonos Amp", True),
         ),
     )
     def test_soco_is_soundbar(self, moco, model_name):
-        moco._is_soundbar = None
+        moco._features = {"HT_SOURCE": None}
         moco.speaker_info["model_name"] = model_name[0]
         assert moco.is_soundbar == model_name[1]
 
@@ -574,14 +570,13 @@ class TestSoco:
         response.content = self.device_description
 
         # Data is available only when an arc ultra soundbar. Test not a soundbar first
-        moco_zgs._is_soundbar = False
         assert moco_zgs.speech_enhance_enabled is None
         assert moco_zgs.renderingControl.GetEQ.call_count == 0
         with pytest.raises(NotSupportedException):
             moco_zgs.speech_enhance_enabled = 1
 
         # Data should be available when an arc ultra soundbar
-        moco_zgs.speaker_info["model_name"] = "speaker prefix " + ARC_ULTRA_PRODUCT_NAME
+        moco_zgs.speaker_info["model_number"] = "S45"
         moco_zgs.renderingControl.GetEQ.return_value = {"CurrentValue": "1"}
         assert moco_zgs.speech_enhance_enabled == 1
         moco_zgs.renderingControl.GetEQ.assert_called_once_with(
@@ -597,9 +592,7 @@ class TestSoco:
         )
 
         # Beam Ultra exposes the same speech enhancement switch
-        moco_zgs.speaker_info["model_name"] = (
-            "speaker prefix " + BEAM_ULTRA_PRODUCT_NAME
-        )
+        moco_zgs.speaker_info["model_number"] = "S59"
         moco_zgs.renderingControl.GetEQ.reset_mock()
         moco_zgs.renderingControl.GetEQ.return_value = {"CurrentValue": "1"}
         assert moco_zgs.speech_enhance_enabled == 1
@@ -613,10 +606,29 @@ class TestSoco:
             [("InstanceID", 0), ("EQType", "SpeechEnhanceEnabled"), ("DesiredValue", 0)]
         )
 
+    @pytest.mark.parametrize(
+        "model_number, expected",
+        [("S45", True), ("S59", True), ("S19", False), ("S36", False), (None, False)],
+    )
+    def test_supports_multilevel_speech_enhancement(self, moco, model_number, expected):
+        moco.speaker_info["model_name"] = "Sonos Arc Ultra"
+        if model_number is not None:
+            moco.speaker_info["model_number"] = model_number
+        assert moco.supports_multilevel_speech_enhancement is expected
+        if not expected:
+            assert moco.speech_enhance_enabled is None
+            assert moco.speech_enhance_level is None
+            with pytest.raises(NotSupportedException):
+                moco.speech_enhance_enabled = True
+            with pytest.raises(NotSupportedException):
+                moco.speech_enhance_level = 2
+        moco.renderingControl.GetEQ.assert_not_called()
+        moco.renderingControl.SetEQ.assert_not_called()
+
     def test_soco_speech_enhance_level_not_supported(self, moco_zgs):
         moco_zgs.renderingControl.GetEQ.reset_mock()
         moco_zgs.renderingControl.SetEQ.reset_mock()
-        moco_zgs.speaker_info["model_name"] = "Sonos Arc"
+        moco_zgs.speaker_info.update(model_number="S19", model_name="Sonos Arc Ultra")
 
         assert moco_zgs.speech_enhance_level is None
         assert moco_zgs.renderingControl.GetEQ.call_count == 0
@@ -624,13 +636,13 @@ class TestSoco:
             moco_zgs.speech_enhance_level = 2
         assert moco_zgs.renderingControl.SetEQ.call_count == 0
 
-    @pytest.mark.parametrize(
-        "model_name", [ARC_ULTRA_PRODUCT_NAME, BEAM_ULTRA_PRODUCT_NAME]
-    )
-    def test_soco_speech_enhance_level(self, moco_zgs, model_name):
+    @pytest.mark.parametrize("model_number", ["S45", "S59"])
+    def test_soco_speech_enhance_level(self, moco_zgs, model_number):
         moco_zgs.renderingControl.GetEQ.reset_mock()
         moco_zgs.renderingControl.SetEQ.reset_mock()
-        moco_zgs.speaker_info["model_name"] = "speaker prefix " + model_name
+        moco_zgs.speaker_info.update(
+            model_number=model_number, model_name="Unfamiliar name"
+        )
 
         moco_zgs.renderingControl.GetEQ.return_value = {"CurrentValue": "3"}
         assert moco_zgs.speech_enhance_level == 3
@@ -1984,7 +1996,7 @@ class TestRenderingControl:
                 moco.trueplay = True
 
     def test_soco_soundbar_audio_input_format(self, moco):
-        moco._is_soundbar = True
+        moco._features = {"HT_SOURCE": True}
         moco.deviceProperties.GetZoneInfo.return_value = {"HTAudioIn": "0"}
         assert moco.soundbar_audio_input_format_code == 0
         assert moco.soundbar_audio_input_format == "No input connected"
@@ -1998,7 +2010,7 @@ class TestRenderingControl:
         moco.deviceProperties.GetZoneInfo.return_value = {"HTAudioIn": "12345"}
         assert "Unknown audio input format: 12345" in moco.soundbar_audio_input_format
 
-        moco._is_soundbar = False
+        moco._features = {"HT_SOURCE": False}
         assert moco.soundbar_audio_input_format_code is None
         assert moco.soundbar_audio_input_format is None
 
@@ -2047,7 +2059,7 @@ class TestRenderingControl:
         ],
     )
     def test_audio_input_format_decoding(self, moco, code, expected):
-        moco._is_soundbar = True
+        moco._features = {"HT_SOURCE": True}
         moco.deviceProperties.GetZoneInfo.return_value = {"HTAudioIn": str(code)}
         assert moco.soundbar_audio_input_format == expected
         moco.deviceProperties.GetZoneInfo.assert_called_once_with()
@@ -2064,21 +2076,21 @@ class TestRenderingControl:
 
     @pytest.mark.parametrize("code, logged", [(12345, True), (84934678, False)])
     def test_audio_input_format_logging(self, moco, caplog, code, logged):
-        moco._is_soundbar = True
+        moco._features = {"HT_SOURCE": True}
         moco.deviceProperties.GetZoneInfo.return_value = {"HTAudioIn": str(code)}
         with caplog.at_level("DEBUG", logger="soco.core"):
             audio_format = moco.soundbar_audio_input_format
         assert (audio_format in caplog.messages) is logged
 
     def test_soco_audio_delay(self, moco):
-        moco._is_soundbar = False
+        moco._features = {"HT_SOURCE": False}
         assert moco.audio_delay is None
         assert not moco.renderingControl.GetEQ.called
 
         with pytest.raises(NotSupportedException):
             moco.audio_delay = 1
 
-        moco._is_soundbar = True
+        moco._features = {"HT_SOURCE": True}
 
         with pytest.raises(ValueError):
             moco.audio_delay = 6
@@ -2191,9 +2203,9 @@ class TestRenderingControl:
             moco.renderingControl.GetEQ.reset_mock()
 
         with mock.patch(
-            "soco.SoCo.is_soundbar", new_callable=mock.PropertyMock
-        ) as mock_is_soundbar:
-            mock_is_soundbar = True  # noqa: F841
+            "soco.SoCo.is_home_theater_source", new_callable=mock.PropertyMock
+        ) as mock_is_home_theater_source:
+            mock_is_home_theater_source.return_value = True
 
             if type == bool:
                 for target in [True, False]:
@@ -2397,7 +2409,7 @@ class TestDeviceProperties:
         service description. ChannelMapSet belongs to AddBondedZones.
         """
         moco._uid = "RINCON_000XXX1400"
-        moco._is_soundbar = True
+        moco._features = {"HT_SOURCE": True}
         left_rear = mock.Mock()
         left_rear.uid = "RINCON_LEFT1400"
         right_rear = mock.Mock()
@@ -2412,13 +2424,13 @@ class TestDeviceProperties:
 
     def test_add_satellite_speakers_not_soundbar(self, moco):
         """Test add_satellite_speakers raises NotSupportedException on non-soundbars."""
-        moco._is_soundbar = False
+        moco._features = {"HT_SOURCE": False}
         with pytest.raises(NotSupportedException):
             moco.add_satellite_speakers(mock.Mock(), mock.Mock())
 
     def test_separate_satellite_speakers(self, moco):
         """Test separate_satellite_speakers calls RemoveHTSatellite for each satellite."""
-        moco._is_soundbar = True
+        moco._features = {"HT_SOURCE": True}
         moco._uid = "RINCON_000XXX1400"
 
         sat1 = mock.Mock()
@@ -2446,7 +2458,7 @@ class TestDeviceProperties:
 
     def test_separate_satellite_speakers_not_soundbar(self, moco):
         """Test separate_satellite_speakers raises NotSupportedException on non-soundbars."""
-        moco._is_soundbar = False
+        moco._features = {"HT_SOURCE": False}
         with pytest.raises(NotSupportedException):
             moco.separate_satellite_speakers()
 
