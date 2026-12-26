@@ -225,6 +225,9 @@ class MetadataDictBase:
 
     def __getattr__(self, key):
         """Return item from metadata in case of unknown attribute"""
+        # "metadata" is unset while an instance is being copied
+        if key == "metadata":
+            raise AttributeError(key)
         try:
             return self.metadata[key]
         except KeyError as error:

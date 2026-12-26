@@ -1,5 +1,6 @@
 """Test for music_services/data_structures"""
 
+import copy
 from collections import OrderedDict
 import pytest
 from unittest.mock import PropertyMock, Mock, patch
@@ -403,6 +404,16 @@ class TestMusicServiceItem:
             "fake_id", "desc", "ressources", "uri", content_dict
         )
         assert item.__str__() == '<MusicServiceItem title="fake title">'
+
+    def test_copy(self):
+        """A copy keeps the metadata"""
+        content_dict = {"title": "fake title"}
+        item = data_structures.MusicServiceItem(
+            "fake_id", "desc", "ressources", "uri", content_dict
+        )
+        duplicate = copy.copy(item)
+        assert duplicate.metadata == {"title": "fake title"}
+        assert duplicate.title == "fake title"
 
     @patch("soco.music_services.data_structures.DidlItem.to_element")
     def test_to_element(self, didl_item_to_element):

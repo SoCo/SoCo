@@ -3,13 +3,22 @@
 # These tests require pytest.
 
 
+import copy
 import time
 
 import pytest
 
 from soco import SoCo
+from soco.cache import TimedCache
 from soco.exceptions import SoCoUPnPException, UnknownSoCoException
-from soco.services import ContentDirectory, Service, Action, Argument, Vartype
+from soco.services import (
+    AVTransport,
+    ContentDirectory,
+    Service,
+    Action,
+    Argument,
+    Vartype,
+)
 
 from unittest import mock
 
@@ -166,6 +175,16 @@ def test_method_dispatcher_function_creation(service):
     # check that send_command is actually called when we invoke a method
     service.send_command = lambda x, y: f"Hello {x}"
     assert service.testing(service) == "Hello testing"
+
+
+def test_copy_sends_no_action(service):
+    """Special method lookups are not sent to the device as actions."""
+    with mock.patch("requests.post") as post:
+        assert getattr(service, "__deepcopy__", None) is None
+        duplicate = copy.copy(service)
+    post.assert_not_called()
+    assert duplicate.soco is service.soco
+    assert duplicate.cache is service.cache
 
 
 def test_method_dispatcher_arg_count(service):
@@ -341,6 +360,68 @@ def test_send_command_other_action_clears_cache(service):
         # The cached volume is gone, so it is read again
         service.send_command("GetVolume", get_args)
         assert fake_post.call_count == 3
+
+
+def test_write_with_custom_cache_invalidates_service_cache(service):
+    """A successful write invalidates both the custom and default caches."""
+    args = [("InstanceID", 0), ("Channel", "Master")]
+    other = TimedCache(default_timeout=10)
+    with mock.patch("requests.post", return_value=_ok_response()) as post:
+        before = service.send_command("GetMute", args, cache_timeout=10)
+        service.send_command("GetMute", args, cache=other)
+        post.return_value.text = DUMMY_VALID_RESPONSE.replace(
+            "CurrentLEDState>On", "CurrentLEDState>Off"
+        )
+        service.send_command("SetMute", args, cache=other)
+        assert service.send_command("GetMute", args) != before
+        assert service.send_command("GetMute", args, cache=other) != before
+        assert post.call_count == 5
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "AddURIToQueue",
+        "AddMultipleURIsToQueue",
+        "AddURIToSavedQueue",
+        "RemoveTrackFromQueue",
+        "RemoveTrackRangeFromQueue",
+        "RemoveAllTracksFromQueue",
+        "ReorderTracksInQueue",
+        "ReorderTracksInSavedQueue",
+        "CreateSavedQueue",
+        "SaveQueue",
+    ],
+)
+def test_transport_write_invalidates_browse(service, action):
+    """Queue mutations invalidate cached ContentDirectory Browse results."""
+    directory = ContentDirectory(service.soco)
+    service.soco.contentDirectory = directory
+    transport = AVTransport(service.soco)
+    args = [("ObjectID", "Q:0")]
+    with mock.patch("requests.post", return_value=_ok_response()) as post:
+        before = directory.send_command("Browse", args, cache_timeout=10)
+        assert directory.send_command("Browse", args) == before
+        assert post.call_count == 1
+        post.return_value.text = DUMMY_VALID_RESPONSE.replace(
+            "CurrentLEDState>On", "CurrentLEDState>Off"
+        )
+        transport.send_command(action, [("InstanceID", 0)])
+        assert directory.send_command("Browse", args) != before
+        assert post.call_count == 3
+
+
+def test_transport_non_queue_write_keeps_browse_cache(service):
+    """Do not invalidate ContentDirectory for unrelated transport writes."""
+    directory = ContentDirectory(service.soco)
+    service.soco.contentDirectory = directory
+    transport = AVTransport(service.soco)
+    args = [("ObjectID", "Q:0")]
+    with mock.patch("requests.post", return_value=_ok_response()) as post:
+        before = directory.send_command("Browse", args, cache_timeout=10)
+        transport.send_command("Stop", [("InstanceID", 0)])
+        assert directory.send_command("Browse", args) == before
+        assert post.call_count == 2
 
 
 def test_build_command_content_directory(content_directory_service):

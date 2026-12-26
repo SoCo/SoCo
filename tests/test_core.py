@@ -4,9 +4,15 @@ import requests_mock
 
 from conftest import IP_ADDR
 from soco import SoCo
-from soco.core import ARC_ULTRA_PRODUCT_NAME, BEAM_ULTRA_PRODUCT_NAME
+from soco.core import (
+    ARC_ULTRA_PRODUCT_NAME,
+    AUDIO_INPUT_FORMATS,
+    BEAM_ULTRA_PRODUCT_NAME,
+    _decode_audio_input_format,
+)
 from soco.data_structures import (
     DidlMusicTrack,
+    DidlPlaylistContainer,
     DidlResource,
     playlist_track_from_queue,
     to_didl_string,
@@ -1322,6 +1328,80 @@ class TestAVTransport:
         playing_tv = moco.is_playing_line_in
         assert not playing_tv
 
+    @pytest.mark.parametrize(
+        "art_uri,expected",
+        [
+            ("", ""),
+            ("/getaa?u=station&amp;v=1", f"http://{IP_ADDR}:1400/getaa?u=station&v=1"),
+            ("https://example.com/station.jpg", "https://example.com/station.jpg"),
+        ],
+    )
+    def test_get_current_media_info_channel_art(self, moco, art_uri, expected):
+        """Return media artwork independently of the current track metadata."""
+        uri = "x-sonosapi-stream:station"
+        art = f"<upnp:albumArtURI>{art_uri}</upnp:albumArtURI>" if art_uri else ""
+        moco.avTransport.GetMediaInfo.return_value = {
+            "CurrentURI": uri,
+            "CurrentURIMetaData": (
+                '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
+                'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+                'xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
+                '<item id="station" parentID="0" restricted="true">'
+                "<dc:title>Example Radio</dc:title>"
+                "<upnp:class>object.item.audioItem.audioBroadcast</upnp:class>"
+                f"{art}</item></DIDL-Lite>"
+            ),
+        }
+
+        assert moco.get_current_media_info() == {
+            "uri": uri,
+            "channel": "Example Radio",
+            "channel_art": expected,
+        }
+        moco.avTransport.GetMediaInfo.assert_called_once_with([("InstanceID", 0)])
+        moco.avTransport.GetPositionInfo.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "metadata",
+        [
+            None,
+            "",
+            "NOT_IMPLEMENTED",
+            '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"/>',
+        ],
+    )
+    def test_get_current_media_info_channel_art_no_metadata(self, moco, metadata):
+        moco.avTransport.GetMediaInfo.return_value = {
+            "CurrentURI": "",
+            "CurrentURIMetaData": metadata,
+        }
+        assert moco.get_current_media_info() == {
+            "uri": "",
+            "channel": "",
+            "channel_art": "",
+        }
+
+    def test_get_current_media_info_without_upnp_class(self, moco):
+        """Metadata without a upnp:class (as other controllers may set) still
+        gives the channel title, but no artwork."""
+        moco.avTransport.GetMediaInfo.return_value = {
+            "CurrentURI": "http://example.com/stream.mp3",
+            "CurrentURIMetaData": (
+                '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
+                'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+                'xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
+                '<item id="station" parentID="0" restricted="true">'
+                "<dc:title>Example Radio</dc:title>"
+                "<upnp:albumArtURI>/getaa?u=station</upnp:albumArtURI>"
+                "</item></DIDL-Lite>"
+            ),
+        }
+        assert moco.get_current_media_info() == {
+            "uri": "http://example.com/stream.mp3",
+            "channel": "Example Radio",
+            "channel_art": "",
+        }
+
     def test_create_sonos_playlist(self, moco):
         playlist_name = "cool music"
         playlist_id = 1
@@ -1341,6 +1421,28 @@ class TestAVTransport:
         expected_uri = f"file:///jffs/settings/savedqueues.rsq#{playlist_id}"
         assert playlist.resources[0].uri == expected_uri
         assert playlist.parent_id == "SQ:"
+
+    def test_get_sonos_playlist_by_attr_beyond_100(self, moco):
+        playlists = [
+            DidlPlaylistContainer(f"p{i}", "SQ:", f"SQ:{i}") for i in range(150)
+        ]
+
+        def browse(args):
+            args = dict(args)
+            start = args["StartingIndex"]
+            chunk = playlists[start : start + min(args["RequestedCount"], 100)]
+            return {
+                "Result": to_didl_string(*chunk),
+                "NumberReturned": str(len(chunk)),
+                "TotalMatches": str(len(playlists)),
+                "UpdateID": "1",
+            }
+
+        moco.contentDirectory.Browse.side_effect = browse
+        playlist = moco.get_sonos_playlist_by_attr("item_id", "SQ:149")
+        assert playlist.title == "p149"
+        with pytest.raises(ValueError):
+            moco.get_sonos_playlist_by_attr("title", "unknown")
 
     def test_create_sonos_playlist_from_queue(self, moco):
         playlist_name = "saved queue"
@@ -1730,6 +1832,29 @@ class TestRenderingControl:
             [("InstanceID", 0), ("Channel", "Master"), ("DesiredVolume", vol_called)]
         )
 
+    @pytest.mark.parametrize("limit", [1, 50, 100])
+    def test_soco_volume_limit(self, moco, limit):
+        moco.renderingControl.GetEQ.return_value = {"CurrentValue": str(limit)}
+        assert moco.volume_limit == limit
+        moco.renderingControl.GetEQ.assert_called_once_with(
+            [("InstanceID", 0), ("EQType", "VolumeScalingFactor")]
+        )
+
+        moco.volume_limit = limit
+        moco.renderingControl.SetEQ.assert_called_once_with(
+            [
+                ("InstanceID", 0),
+                ("EQType", "VolumeScalingFactor"),
+                ("DesiredValue", limit),
+            ]
+        )
+
+    @pytest.mark.parametrize("limit", [0, -1, 101])
+    def test_soco_volume_limit_invalid(self, moco, limit):
+        with pytest.raises(ValueError):
+            moco.volume_limit = limit
+        moco.renderingControl.SetEQ.assert_not_called()
+
     def test_soco_ramp_to_volume(self, moco):
         moco.renderingControl.RampToVolume.return_value = {"RampTime": "12"}
         ramp_time = moco.ramp_to_volume(15)
@@ -1773,6 +1898,46 @@ class TestRenderingControl:
         moco.loudness = False
         moco.renderingControl.SetLoudness.assert_called_once_with(
             [("InstanceID", 0), ("Channel", "Master"), ("DesiredLoudness", "0")]
+        )
+
+    def test_reset_basic_eq(self, moco):
+        moco.renderingControl.ResetBasicEQ.return_value = {
+            "Bass": "0",
+            "Treble": "0",
+            "Loudness": "1",
+            "LeftVolume": "100",
+            "RightVolume": "100",
+        }
+        assert moco.reset_basic_eq() == {
+            "bass": 0,
+            "treble": 0,
+            "loudness": True,
+            "balance": (100, 100),
+        }
+        moco.renderingControl.ResetBasicEQ.assert_called_once_with([("InstanceID", 0)])
+
+    def test_reset_basic_eq_non_default_values(self, moco):
+        moco.renderingControl.ResetBasicEQ.return_value = {
+            "Bass": "-3",
+            "Treble": "2",
+            "Loudness": "0",
+            "LeftVolume": "100",
+            "RightVolume": "80",
+        }
+        assert moco.reset_basic_eq() == {
+            "bass": -3,
+            "treble": 2,
+            "loudness": False,
+            "balance": (100, 80),
+        }
+
+    @pytest.mark.parametrize(
+        "eq_type", ["Sub", "HT_Dialog", "HT_Surround", "HT_HeightChannel"]
+    )
+    def test_reset_extended_eq(self, moco, eq_type):
+        moco.reset_extended_eq(eq_type)
+        moco.renderingControl.ResetExtEQ.assert_called_once_with(
+            [("InstanceID", 0), ("EQType", eq_type)]
         )
 
     def test_soco_trueplay(self, moco):
@@ -1836,6 +2001,74 @@ class TestRenderingControl:
         moco._is_soundbar = False
         assert moco.soundbar_audio_input_format_code is None
         assert moco.soundbar_audio_input_format is None
+
+    @pytest.mark.parametrize(
+        "code, expected",
+        [
+            (0, "No input connected"),
+            (2, "Stereo"),
+            (7, "Dolby 2.0"),
+            (18, "Dolby 5.1"),
+            (21, "No input"),
+            (22, "No audio"),
+            (59, "Dolby Atmos (DD+)"),
+            (61, "Dolby Atmos (TrueHD)"),
+            (63, "Dolby Atmos (MAT 2.0)"),
+            (33554434, "PCM 2.0"),
+            (33554454, "PCM 2.0 no audio"),
+            (33554488, "Dolby 2.0"),
+            (33554490, "Dolby Digital Plus 2.0"),
+            (33554492, "Dolby TrueHD 2.0"),
+            (33554494, "Dolby Multichannel PCM 2.0"),
+            (84934658, "Multichannel PCM 5.1"),
+            (84934713, "Dolby 5.1"),
+            (84934714, "Dolby Digital Plus 5.1"),
+            (84934716, "Dolby TrueHD 5.1"),
+            (84934718, "Dolby Multichannel PCM 5.1"),
+            (84934721, "DTS 5.1"),
+            (118489090, "Multichannel PCM 7.1"),
+            (118489146, "Dolby Digital Plus 7.1"),
+            (118489148, "Dolby TrueHD 7.1"),
+            # Reported by Home Assistant issue #61580, missing from the old map.
+            (84934678, "Multichannel PCM 5.1 no audio"),
+            (0x07100016, "Multichannel PCM 7.1 no audio"),
+            # Native codec and channel fields from the firmware decoder.
+            (0x07100041, "DTS 7.1"),
+            (0x0512003B, "Dolby Atmos (DD+) 5.1.2"),
+            (0x0714003D, "Dolby Atmos (TrueHD) 7.1.4"),
+            (0x02000040, "MPEG AAC 2.0"),
+            (0x04000002, "Multichannel PCM 4.0"),
+            (0x0510003F, "Dolby Atmos (MAT) 5.1"),
+            (0x05100001, "Unsupported"),
+            (0x05100015, "No input"),
+            (0x05100014, "No audio"),
+            (0x05100007, "Unknown audio input format: 84934663"),
+            (12345, "Unknown audio input format: 12345"),
+        ],
+    )
+    def test_audio_input_format_decoding(self, moco, code, expected):
+        moco._is_soundbar = True
+        moco.deviceProperties.GetZoneInfo.return_value = {"HTAudioIn": str(code)}
+        assert moco.soundbar_audio_input_format == expected
+        moco.deviceProperties.GetZoneInfo.assert_called_once_with()
+
+    @pytest.mark.parametrize(
+        "code",
+        [code for code in AUDIO_INPUT_FORMATS if code > 0xFFFF],
+    )
+    def test_audio_input_format_decoder_matches_table(self, code):
+        """The decoder gives the table's label for every packed code."""
+        with mock.patch.dict(AUDIO_INPUT_FORMATS, clear=True):
+            decoded = _decode_audio_input_format(code)
+        assert decoded == AUDIO_INPUT_FORMATS[code]
+
+    @pytest.mark.parametrize("code, logged", [(12345, True), (84934678, False)])
+    def test_audio_input_format_logging(self, moco, caplog, code, logged):
+        moco._is_soundbar = True
+        moco.deviceProperties.GetZoneInfo.return_value = {"HTAudioIn": str(code)}
+        with caplog.at_level("DEBUG", logger="soco.core"):
+            audio_format = moco.soundbar_audio_input_format
+        assert (audio_format in caplog.messages) is logged
 
     def test_soco_audio_delay(self, moco):
         moco._is_soundbar = False
@@ -1979,6 +2212,108 @@ class TestRenderingControl:
 
 
 class TestDeviceProperties:
+    @pytest.mark.parametrize("source", ["Line", "TV", "RCA", "LINEIN0", "LINEIN1"])
+    @pytest.mark.parametrize("room_uuid", ["", "RINCON_TEST01400"])
+    def test_autoplay_room_uuid(self, moco, source, room_uuid):
+        moco.deviceProperties.GetAutoplayRoomUUID.return_value = {"RoomUUID": room_uuid}
+        assert moco.get_autoplay_room_uuid(source) == room_uuid
+        moco.deviceProperties.GetAutoplayRoomUUID.assert_called_once_with(
+            [("Source", source)]
+        )
+        moco.set_autoplay_room_uuid(source, room_uuid)
+        moco.deviceProperties.SetAutoplayRoomUUID.assert_called_once_with(
+            [("RoomUUID", room_uuid), ("Source", source)]
+        )
+
+    @pytest.mark.parametrize("source", ["Line", "TV"])
+    @pytest.mark.parametrize("enabled", [False, True])
+    def test_autoplay_linked_zones(self, moco, source, enabled):
+        moco.deviceProperties.GetAutoplayLinkedZones.return_value = {
+            "IncludeLinkedZones": str(int(enabled))
+        }
+        assert moco.get_autoplay_linked_zones(source) is enabled
+        moco.deviceProperties.GetAutoplayLinkedZones.assert_called_once_with(
+            [("Source", source)]
+        )
+        moco.set_autoplay_linked_zones(source, enabled)
+        moco.deviceProperties.SetAutoplayLinkedZones.assert_called_once_with(
+            [("IncludeLinkedZones", int(enabled)), ("Source", source)]
+        )
+
+    @pytest.mark.parametrize("source", ["Line", "TV"])
+    @pytest.mark.parametrize("volume", [0, 50, 100])
+    def test_autoplay_volume(self, moco, source, volume):
+        moco.deviceProperties.GetAutoplayVolume.return_value = {
+            "CurrentVolume": str(volume)
+        }
+        assert moco.get_autoplay_volume(source) == volume
+        moco.deviceProperties.GetAutoplayVolume.assert_called_once_with(
+            [("Source", source)]
+        )
+        moco.set_autoplay_volume(source, volume)
+        moco.deviceProperties.SetAutoplayVolume.assert_called_once_with(
+            [("Volume", volume), ("Source", source)]
+        )
+
+    @pytest.mark.parametrize("source", ["Line", "TV"])
+    @pytest.mark.parametrize("enabled", [False, True])
+    def test_use_autoplay_volume(self, moco, source, enabled):
+        moco.deviceProperties.GetUseAutoplayVolume.return_value = {
+            "UseVolume": str(int(enabled))
+        }
+        assert moco.get_use_autoplay_volume(source) is enabled
+        moco.deviceProperties.GetUseAutoplayVolume.assert_called_once_with(
+            [("Source", source)]
+        )
+        moco.set_use_autoplay_volume(source, enabled)
+        moco.deviceProperties.SetUseAutoplayVolume.assert_called_once_with(
+            [("UseVolume", int(enabled)), ("Source", source)]
+        )
+
+    def test_line_in_level(self, moco):
+        moco.audioIn = mock.Mock()
+        moco.audioIn.GetLineInLevel.return_value = {
+            "CurrentLeftLineInLevel": "1",
+            "CurrentRightLineInLevel": "4",
+        }
+        assert moco.line_in_level == (1, 4)
+        moco.audioIn.GetLineInLevel.assert_called_once_with()
+        moco.line_in_level = (2, 5)
+        moco.audioIn.SetLineInLevel.assert_called_once_with(
+            [("DesiredLeftLineInLevel", 2), ("DesiredRightLineInLevel", 5)]
+        )
+
+    @pytest.mark.parametrize("levels", [(0, 0), (12, 12), (3, 8)])
+    def test_line_in_level_range(self, moco, levels):
+        moco.audioIn = mock.Mock()
+        moco.line_in_level = levels
+        moco.audioIn.SetLineInLevel.assert_called_once_with(
+            [
+                ("DesiredLeftLineInLevel", levels[0]),
+                ("DesiredRightLineInLevel", levels[1]),
+            ]
+        )
+
+    @pytest.mark.parametrize("levels", [(-1, 0), (0, -1), (13, 0), (0, 13)])
+    def test_line_in_level_invalid(self, moco, levels):
+        moco.audioIn = mock.Mock()
+        with pytest.raises(ValueError):
+            moco.line_in_level = levels
+        moco.audioIn.SetLineInLevel.assert_not_called()
+
+    def test_line_in_attributes(self, moco):
+        moco.audioIn = mock.Mock()
+        moco.audioIn.GetAudioInputAttributes.return_value = {
+            "CurrentName": "Turntable",
+            "CurrentIcon": "icon",
+        }
+        assert moco.line_in_attributes == ("Turntable", "icon")
+        moco.audioIn.GetAudioInputAttributes.assert_called_once_with()
+        moco.line_in_attributes = ("CD", "")
+        moco.audioIn.SetAudioInputAttributes.assert_called_once_with(
+            [("DesiredName", "CD"), ("DesiredIcon", "")]
+        )
+
     def test_soco_status_light(self, moco):
         moco.deviceProperties.GetLEDState.return_value = {"CurrentLEDState": "On"}
         assert moco.status_light

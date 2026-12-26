@@ -32,6 +32,7 @@ from .data_structures import (
 )
 from .data_structures_entry import from_didl_string
 from .exceptions import (
+    DIDLMetadataError,
     SoCoSlaveException,
     SoCoUPnPException,
     NotSupportedException,
@@ -87,6 +88,62 @@ AUDIO_INPUT_FORMATS = {
     118489146: "Dolby Digital Plus 7.1",
     118489148: "Dolby TrueHD 7.1",
 }
+
+
+# The low 16 bits of HTAudioIn identify the native stream format.
+_AUDIO_INPUT_CODECS = {
+    2: "PCM",
+    # PCM that carries no audio, labelled as in AUDIO_INPUT_FORMATS
+    22: "PCM",
+    56: "Dolby",
+    57: "Dolby",
+    58: "Dolby Digital Plus",
+    59: "Dolby Atmos (DD+)",
+    60: "Dolby TrueHD",
+    61: "Dolby Atmos (TrueHD)",
+    62: "Dolby Multichannel PCM",
+    63: "Dolby Atmos (MAT)",
+    64: "MPEG AAC",
+    65: "DTS",
+    66: "DTS",
+    67: "DTS",
+}
+
+
+def _decode_audio_input_format(format_code):
+    """Decode a packed native home theater input format."""
+    # Keep the existing format labels, including legacy unencoded values.
+    if format_code in AUDIO_INPUT_FORMATS:
+        return AUDIO_INPUT_FORMATS[format_code]
+
+    codec = format_code & 0xFFFF
+    ground_channels = format_code >> 24
+    lfe_channels = (format_code >> 20) & 0xF
+    height_channels = (format_code >> 16) & 0xF
+
+    # Native firmware identifies these as non-audio input states.
+    if codec in (0, 19, 20, 21):
+        return "No input" if codec in (0, 21) else "No audio"
+    if codec == 1 or 23 <= codec <= 55:
+        return "Unsupported"
+
+    if codec not in _AUDIO_INPUT_CODECS:
+        message = f"Unknown audio input format: {format_code}"
+        _LOG.debug(message)
+        return message
+
+    label = _AUDIO_INPUT_CODECS[codec]
+    if codec in (2, 22) and ground_channels + lfe_channels + height_channels > 2:
+        label = "Multichannel PCM"
+    suffix = " no audio" if codec == 22 else ""
+
+    if not (ground_channels or lfe_channels or height_channels):
+        return label + suffix
+
+    channels = f"{ground_channels}.{lfe_channels}"
+    if height_channels:
+        channels = f"{channels}.{height_channels}"
+    return f"{label} {channels}{suffix}"
 
 
 _LOG = logging.getLogger(__name__)
@@ -1085,6 +1142,35 @@ class SoCo(_SocoSingletonBase):
         )
 
     @property
+    def volume_limit(self):
+        """int: The speaker's volume limit as a percentage.
+
+        An integer between 1 and 100, where 100 means no limit.
+
+        The limit applies to the whole room, so on a bonded set (such as a
+        stereo pair) setting it on one speaker sets it for all of them. It
+        does not change the values reported by `volume`.
+        """
+        response = self.renderingControl.GetEQ(
+            [("InstanceID", 0), ("EQType", "VolumeScalingFactor")]
+        )
+        return int(response["CurrentValue"])
+
+    @volume_limit.setter
+    def volume_limit(self, limit):
+        """Set the speaker's volume limit (1 to 100)."""
+        if not 1 <= limit <= 100:
+            raise ValueError("Value must be [1, 100]")
+
+        self.renderingControl.SetEQ(
+            [
+                ("InstanceID", 0),
+                ("EQType", "VolumeScalingFactor"),
+                ("DesiredValue", int(limit)),
+            ]
+        )
+
+    @property
     def bass(self):
         """int: The speaker's bass EQ.
 
@@ -1160,6 +1246,36 @@ class SoCo(_SocoSingletonBase):
                 ("DesiredLoudness", loudness_value),
             ]
         )
+
+    def reset_basic_eq(self):
+        """Reset bass, treble, loudness and left/right balance to defaults.
+
+        The reset applies to the whole room, so on a bonded set (such as a
+        stereo pair) it resets all of its speakers.
+
+        Returns:
+            dict: The values after the reset, in the same form as the
+            corresponding properties, e.g. ``{"bass": 0, "treble": 0,
+            "loudness": True, "balance": (100, 100)}``.
+        """
+        response = self.renderingControl.ResetBasicEQ([("InstanceID", 0)])
+        return {
+            "bass": int(response["Bass"]),
+            "treble": int(response["Treble"]),
+            "loudness": response["Loudness"] == "1",
+            "balance": (int(response["LeftVolume"]), int(response["RightVolume"])),
+        }
+
+    def reset_extended_eq(self, eq_type):
+        """Reset an extended EQ category to defaults.
+
+        Categories include ``Sub``, ``HT_Dialog``, ``HT_Surround`` and
+        ``HT_HeightChannel``. Supported categories depend on the speaker.
+
+        Raises:
+            SoCoUPnPException: if the speaker does not support ``eq_type``.
+        """
+        self.renderingControl.ResetExtEQ([("InstanceID", 0), ("EQType", eq_type)])
 
     @property
     def surround_enabled(self):
@@ -1741,12 +1857,7 @@ class SoCo(_SocoSingletonBase):
 
         format_code = self.soundbar_audio_input_format_code
 
-        if format_code not in AUDIO_INPUT_FORMATS:
-            error_message = f"Unknown audio input format: {format_code}"
-            logging.debug(error_message)
-            return error_message
-
-        return AUDIO_INPUT_FORMATS[format_code]
+        return _decode_audio_input_format(format_code)
 
     @property
     def supports_fixed_volume(self):
@@ -1994,6 +2105,120 @@ class SoCo(_SocoSingletonBase):
                 ("CurrentURI", f"x-rincon-stream:{uid}"),
                 ("CurrentURIMetaData", ""),
             ]
+        )
+
+    @property
+    def line_in_level(self):
+        """tuple: Left and right line-in gain levels.
+
+        Each level is an integer from 0 to 12. Setting a level outside that
+        range raises `ValueError`.
+
+        Only players with a line-in input support this. On other players
+        the request fails, for example with a connection error or an
+        `UnknownSoCoException`.
+        """
+        response = self.audioIn.GetLineInLevel()
+        return (
+            int(response["CurrentLeftLineInLevel"]),
+            int(response["CurrentRightLineInLevel"]),
+        )
+
+    @line_in_level.setter
+    def line_in_level(self, levels):
+        """Set the left and right line-in gain levels (0 to 12)."""
+        left, right = levels
+        if not (0 <= left <= 12 and 0 <= right <= 12):
+            raise ValueError("Line-in levels must be between 0 and 12")
+        self.audioIn.SetLineInLevel(
+            [
+                ("DesiredLeftLineInLevel", int(left)),
+                ("DesiredRightLineInLevel", int(right)),
+            ]
+        )
+
+    @property
+    def line_in_attributes(self):
+        """tuple: The line-in source name and icon.
+
+        Only players with a line-in input support this. On other players
+        the request fails, for example with a connection error or an
+        `UnknownSoCoException`.
+        """
+        response = self.audioIn.GetAudioInputAttributes()
+        return response["CurrentName"], response["CurrentIcon"]
+
+    @line_in_attributes.setter
+    def line_in_attributes(self, attributes):
+        """Set the line-in source name and icon together."""
+        name, icon = attributes
+        self.audioIn.SetAudioInputAttributes(
+            [("DesiredName", name), ("DesiredIcon", icon)]
+        )
+
+    def get_autoplay_room_uuid(self, source):
+        """Get the autoplay target room UUID, or an empty string if disabled.
+
+        Pass "Line" for line-in or "TV" for television audio. Some players
+        also support individual input identifiers such as "RCA", "LINEIN0"
+        and "LINEIN1". The player may not reject a source it does not have:
+        on S1, "TV" on a player without a TV input gave the same values as
+        "Line".
+        """
+        response = self.deviceProperties.GetAutoplayRoomUUID([("Source", source)])
+        return response["RoomUUID"]
+
+    def set_autoplay_room_uuid(self, source, room_uuid):
+        """Set the autoplay target room UUID, or use "" to disable autoplay."""
+        self.deviceProperties.SetAutoplayRoomUUID(
+            [("RoomUUID", room_uuid), ("Source", source)]
+        )
+
+    def get_autoplay_linked_zones(self, source):
+        """Return whether autoplay includes rooms grouped with the target room.
+
+        When enabled, autoplay plays through the target's existing group.
+        When disabled, autoplay can separate the target from its current
+        group so that only that room plays.
+        """
+        response = self.deviceProperties.GetAutoplayLinkedZones([("Source", source)])
+        return bool(int(response["IncludeLinkedZones"]))
+
+    def set_autoplay_linked_zones(self, source, enabled):
+        """Set whether autoplay includes rooms grouped with the target room.
+
+        This changes the behavior when the input next triggers autoplay;
+        it does not immediately change room grouping.
+        """
+        self.deviceProperties.SetAutoplayLinkedZones(
+            [("IncludeLinkedZones", int(enabled)), ("Source", source)]
+        )
+
+    def get_autoplay_volume(self, source):
+        """Get the configured autoplay volume (0 to 100).
+
+        When this volume is enabled and linked rooms are included, autoplay
+        applies it to each room in the group.
+        """
+        response = self.deviceProperties.GetAutoplayVolume([("Source", source)])
+        return int(response["CurrentVolume"])
+
+    def set_autoplay_volume(self, source, volume):
+        """Set the autoplay volume (0 to 100)."""
+        volume = max(0, min(int(volume), 100))
+        self.deviceProperties.SetAutoplayVolume(
+            [("Volume", volume), ("Source", source)]
+        )
+
+    def get_use_autoplay_volume(self, source):
+        """Return whether autoplay uses its configured volume."""
+        response = self.deviceProperties.GetUseAutoplayVolume([("Source", source)])
+        return bool(int(response["UseVolume"]))
+
+    def set_use_autoplay_volume(self, source, enabled):
+        """Set whether autoplay uses its configured volume."""
+        self.deviceProperties.SetUseAutoplayVolume(
+            [("UseVolume", int(enabled)), ("Source", source)]
         )
 
     @property
@@ -2276,13 +2501,13 @@ class SoCo(_SocoSingletonBase):
             track["artist"] = track["artist"] or md_artist or ""
             track["album"] = track["album"] or md_album or ""
 
-            album_art_url = metadata.findtext(
-                ".//{urn:schemas-upnp-org:metadata-1-0/upnp/}albumArtURI"
+        album_art_url = metadata.findtext(
+            ".//{urn:schemas-upnp-org:metadata-1-0/upnp/}albumArtURI"
+        )
+        if album_art_url:
+            track["album_art"] = self.music_library.build_album_art_full_uri(
+                album_art_url
             )
-            if album_art_url is not None:
-                track["album_art"] = self.music_library.build_album_art_full_uri(
-                    album_art_url
-                )
 
         return track
 
@@ -2291,23 +2516,37 @@ class SoCo(_SocoSingletonBase):
 
         Returns:
             dict: A dictionary containing information about the currently
-            playing media: uri, channel.
+            playing media: uri, channel, channel_art (an absolute artwork
+            URI, for example a radio station logo).
 
         If we're unable to return data for a field, we'll return an empty
         string.
         """
         response = self.avTransport.GetMediaInfo([("InstanceID", 0)])
-        media = {"uri": "", "channel": ""}
+        media = {"uri": "", "channel": "", "channel_art": ""}
 
         media["uri"] = response["CurrentURI"]
 
         metadata = response.get("CurrentURIMetaData")
-        if metadata:
-            metadata = XML.fromstring(really_utf8(metadata))
-            md_title = metadata.findtext(".//{http://purl.org/dc/elements/1.1/}title")
+        if metadata not in ("", "NOT_IMPLEMENTED", None):
+            try:
+                items = from_didl_string(metadata)
+            except DIDLMetadataError:
+                # Other controllers may set metadata that is not valid DIDL,
+                # e.g. with no upnp:class. Fall back to just the title.
+                items = None
+                md_title = XML.fromstring(really_utf8(metadata)).findtext(
+                    ".//{http://purl.org/dc/elements/1.1/}title"
+                )
+                media["channel"] = md_title or ""
+            if items:
+                item = items[0]
+                media["channel"] = item.title or ""
 
-            if md_title:
-                media["channel"] = md_title
+                if artwork := getattr(item, "album_art_uri", None):
+                    media["channel_art"] = self.music_library.build_album_art_full_uri(
+                        artwork
+                    )
 
         return media
 
@@ -2472,6 +2711,10 @@ class SoCo(_SocoSingletonBase):
     @property
     def queue_size(self):
         """int: Size of the queue."""
+        return self.get_queue_info()["queue_size"]
+
+    def get_queue_info(self):
+        """Return queue_size and update_id without loading track metadata."""
         response = self.contentDirectory.Browse(
             [
                 ("ObjectID", "Q:0"),
@@ -2491,7 +2734,7 @@ class SoCo(_SocoSingletonBase):
             if child_count is not None:
                 queue_size = int(child_count)
 
-        return queue_size
+        return {"queue_size": queue_size, "update_id": int(response["UpdateID"])}
 
     def get_sonos_playlists(self, *args, **kwargs):
         """Convenience method for calling
@@ -3333,7 +3576,7 @@ class SoCo(_SocoSingletonBase):
             device.get_sonos_playlist_by_attr('item_id', 'SQ:3')
 
         """
-        for sonos_playlist in self.get_sonos_playlists():
+        for sonos_playlist in self.get_sonos_playlists(complete_result=True):
             if getattr(sonos_playlist, attr_name) == match:
                 return sonos_playlist
         raise ValueError(f'No match on "{attr_name}" for value "{match}"')

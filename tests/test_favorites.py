@@ -1,23 +1,41 @@
 """Tests for the Favorites class."""
 
+from xml.etree import ElementTree
+
 import pytest
 
 from soco.data_structures import (
+    DidlAudioBroadcast,
     DidlFavorite,
+    DidlMusicAlbum,
     DidlMusicArtist,
     DidlMusicTrack,
     DidlPlaylistContainer,
+    DidlResource,
+    from_didl_string,
+    to_didl_string,
 )
 from soco.exceptions import (
+    DIDLMetadataError,
     FavoritesAlreadyAddedError,
     FavoritesFullError,
     SoCoUPnPException,
 )
 
 
+def mock_create_favorite(moco, object_id):
+    """Model CreateObject returning the stored DIDL with its assigned ID."""
+
+    def create(arguments):
+        result = dict(arguments)["Elements"].replace('id=""', f'id="{object_id}"', 1)
+        return {"ObjectID": object_id, "Result": result}
+
+    moco.contentDirectory.CreateObject.side_effect = create
+
+
 class TestFavorites:
     def test_add(self, moco):
-        moco.contentDirectory.CreateObject.return_value = {"ObjectID": "FV:2/130"}
+        mock_create_favorite(moco, "FV:2/130")
         track = DidlMusicTrack("Song", "A:TRACKS", "t1")
         track.set_uri(
             "http://example.com/song.mp3", protocol_info="http-get:*:audio/mpeg:*"
@@ -32,8 +50,133 @@ class TestFavorites:
         assert fav.item_id == "FV:2/130"
         assert fav.title == "Song"
 
+    def test_add_returns_speaker_metadata(self, moco):
+        """The return object must reflect the response, not the request."""
+        result = (
+            '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
+            'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+            'xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" '
+            'xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
+            '<item id="FV:2/135" parentID="FV:2" restricted="true">'
+            "<dc:title>Stored title</dc:title>"
+            "<upnp:class>object.itemobject.item.sonos-favorite</upnp:class>"
+            "<r:ordinal>27</r:ordinal>"
+            "<r:type>instantPlay</r:type>"
+            "<r:description>Stored description</r:description>"
+            "<r:playmode>SHUFFLE</r:playmode>"
+            "<upnp:albumArtURI>/stored-art.jpg</upnp:albumArtURI>"
+            '<res protocolInfo="http-get:*:audio/mpeg:*">'
+            "http://example.com/stored.mp3</res>"
+            "</item></DIDL-Lite>"
+        )
+        moco.contentDirectory.CreateObject.return_value = {
+            "ObjectID": "FV:2/135",
+            "Result": result,
+        }
+        track = DidlMusicTrack("Song", "A:TRACKS", "t1")
+        track.set_uri("http://example.com/song.mp3")
+        fav = moco.favorites.add(track)
+        assert fav.item_id == "FV:2/135"
+        assert fav.title == "Stored title"
+        assert fav.restricted
+        assert fav.favorite_nr == "27"
+        assert fav.type == "instantPlay"
+        assert fav.description == "Stored description"
+        assert fav.play_mode == "SHUFFLE"
+        assert fav.album_art_uri == "/stored-art.jpg"
+        assert fav.get_uri() == "http://example.com/stored.mp3"
+
+    @pytest.mark.parametrize(
+        "result",
+        [
+            {"ObjectID": "FV:2/135"},
+            {"ObjectID": "FV:2/135", "Result": ""},
+            {"ObjectID": "FV:2/135", "Result": "<DIDL-Lite/>"},
+            {
+                "ObjectID": "FV:2/135",
+                "Result": to_didl_string(DidlMusicTrack("Song", "A:TRACKS", "t1")),
+            },
+        ],
+    )
+    def test_add_rejects_missing_or_invalid_favorite(self, moco, result):
+        moco.contentDirectory.CreateObject.return_value = result
+        track = DidlMusicTrack("Song", "A:TRACKS", "t1")
+        track.set_uri("http://example.com/song.mp3")
+        with pytest.raises(DIDLMetadataError):
+            moco.favorites.add(track)
+        moco.contentDirectory.CreateObject.assert_called_once()
+
+    def test_add_first_album_track(self, moco):
+        """Browse the album before adding its first track."""
+        album = DidlMusicAlbum("Album", "A:ALBUM", "A:ALBUM/Album")
+        track = DidlMusicTrack(
+            "Song",
+            album.item_id,
+            "A:TRACKS/song",
+            resources=[DidlResource("http://example.com/song.mp3", "http-get:*:*:*")],
+        )
+        moco.contentDirectory.Browse.side_effect = [
+            {
+                "Result": to_didl_string(item),
+                "NumberReturned": "1",
+                "TotalMatches": "1",
+                "UpdateID": "0",
+            }
+            for item in (album, track)
+        ]
+        mock_create_favorite(moco, "FV:2/130")
+
+        first_album = moco.music_library.get_albums(max_items=1)[0]
+        first_track = moco.music_library.browse(first_album, max_items=1)[0]
+        favorite = moco.favorites.add(first_track)
+
+        calls = moco.contentDirectory.Browse.call_args_list
+        assert [dict(call.args[0])["ObjectID"] for call in calls] == [
+            "A:ALBUM",
+            album.item_id,
+        ]
+        assert all(dict(call.args[0])["RequestedCount"] == 1 for call in calls)
+        assert favorite.reference.get_uri() == track.get_uri()
+
+    def test_add_and_remove_custom_radio_station(self, moco):
+        """An audio broadcast stream is stored and removed as a favorite."""
+        uri = "x-rincon-mp3radio://https://example.com/stream.mp3"
+        protocol = "x-rincon-mp3radio:*:*:*"
+        station = DidlAudioBroadcast(
+            title="My Station",
+            parent_id="R:0/0",
+            item_id="R:0/0/my-station",
+            resources=[DidlResource(uri=uri, protocol_info=protocol)],
+        )
+        mock_create_favorite(moco, "FV:2/130")
+        favorite = moco.favorites.add(station)
+
+        args = dict(moco.contentDirectory.CreateObject.call_args[0][0])
+        assert args["ContainerID"] == "FV:2"
+        item = ElementTree.fromstring(args["Elements"])[0]
+        assert item.attrib["parentID"] == "FV:2"
+        resource = item.find("{urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/}res")
+        assert resource.text == uri
+        assert resource.attrib["protocolInfo"] == protocol
+        assert (
+            item.findtext("{urn:schemas-rinconnetworks-com:metadata-1-0/}type")
+            == "instantPlay"
+        )
+        (reference,) = from_didl_string(
+            item.findtext("{urn:schemas-rinconnetworks-com:metadata-1-0/}resMD")
+        )
+        assert isinstance(reference, DidlAudioBroadcast)
+        assert reference.item_id == station.item_id
+        assert reference.get_uri() == uri
+        assert favorite.reference.get_uri() == uri
+
+        moco.favorites.remove(favorite)
+        moco.contentDirectory.DestroyObject.assert_called_once_with(
+            [("ObjectID", "FV:2/130")]
+        )
+
     def test_add_with_title_and_description(self, moco):
-        moco.contentDirectory.CreateObject.return_value = {"ObjectID": "FV:2/131"}
+        mock_create_favorite(moco, "FV:2/131")
         track = DidlMusicTrack("Song", "A:TRACKS", "t1")
         track.set_uri(
             "http://example.com/song.mp3", protocol_info="http-get:*:audio/mpeg:*"
@@ -78,7 +221,7 @@ class TestFavorites:
         moco.contentDirectory.CreateObject.assert_not_called()
 
     def test_add_album_art_at_favorite_level(self, moco):
-        moco.contentDirectory.CreateObject.return_value = {"ObjectID": "FV:2/141"}
+        mock_create_favorite(moco, "FV:2/141")
         track = DidlMusicTrack("Song", "A:TRACKS", "t1", album_art_uri="/art.jpg")
         track.set_uri(
             "http://example.com/song.mp3", protocol_info="http-get:*:audio/mpeg:*"
@@ -92,7 +235,7 @@ class TestFavorites:
         assert "albumArtURI" not in resmd
 
     def test_add_container_item(self, moco):
-        moco.contentDirectory.CreateObject.return_value = {"ObjectID": "FV:2/140"}
+        mock_create_favorite(moco, "FV:2/140")
         playlist = DidlPlaylistContainer("Morning Mix", "SQ:", "SQ:0")
         playlist.set_uri("file:///jffs/settings/savedqueues.rsq#0")
         fav = moco.favorites.add(playlist)
@@ -106,7 +249,7 @@ class TestFavorites:
         # Service containers (e.g. a music service album) carry no res;
         # Sonos plays them via x-rincon-cpcontainer:<item_id> (verified on
         # S2 hardware).
-        moco.contentDirectory.CreateObject.return_value = {"ObjectID": "FV:2/142"}
+        mock_create_favorite(moco, "FV:2/142")
         album = DidlPlaylistContainer(
             "Two (Live)", "00052064artist:543347", "0004206calbum:1036288407"
         )
@@ -119,7 +262,7 @@ class TestFavorites:
         # Browsable-only containers (artists, composers) become
         # r:type=shortcut favorites with no res element, matching how the
         # Sonos app stores them.
-        moco.contentDirectory.CreateObject.return_value = {"ObjectID": "FV:2/146"}
+        mock_create_favorite(moco, "FV:2/146")
         artist = DidlMusicArtist("Nathaniel Rateliff", "10052064artist:362131302", "a1")
         moco.favorites.add(artist)
         elements = moco.contentDirectory.CreateObject.call_args[0][0][1][1]
@@ -329,7 +472,7 @@ class TestFavorites:
         # The synthesized container URI is set on the returned favorite so
         # it (and its .reference) is playable, matching the favorite read
         # back from the speaker.
-        moco.contentDirectory.CreateObject.return_value = {"ObjectID": "FV:2/142"}
+        mock_create_favorite(moco, "FV:2/142")
         album = DidlPlaylistContainer(
             "Two (Live)", "00052064artist:543347", "0004206calbum:1036288407"
         )
