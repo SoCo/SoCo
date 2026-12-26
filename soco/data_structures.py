@@ -51,15 +51,15 @@ _LOG.addHandler(logging.NullHandler())
 class DidlConvertible:
     """A source item that can resolve its provider metadata to a DIDL object."""
 
-    def to_didl(self, *, purpose="metadata", start_index=None, shuffle=None):
+    def to_didl(self):
         """Resolve this item for serialization or queue insertion."""
         raise NotImplementedError
 
 
-def as_didl(item, *, purpose="metadata", **options):
+def as_didl(item):
     """Resolve a provider item once, keeping native DIDL objects unchanged."""
     if isinstance(item, DidlConvertible):
-        return item.to_didl(purpose=purpose, **options)
+        return item.to_didl()
     return item
 
 

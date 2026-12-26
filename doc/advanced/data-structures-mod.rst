@@ -23,32 +23,23 @@ object and is illustrated in :ref:`the figure below <figure-inheritance>`. The
 black lines are the lines of inheritance, going from left to right.
 
 .. _figure-inheritance:
-
-DIDL-Lite class hierarchy
-=========================
-
 .. inheritance-diagram:: soco.data_structures
    :parts: 1
 
-Music library containers and items derive from
-:class:`~soco.data_structures.DidlObject`. A
-:class:`~soco.data_structures.DidlContainer` can hold other objects.
-A :class:`~soco.data_structures.DidlItem` represents an individual entry.
+All data structures are subclasses of the abstract `Didl Object item <soco.data_structures.DidlObject>` class. You should never need to instantiate this directly. The subclasses are divided into :py:class:`Containers <soco.data_structures.DidlContainer>` and :py:class:`Items <soco.data_structures.DidlItem>`. In general, :py:class:`Containers <soco.data_structures.DidlContainer>` are things, like playlists, which are intended to contain other items.
 
-An object has a title, item ID, parent ID and UPnP class. Metadata such
-as the artist, album and cover image depends on the object and provider.
-The ``resources`` list contains :class:`~soco.data_structures.DidlResource`
-objects. Check for a resource before requesting its URI.
+At the bottom of the class hierarchy are 10 types of :py:class:`DIDL items <.DidlObject>`. On each of these classes, relevant metadata items
+are available as attributes (though they may be implemented as properties).
+Each has a :py:attr:`title <.DidlObject.title>`, a :py:attr:`URI <.DidlObject.uri>`, an :py:attr:`item id <.DidlObject.item_id>` and
+a :py:attr:`UPnP class <.DidlObject.item_class>`. Some have other
+attributes. For example, :py:class:`.DidlMusicTrack` and :py:class:`.DidlMusicAlbum` have
+some extra fields such as :py:attr:`album <.DidlMusicTrack.album>`,
+:py:attr:`album_art_uri <.DidlMusicTrack.album_art_uri>` and :py:attr:`creator <.DidlMusicTrack.creator>`.
 
-.. code-block:: python
-
-    from soco.data_structures import to_didl_string
-
-    for track in player.get_queue():
-        if track.resources:
-            print(track.title, track.get_uri())
-        metadata = to_didl_string(track)
-
-Use :func:`~soco.data_structures.from_didl_string` to parse a DIDL-Lite
-document. It returns a list. Pass one or more objects to
-:func:`~soco.data_structures.to_didl_string` to create a document.
+One of the more important attributes which each class has is
+:py:attr:`didl_metadata <.DidlObject.didl_metadata>`. It is used to
+produce the metadata that is sent to the Sonos® units in the form of XML. This
+metadata is created in an almost identical way for each class, which is why it
+is implemented in :py:class:`.DidlObject`. It uses the URI, the UPnP
+class and the title that the items are instantiated with, along with the two
+class variables ``parent_id`` and ``_translation``.

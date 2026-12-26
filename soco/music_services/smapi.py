@@ -1,4 +1,4 @@
-"""SMAPI transport for configured household accounts."""
+"""Stateless SMAPI requests, response parsing and provider faults."""
 
 import re
 import uuid
@@ -13,43 +13,47 @@ from .util import (
     DESKTOP_USER_AGENT,
     SMAPI_NS,
     _artwork_uri,
-    _as_mapping,
-    _child_text,
-    _children,
     _element_value,
-    _local_name,
+    strip_namespaces,
 )
 
 
 def _normalize_media_record(node, provider_kind=None):
     """Normalize one SMAPI mediaMetadata/mediaCollection element."""
-    provider_kind = provider_kind or _local_name(node.tag)
-    record = _as_mapping(_element_value(node))
-    if not record:
+    record = _element_value(node)
+    if not isinstance(record, dict):
         return None
-    record = dict(record)
-    record["kind"] = provider_kind
+    record["kind"] = provider_kind or node.tag
     record["album_art_uri"] = _artwork_uri(record)
     return record
 
 
-def media_page(root, operation, requested_index):
+def result_node(root, action):
+    """Read an operation result from a SOAP envelope or a decoded response."""
+    result = next(root.iter(action + "Result"), None)
+    if result is None:
+        raise MusicServiceException(f"{action} response did not contain a result")
+    return result
+
+
+def media_page(root, operation, requested_index, *, optional_search=False):
     """Keep consumed rows separate from the number of usable media records."""
-    results = _children(root, operation + "Result")
-    if not results:
-        raise MusicServiceException(f"{operation} response did not contain a result")
-    result = results[0]
+    # Providers with no search root may return an empty body or response.
+    if optional_search:
+        body = root.find("Body")
+        if body is not None and len(body) == 1 and body[0].tag == "getMetadataResponse":
+            body = body[0]
+        if body is not None and len(body) == 0 and not (body.text or "").strip():
+            return {"index": 0, "count": 0, "total": 0, "items": [], "reported": {}}
+    result = result_node(root, operation)
     nodes = [
-        node
-        for node in result
-        if _local_name(node.tag) in ("mediaCollection", "mediaMetadata")
+        node for node in result if node.tag in ("mediaCollection", "mediaMetadata")
     ]
     records = [_normalize_media_record(node) for node in nodes]
-
     reported = {}
 
     def number(name, default):
-        value = _child_text(result, name, None)
+        value = result.findtext(name)
         if value is None:
             return default
         text = value.strip()
@@ -70,7 +74,7 @@ def media_page(root, operation, requested_index):
         "count": count,
         "total": number("total", index + count),
         "reported": reported,
-        "displayType": _child_text(result, "displayType"),
+        "displayType": result.findtext("displayType", ""),
         "items": [record for record in records if record is not None],
     }
 
@@ -78,15 +82,14 @@ def media_page(root, operation, requested_index):
 def _descriptor_record(node):
     """Return a read-only descriptor mapping, preserving XML attributes."""
     value = _element_value(node)
-    result = dict(value) if isinstance(value, Mapping) else {"value": value}
+    result = value if isinstance(value, dict) else {"value": value}
     if node.attrib:
-        result["attributes"] = dict(node.attrib)
+        result["attributes"] = node.attrib
     return result
 
 
-def _text_descriptor(node):
+def _text_descriptor(descriptor):
     """Return one relatedText descriptor with its id and type preserved."""
-    descriptor = _descriptor_record(node)
     entry = {
         "type": descriptor.get("type", ""),
         "text": descriptor.get("text", ""),
@@ -106,594 +109,229 @@ def device_identity(device):
     controller_id = str(
         uuid.uuid5(
             uuid.NAMESPACE_URL,
-            f"soco-music-service-browser:" f"{device.household_id}:{device_id}",
+            f"soco-music-service-browser:{device.household_id}:{device_id}",
         )
     )
     return device_id, controller_id
 
 
-class _ConfiguredSmapiClient:
-    """SMAPI client using caller-supplied account credentials."""
+def device_credentials(device_id, zone_player_id=None):
+    """Create the device credentials shared by linking and account requests."""
+    credentials = XML.Element("credentials", {"xmlns": SMAPI_NS})
+    if zone_player_id:
+        XML.SubElement(credentials, "zonePlayerId").text = zone_player_id
+    XML.SubElement(credentials, "deviceId").text = device_id
+    XML.SubElement(credentials, "deviceProvider").text = "Sonos"
+    return credentials
 
-    def __init__(
-        self,
-        music_service,
-        account,
-        device,
-        household_id,
-        device_id,
-        controller_id,
-        time_zone,
-        explicit_content=False,
-        allow_credential_refresh=True,
-        session=None,
-        language="en-US",
-    ):
-        self.music_service = music_service
-        self.account = account
-        self.device = device
-        self.household_id = household_id
-        self.device_id = device_id
-        self.controller_id = controller_id
-        self.language = language
-        self.time_zone = time_zone
-        self.explicit_content = explicit_content
-        self.allow_credential_refresh = allow_credential_refresh
-        self.session_id = ""
-        self.session = session or requests.Session()
 
-    @property
-    def capabilities(self):
-        """Return the provider capability bitmask."""
-        return int(self.music_service.capabilities)
+def send(
+    descriptor,
+    action,
+    fields,
+    *,
+    session,
+    controller_id,
+    header,
+    language="en-US",
+    http_headers=None,
+    timeout=20,
+):
+    """Send one SOAP request. The caller owns the session and credentials."""
+    endpoint = descriptor.secure_uri
+    if not endpoint.lower().startswith("https://"):
+        raise MusicServiceException(f"SMAPI endpoint must use HTTPS: {endpoint}")
+    headers = {
+        "Connection": "close",
+        "Accept-Encoding": "gzip",
+        "Accept-Language": language,
+        "X-Sonos-Corr-Id": str(uuid.uuid4()),
+        "X-Sonos-Controller-ID": controller_id,
+        "User-Agent": DESKTOP_USER_AGENT,
+    }
+    if http_headers:
+        headers.update(http_headers)
+    message = SoapMessage(
+        endpoint,
+        action,
+        fields.items(),
+        http_headers=headers,
+        soap_action=f"{SMAPI_NS}#{action}",
+        namespace=SMAPI_NS,
+        soap_header="".join(
+            XML.tostring(block, encoding="unicode") for block in header
+        ),
+        encoding_style=False,
+        timeout=timeout,
+    )
+    try:
+        response = message.send(session)
+    except requests.RequestException as error:
+        raise MusicServiceException(
+            f"{descriptor.service_name} request failed: {error}"
+        ) from error
 
-    def _credentials(self, parent, mode="normal"):
-        """Append credentials for the selected authentication mode."""
-        credentials = XML.SubElement(parent, "credentials", {"xmlns": SMAPI_NS})
-        if mode == "normal" and self.capabilities & (1 << 18) and self.device.uid:
-            XML.SubElement(credentials, "zonePlayerId").text = self.device.uid
-        XML.SubElement(credentials, "deviceId").text = self.device_id
-        XML.SubElement(credentials, "deviceProvider").text = "Sonos"
-        if (
-            mode == "normal"
-            and self.capabilities & (1 << 17)
-            and getattr(self.account, "device_cert", "")
-        ):
-            XML.SubElement(credentials, "deviceCert").text = self.account.device_cert
-        if (
-            mode == "normal"
-            and self.session_id
-            and (
-                self.capabilities & (1 << 17)
-                or (
-                    self.music_service.auth_type == "DeviceLink"
-                    and not self.account.token
-                )
-            )
-        ):
-            XML.SubElement(credentials, "sessionId").text = self.session_id
-
-        if mode == "base" or self.music_service.auth_type == "Anonymous":
-            return
-
-        if mode == "normal" and self.music_service.auth_type in (
-            "UserId",
-            "UserIdPassword",
-        ):
-            login = XML.SubElement(credentials, "login")
-            XML.SubElement(login, "username").text = self.account.username
-            XML.SubElement(login, "password").text = self.account.password
-            return
-
-        # Auth=DeviceLink describes how an account is provisioned. When a
-        # token/key pair is stored, browse with that pair; getSessionId is the
-        # no-token fallback.
-        if mode == "normal" and self.account.token:
-            login_token = XML.SubElement(credentials, "loginToken")
-            if not (self.capabilities & 8):
-                XML.SubElement(login_token, "token").text = self.account.token
-                if self.account.key:
-                    XML.SubElement(login_token, "key").text = self.account.key
-            XML.SubElement(login_token, "householdId").text = self.household_id
-            return
-
-        if mode == "normal" and self.music_service.auth_type == "DeviceLink":
-            return
-
-        if self.account.token or self.household_id:
-            login_token = XML.SubElement(credentials, "loginToken")
-            # Capability bit 3 moves the normal token into an HTTP Bearer
-            # header. refreshAuthToken is the exception: the old token/key go
-            # back into SOAP even when that capability is present.
-            if not (self.capabilities & 8) or mode == "refresh":
-                if self.account.token:
-                    XML.SubElement(login_token, "token").text = self.account.token
-                if self.account.key:
-                    XML.SubElement(login_token, "key").text = self.account.key
-            XML.SubElement(login_token, "householdId").text = self.household_id
-
-    def _soap_header(self, credential_mode):
-        """Build only the SMAPI-specific header blocks."""
-        header = XML.Element("header")
-        self._credentials(header, mode=credential_mode)
-
-        # SMAPI context is included when capability bit 16 is set and a
-        # time zone is available.
-        if self.capabilities & (1 << 16) and self.time_zone:
-            context = XML.SubElement(header, "context", {"xmlns": SMAPI_NS})
-            XML.SubElement(context, "timeZone").text = self.time_zone
-            if self.capabilities & (1 << 21) and self.explicit_content:
-                filtering = XML.SubElement(context, "contentFiltering")
-                XML.SubElement(filtering, "explicit").text = "true"
-
-        return "".join(XML.tostring(block, encoding="unicode") for block in header)
-
-    def _request(
-        self, action, fields, credential_mode="normal", bearer_token=None, timeout=20
-    ):
-        endpoint = self.music_service.secure_uri
-        if not endpoint.lower().startswith("https://"):
-            raise MusicServiceException(f"SMAPI endpoint must use HTTPS: {endpoint}")
-
-        current_bearer = self.account.token if bearer_token is None else bearer_token
-        headers = {
-            "Connection": "close",
-            "Accept-Encoding": "gzip",
-            "Accept-Language": self.language,
-            "X-Sonos-Corr-Id": str(uuid.uuid4()),
-            "X-Sonos-Controller-ID": self.controller_id,
-            "User-Agent": DESKTOP_USER_AGENT,
-        }
-        if credential_mode != "refresh" and self.capabilities & 8 and current_bearer:
-            headers["Authorization"] = f"Bearer {current_bearer}"
-        if self.capabilities & (1 << 17):
-            if getattr(self.account, "ms_sig", ""):
-                headers["X-Sonos-MS-Sig"] = self.account.ms_sig
-            if getattr(self.account, "device_cert", ""):
-                headers["X-Sonos-DeviceCert"] = self.account.device_cert
-
-        message = SoapMessage(
-            endpoint,
-            action,
-            fields.items(),
-            http_headers=headers,
-            soap_action=f"{SMAPI_NS}#{action}",
-            namespace=SMAPI_NS,
-            soap_header=self._soap_header(credential_mode),
-            encoding_style=False,
-            timeout=timeout,
-        )
-        try:
-            response = message.send(self.session)
-        except requests.RequestException as error:
-            raise MusicServiceException(
-                f"{self.music_service.service_name} request failed: {error}"
-            ) from error
-
-        payload = response.content
-        if not payload.strip():
-            if response.status_code != 200:
-                raise _BrowseSoapFault(
-                    "HTTP", f"Empty {action} response", response.status_code
-                )
-            raise MusicServiceException(
-                f"{self.music_service.service_name} returned an empty {action} response"
-            )
-        try:
-            root = XML.fromstring(payload)
-        except XML.ParseError as error:
-            # Some providers return xsi:nil without declaring the xsi prefix.
-            # Repair only that case before treating the response as corrupt.
-            repaired = payload
-            if b"xsi:" in payload and b"xmlns:xsi" not in payload:
-                repaired = re.sub(
-                    rb"(<(?:[A-Za-z_][\w.-]*:)?Envelope)(\s)",
-                    rb'\1 xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"\2',
-                    payload,
-                    count=1,
-                )
-            if repaired == payload:
-                raise self._non_xml_response_error(
-                    payload, response.status_code
-                ) from error
-            try:
-                root = XML.fromstring(repaired)
-            except XML.ParseError as repaired_error:
-                raise self._non_xml_response_error(
-                    payload, response.status_code
-                ) from repaired_error
-
-        faults = _children(root, "Fault")
-        if faults:
-            fault = faults[0]
-            detail_nodes = _children(fault, "detail")
-            detail = _element_value(detail_nodes[0]) if detail_nodes else None
-            raise _BrowseSoapFault(
-                _child_text(fault, "faultcode", "SMAPI.Fault"),
-                _child_text(fault, "faultstring", "Unknown SMAPI fault"),
-                response.status_code,
-                detail,
-            )
+    payload = response.content
+    if not payload.strip():
         if response.status_code != 200:
             raise _BrowseSoapFault(
-                "HTTP",
-                f"Unexpected status {response.status_code}",
-                response.status_code,
+                "HTTP", f"Empty {action} response", response.status_code
             )
-        return root
-
-    def _non_xml_response_error(self, payload, status_code):
-        """Return the right exception for a response that is not XML.
-
-        Some providers answer with plain text instead of a SOAP envelope.
-        Surfacing that as a fault gives a truthful error and lets the
-        credential-refresh flow run.
-        """
-        stripped = payload.strip()
-        if stripped and not stripped.startswith(b"<"):
-            text = stripped.decode("utf-8", "replace")[:200]
-            return _BrowseSoapFault("HTTP", text, status_code)
-        return MusicServiceException(
-            f"{self.music_service.service_name} returned malformed SMAPI XML"
+        raise MusicServiceException(
+            f"{descriptor.service_name} returned an empty {action} response"
         )
+    try:
+        root = XML.fromstring(payload)
+    except XML.ParseError as error:
+        # Some providers return xsi:nil without declaring the xsi prefix.
+        # Repair only that case before treating the response as corrupt.
+        repaired = payload
+        if b"xsi:" in payload and b"xmlns:xsi" not in payload:
+            repaired = re.sub(
+                rb"(<(?:[A-Za-z_][\w.-]*:)?Envelope)(\s)",
+                rb'\1 xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"\2',
+                payload,
+                count=1,
+            )
+        if repaired == payload:
+            raise _non_xml_response_error(
+                descriptor, payload, response.status_code
+            ) from error
+        try:
+            root = XML.fromstring(repaired)
+        except XML.ParseError as repaired_error:
+            raise _non_xml_response_error(
+                descriptor, payload, response.status_code
+            ) from repaired_error
 
-    @staticmethod
-    def _is_invalid_session_fault(fault):
-        combined = f"{fault.code} {fault.message}".lower()
-        return (
-            "sessionidinvalid" in combined
-            or "invalidsession" in combined
-            or "invalid session" in combined
+    strip_namespaces(root)
+    fault = root.find(".//Fault")
+    if fault is not None:
+        detail_node = fault.find("detail")
+        detail = _element_value(detail_node) if detail_node is not None else None
+        raise _BrowseSoapFault(
+            fault.findtext("faultcode") or "SMAPI.Fault",
+            fault.findtext("faultstring") or "Unknown SMAPI fault",
+            response.status_code,
+            detail,
         )
+    if response.status_code != 200:
+        raise _BrowseSoapFault(
+            "HTTP",
+            f"Unexpected status {response.status_code}",
+            response.status_code,
+        )
+    return root
 
-    @staticmethod
-    def _replacement_credentials(detail):
-        if isinstance(detail, Mapping):
-            token = detail.get("authToken")
-            key = detail.get("privateKey")
-            if isinstance(token, str) and isinstance(key, str) and token and key:
-                return token, key
-            for child in detail.values():
-                replacement = _ConfiguredSmapiClient._replacement_credentials(child)
-                if replacement:
-                    return replacement
-        elif isinstance(detail, list):
-            for child in detail:
-                replacement = _ConfiguredSmapiClient._replacement_credentials(child)
-                if replacement:
-                    return replacement
+
+def _non_xml_response_error(descriptor, payload, status_code):
+    """Return the right exception for a response that is not XML.
+
+    Some providers answer with plain text instead of a SOAP envelope.
+    Surfacing that as a fault gives a truthful error and lets the
+    credential-refresh flow run.
+    """
+    stripped = payload.strip()
+    if stripped and not stripped.startswith(b"<"):
+        text = stripped.decode("utf-8", "replace")[:200]
+        return _BrowseSoapFault("HTTP", text, status_code)
+    return MusicServiceException(
+        f"{descriptor.service_name} returned malformed SMAPI XML"
+    )
+
+
+def replacement_credentials(detail):
+    """Find a replacement pair in a provider fault detail."""
+    if isinstance(detail, Mapping):
+        token = detail.get("authToken")
+        key = detail.get("privateKey")
+        if isinstance(token, str) and isinstance(key, str) and token and key:
+            return token, key
+        detail = detail.values()
+    elif not isinstance(detail, list):
         return None
-
-    def _replace_credentials(self, token, key):
-        self.account.token = token
-        self.account.key = key
-        self.session_id = ""
-
-    def refresh_auth_token(self):
-        """Refresh browse credentials in memory without writing to the player.
-
-        Credential refresh is enabled by default on
-        :class:`MusicService`; pass ``allow_credential_refresh=False``
-        to opt out. It is not a pure metadata read from the provider.
-        """
-        if self.account.token == "needs_reauth":
-            raise MusicServiceAuthException(
-                "The Sonos household stores needs_reauth instead of a usable token"
-            )
-        root = self._request(
-            "refreshAuthToken", {}, credential_mode="refresh", bearer_token=""
-        )
-        result_nodes = _children(root, "refreshAuthTokenResult")
-        result = result_nodes[0] if result_nodes else root
-        token = _child_text(result, "authToken")
-        key = _child_text(result, "privateKey")
-        if not token or not key:
-            raise MusicServiceAuthException(
-                "refreshAuthToken returned no authToken/privateKey pair"
-            )
-        self._replace_credentials(token, key)
-
-    def _refresh_from_fault(self, fault):
-        if self.capabilities & 8:
-            self.refresh_auth_token()
-            return
-        replacement = self._replacement_credentials(fault.detail)
+    for child in detail:
+        replacement = replacement_credentials(child)
         if replacement:
-            self._replace_credentials(*replacement)
-            return
-        self.refresh_auth_token()
+            return replacement
+    return None
 
-    def get_session_id(self):
-        """Obtain the legacy DeviceLink session used when no token is stored."""
-        if self.music_service.auth_type != "DeviceLink":
-            raise MusicServiceAuthException(
-                "getSessionId is only valid for DeviceLink services"
-            )
-        root = self._request(
-            "getSessionId",
-            {
-                "username": self.account.username,
-                "password": self.account.password,
-            },
-            credential_mode="base",
-            timeout=40,
-        )
-        results = _children(root, "getSessionIdResult")
-        session_id = (results[0].text or "").strip() if results else ""
-        if not session_id:
-            raise MusicServiceAuthException(
-                "getSessionId response did not contain a session ID"
-            )
-        self.session_id = session_id
 
-    def _ensure_session(self):
-        if (
-            self.music_service.auth_type == "DeviceLink"
-            and not self.account.token
-            and not self.session_id
-        ):
-            self.get_session_id()
+def parse_extended_metadata(result):
+    """Preserve provider order, nested items and related actions."""
+    primary = None
+    records = []
+    text_entries = []
+    relations = {"browse": [], "text": [], "play": [], "actions": []}
 
-    def _request_with_refresh(self, action, fields):
-        if self.account.token == "needs_reauth":
-            raise MusicServiceAuthException(
-                "The Sonos household stores needs_reauth instead of a usable token"
-            )
-        self._ensure_session()
-        try:
-            return self._request(action, fields)
-        except _BrowseSoapFault as fault:
-            if (
-                self.music_service.auth_type == "DeviceLink"
-                and self._is_invalid_session_fault(fault)
-            ):
-                self.session_id = ""
-                self._ensure_session()
-                return self._request(action, fields)
-            if self.music_service.auth_type == "Anonymous" or not fault.is_expired:
-                raise
-            if not self.allow_credential_refresh:
-                raise
-            self._refresh_from_fault(fault)
-            self._ensure_session()
-            return self._request(action, fields)
-
-    @staticmethod
-    def _is_transient_fault(fault):
-        """Identify retryable read failures without retrying login or writes."""
-        detail = _as_mapping(fault.detail)
-        return (
-            str(detail.get("SonosError")) == "999"
-            or fault.http_status in {408, 502, 503, 504}
-            or any(
-                marker in fault.message.lower()
-                for marker in (
-                    "read timed out",
-                    "timed out reading",
-                    "temporarily unavailable",
-                    "try again",
-                )
-            )
-        )
-
-    def _call(self, action, fields):
-        """Translate provider faults once at the public read/write boundary."""
-        try:
-            return self._request_with_refresh(action, fields)
-        except _BrowseSoapFault as fault:
-            raise fault.as_music_service_exception() from fault
-
-    def link(self, action, fields):
-        """Link an account using device identification alone."""
-        try:
-            root = self._request(
-                action,
-                {"householdId": self.household_id, **fields},
-                credential_mode="base",
-                bearer_token="",
-            )
-        except _BrowseSoapFault as fault:
-            raise fault.as_music_service_exception() from fault
-        return _as_mapping(_element_value(self._result_node(root, action)))
-
-    def _result(self, action, fields):
-        return self._result_node(self._call(action, fields), action)
-
-    @staticmethod
-    def _result_node(root, action):
-        results = _children(root, action + "Result")
-        if not results:
-            raise MusicServiceException(f"{action} response did not contain a result")
-        return results[0]
-
-    def get_metadata(
-        self,
-        object_id="root",
-        index=0,
-        count=100,
-        recursive=False,
-    ):
-        """Return one page of provider metadata records."""
-        fields = {"id": object_id, "index": str(index), "count": str(count)}
-        if recursive:
-            fields["recursive"] = "true"
-
-        for attempt in range(3):
-            try:
-                root = self._request_with_refresh("getMetadata", fields)
-                break
-            except _BrowseSoapFault as fault:
-                error = fault.as_music_service_exception()
-                if (
-                    attempt == 2
-                    or isinstance(error, MusicServiceAuthException)
-                    or fault.http_status == 429
-                    or not self._is_transient_fault(fault)
-                ):
-                    raise error from fault
-
-        # Some services without search answer the optional discovery call
-        # with an empty SOAP Body or an empty getMetadataResponse.
-        if object_id == "search" and index == 0 and not recursive:
-            bodies = _children(root, "Body")
-            if len(bodies) == 1:
-                body = bodies[0]
-                if not (body.text or "").strip() and (
-                    len(body) == 0
-                    or (
-                        len(body) == 1
-                        and _local_name(body[0].tag) == "getMetadataResponse"
-                        and len(body[0]) == 0
-                        and not (body[0].text or "").strip()
-                    )
-                ):
-                    return {
-                        "index": 0,
-                        "count": 0,
-                        "total": 0,
-                        "items": [],
-                        "reported": {},
-                    }
-        return media_page(root, "getMetadata", index)
-
-    def search(self, category_id, term, index=0, count=100):
-        """Search a provider category and return normalized records."""
-        root = self._call(
-            "search",
-            {"id": category_id, "term": term, "index": str(index), "count": str(count)},
-        )
-        return media_page(root, "search", index)
-
-    def get_media_uri(self, object_id):
-        """Return the provider's getMediaURI result."""
-        return _element_value(self._result("getMediaURI", {"id": object_id}))
-
-    def get_media_metadata(self, object_id):
-        """Return provider metadata for one item id."""
-        result = self._result("getMediaMetadata", {"id": object_id})
-        value = _element_value(result)
-        mapping = _as_mapping(value)
-        if mapping:
-            result = dict(mapping)
-            result["album_art_uri"] = _artwork_uri(result)
-            return result
-        return {"value": value}
-
-    def get_extended_metadata(self, object_id):
-        """Return the primary resource, typed relations and text descriptors."""
-        result = self._result("getExtendedMetadata", {"id": object_id})
-        primary = None
-        records = []
-        text_entries = []
-        relations = {"browse": [], "text": [], "play": [], "actions": []}
-
-        def add_relation(name, node):
-            key = name[len("related") :].lower()
-            descriptor = _descriptor_record(node)
-            relations.setdefault(key, []).append(descriptor)
-            if key == "text":
-                text_entries.append(_text_descriptor(node))
-            elif key == "play":
-                normalized = _normalize_media_record(node, "mediaMetadata")
-                if normalized is not None:
-                    records.append(normalized)
-
-        def add_media(node, provider_kind):
-            nonlocal primary
-            normalized = _normalize_media_record(node, provider_kind)
-            if normalized is None:
-                return
-            if primary is None:
-                primary = normalized
-            else:
+    def add_relation(name, node):
+        key = name[len("related") :].lower()
+        descriptor = _descriptor_record(node)
+        relations.setdefault(key, []).append(descriptor)
+        if key == "text":
+            text_entries.append(_text_descriptor(descriptor))
+        elif key == "play":
+            normalized = _normalize_media_record(node, "mediaMetadata")
+            if normalized is not None:
                 records.append(normalized)
-            if provider_kind != "mediaCollection":
-                return
-            for nested in node:
-                nested_name = _local_name(nested.tag)
-                if nested_name in ("mediaMetadata", "mediaCollection"):
-                    add_media(nested, nested_name)
-                elif nested_name.startswith("related"):
-                    add_relation(nested_name, nested)
 
-        for child in result:
-            name = _local_name(child.tag)
-            if name in ("mediaMetadata", "mediaCollection"):
-                add_media(child, name)
-            elif name.startswith("related"):
-                add_relation(name, child)
-
-        return {
-            "primary": primary,
-            "items": records,
-            "relations": relations,
-            "text": text_entries,
-            "raw": _as_mapping(_element_value(result)),
-        }
-
-    def get_extended_metadata_text(self, object_id, metadata_type):
-        """Return the provider text body for one declared relatedText entry."""
-        if not metadata_type:
-            raise MusicServiceException("metadata_type is required")
-        result = self._result(
-            "getExtendedMetadataText", {"id": object_id, "type": metadata_type}
-        )
-        value = _element_value(result)
-        if isinstance(value, Mapping):
-            return dict(value)
-        return value.strip() if isinstance(value, str) else value
-
-    def get_last_update(self):
-        """Return opaque catalog and favorites versions from the provider."""
-        result = self._result("getLastUpdate", {})
-        value = _as_mapping(_element_value(result))
-        return dict(value) if value else {"value": value}
-
-    def get_scroll_indices(self, object_id):
-        """Return the scroll index entries for one container.
-
-        Providers use this to build alphabetical jump bars: the response lists
-        the position and identity of the jump-point items in the container's
-        sorted order. Entries are kept in the provider's own shape.
-        """
-        result = self._result("getScrollIndices", {"id": object_id})
-        entries = []
-        total = None
-        for child in result:
-            name = _local_name(child.tag)
-            if name == "index":
-                value = _as_mapping(_element_value(child))
-                if value:
-                    entries.append(dict(value))
+    def collect(parent):
+        nonlocal primary
+        for node in parent:
+            if node.tag.startswith("related"):
+                add_relation(node.tag, node)
+            elif node.tag in ("mediaMetadata", "mediaCollection"):
+                record = _normalize_media_record(node)
+                if record is None:
+                    continue
+                if primary is None:
+                    primary = record
                 else:
-                    entries.append({"index": (child.text or "").strip()})
-            elif name in ("total", "count") and (child.text or "").strip().isdigit():
-                total = int(child.text.strip())
-        text = (result.text or "").strip()
-        if not entries and text:
-            parts = [part.strip() for part in text.split(",")]
-            if len(parts) % 2:
+                    records.append(record)
+                if node.tag == "mediaCollection":
+                    collect(node)
+
+    collect(result)
+    return {
+        "primary": primary,
+        "items": records,
+        "relations": relations,
+        "text": text_entries,
+        "raw": _element_value(result),
+    }
+
+
+def parse_scroll_indices(result):
+    """Decode XML entries or the provider's compact title/index pairs."""
+    entries = []
+    total = None
+    for child in result:
+        name = child.tag
+        if name == "index":
+            value = _element_value(child)
+            if isinstance(value, dict):
+                entries.append(value)
+            else:
+                entries.append({"index": (child.text or "").strip()})
+        elif name in ("total", "count") and (child.text or "").strip().isdigit():
+            total = int(child.text.strip())
+    text = (result.text or "").strip()
+    if not entries and text:
+        parts = [part.strip() for part in text.split(",")]
+        if len(parts) % 2:
+            raise MusicServiceException(
+                "getScrollIndices response contained malformed index pairs"
+            )
+        for offset in range(0, len(parts), 2):
+            title, index = parts[offset], parts[offset + 1]
+            if not index.isdigit():
                 raise MusicServiceException(
-                    "getScrollIndices response contained malformed index pairs"
+                    "getScrollIndices response contained a non-numeric index"
                 )
-            for offset in range(0, len(parts), 2):
-                title, index = parts[offset], parts[offset + 1]
-                if not index.isdigit():
-                    raise MusicServiceException(
-                        "getScrollIndices response contained a non-numeric index"
-                    )
-                entries.append({"title": title, "index": index})
-            if total is None:
-                total = len(entries)
-        return {"total": total, "indices": entries}
-
-    def set_played_seconds(self, object_id, seconds):
-        """Report listening progress for one item back to the provider.
-
-        ``seconds`` is the number of seconds played so far; services that
-        track progress (podcasts, audiobooks) use it to resume playback.
-        """
-        self._call("setPlayedSeconds", {"id": object_id, "seconds": str(int(seconds))})
+            entries.append({"title": title, "index": index})
+        if total is None:
+            total = len(entries)
+    return {"total": total, "indices": entries}
 
 
 class _BrowseSoapFault(Exception):
@@ -708,6 +346,12 @@ class _BrowseSoapFault(Exception):
 
     def __str__(self):
         return f"{self.code}: {self.message} (HTTP {self.http_status})"
+
+    @property
+    def invalid_session(self):
+        """Whether the provider rejected a DeviceLink session."""
+        text = f"{self.code} {self.message}".lower().replace(" ", "")
+        return "sessionidinvalid" in text or "invalidsession" in text
 
     @property
     def is_expired(self):
@@ -731,16 +375,16 @@ class _BrowseSoapFault(Exception):
             self.is_expired
             or "token" in combined
             or "authorization" in combined
-            or "unauthorized" in combined
             or ("login" in combined and "loginunsupported" not in combined)
             or "sessionidinvalid" in combined
             or "devicecert" in combined
-            or self.http_status == 401
         ):
             error = MusicServiceAuthException(str(self))
         else:
             error = MusicServiceException(str(self))
         error.http_status = self.http_status
         error.fault_code = self.code
-        error.sonos_error = _as_mapping(self.detail).get("SonosError")
+        error.sonos_error = (
+            self.detail.get("SonosError") if isinstance(self.detail, Mapping) else None
+        )
         return error

@@ -24,14 +24,11 @@ To use a plugin, it can be loaded and instantiated directly.
 
 .. code-block:: python
 
-    from soco.discovery import by_name
+    # create a plugin by normal instantiation
     from soco.plugins.example import ExamplePlugin
 
     # create a new plugin, pass the soco instance to it
-    player = by_name('Living Room')
-    if player is None:
-        raise RuntimeError('Room unavailable')
-    myplugin = ExamplePlugin(player.group.coordinator, 'a user')
+    myplugin = ExamplePlugin(soco, 'a user')
 
     # do something with your plugin
     print('Testing', myplugin.name)
@@ -43,11 +40,9 @@ Alternatively a plugin can also be loaded by its name using
 
 .. code-block:: python
 
-    from soco.plugins import SoCoPlugin
-
-    # Reuse the player selected above.
+    # get a plugin by name (eg from a config file)
     myplugin = SoCoPlugin.from_name('soco.plugins.example.ExamplePlugin',
-                                    player.group.coordinator, 'some user')
+                                    soco, 'some user')
 
     # do something with your plugin
     print('Testing', myplugin.name)
@@ -58,5 +53,6 @@ Alternatively a plugin can also be loaded by its name using
 The ``SoCoPlugin`` class
 ------------------------
 
-See :class:`~soco.plugins.SoCoPlugin` for the plugin API and
-:meth:`~soco.plugins.SoCoPlugin.from_name` for dynamic loading.
+.. autoclass:: soco.plugins.SoCoPlugin
+   :members:
+   :noindex:

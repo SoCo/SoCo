@@ -233,7 +233,7 @@ class ShareLinkPlugin(SoCoPlugin):
             position (int): The index (1-based) at which the URI should be
                 added. Default is 0 (add URI at the end of the queue).
             as_next (bool): Insert after the current queue track and request
-                shuffle priority. Leave position at zero when enabled.
+                shuffle priority. An explicit position takes precedence.
             **kwargs: any keyword arguments. If ``dc_title`` is specified,
                 this will be used as the title of the DIDL item.
                 If not specified, the dc:title will be empty.

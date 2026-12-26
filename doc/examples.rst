@@ -29,7 +29,7 @@ To get all your devices use the :func:`soco.discover` function::
   >>> import soco
   >>> devices = soco.discover()
   >>> devices
-  {SoCo("192.168.0.10"), SoCo("192.168.0.16"), SoCo("192.168.0.17")}
+  set([SoCo("192.168.0.10"), SoCo("192.168.0.30"), SoCo("192.168.0.17")])
   >>> device = devices.pop()
   >>> device
   SoCo("192.168.0.16")
@@ -234,9 +234,11 @@ length acquired with :func:`len`::
   To Live Is to Die
   Dyers Eve
   
-The page reports ``total_matches`` and ``number_returned``. To read the
-entire queue, use :meth:`~soco.core.SoCo.iter_queue_items`. It checks the
-queue revision between pages. See :doc:`controller-features` for examples.
+The queue object also has :attr:`~.ListOfMusicInfoItems.total_matches`
+and :attr:`~.ListOfMusicInfoItems.number_returned` attributes, which
+are used to figure out whether paging is required in order to get all
+elements of the queue. See the :class:`~.ListOfMusicInfoItems`
+docstring for details.
 
 Clearing the queue
 ^^^^^^^^^^^^^^^^^^

@@ -1,121 +1,92 @@
 """Normalized browse models for configured music-service browsing."""
 
+from dataclasses import InitVar, dataclass, field
+from typing import Optional, Union
+
 from ..data_structures import DidlConvertible, SearchResult
 from ..exceptions import MusicServiceException
 from .resources import resolve_didl
 from .util import (
     _artwork_uri,
-    _as_mapping,
-    _as_string,
     _explicit_bool,
     _explicit_from_tags,
 )
 
 
+@dataclass(eq=False, repr=False)
 class MusicServiceBrowseItem(DidlConvertible):
     """One normalized read-only item returned by a configured service."""
 
-    def __init__(
-        self,
-        item_id,
-        title,
-        kind,
-        item_type="",
-        artist="",
-        album="",
-        album_artist="",
-        artist_id="",
-        album_id="",
-        track_number=None,
-        summary="",
-        album_art_uri="",
-        source_transport="smapi",
-        section="",
-        display_type="",
-        variant="",
-        can_play=None,
-        can_enumerate=None,
-        can_resume=None,
-        can_add_to_favorites=None,
-        is_ephemeral=None,
-        duration=None,
-        is_favorite=None,
-        is_explicit=None,
-        can_seek=None,
-        can_skip=None,
-        can_scroll=None,
-        release_date="",
-        mime_type="",
-        layout=None,
-        raw=None,
-        current_show="",
-        description="",
-        semantic_type="",
-        podcast_id="",
-        podcast="",
-        duration_ms=None,
-        position_ms=None,
-        is_completed=None,
-        read_only=None,
-        renameable=None,
-        is_user_content=None,
-        can_shuffle=None,
-        dynamic=None,
-        browser=None,
-    ):
-        self._browser = browser
-        self.item_id = item_id
-        self.title = title
-        self.kind = kind
-        self.item_type = item_type
-        self.artist = artist
-        self.album = album
-        self.album_artist = album_artist
-        self.artist_id = artist_id
-        self.album_id = album_id
-        self.track_number = track_number
-        self.summary = summary
-        self.current_show = current_show
-        self.description = description
-        self.album_art_uri = album_art_uri
-        self.source_transport = source_transport
-        self.section = section
-        self.display_type = display_type
-        self.variant = variant
-        self.can_play = can_play
-        self.can_enumerate = can_enumerate
-        self.can_resume = can_resume
-        self.can_add_to_favorites = can_add_to_favorites
-        self.is_ephemeral = is_ephemeral
-        self.semantic_type = semantic_type
-        self.podcast_id = podcast_id
-        self.podcast = podcast
-        self.duration_ms = duration_ms
-        self.duration = duration
-        if duration is None and duration_ms is not None:
-            self.duration = duration_ms / 1000
-        self.position_ms = position_ms
-        self.is_completed = is_completed
-        self.read_only = read_only
-        self.renameable = renameable
-        self.is_user_content = is_user_content
-        self.can_shuffle = can_shuffle
-        self.dynamic = dynamic
-        self.is_favorite = is_favorite
-        self.is_explicit = is_explicit
-        self.can_seek = can_seek
-        self.can_skip = can_skip
-        self.can_scroll = can_scroll
-        self.release_date = release_date
-        self.mime_type = mime_type
-        self.layout = layout or {}
-        self.raw = raw or {}
+    item_id: str
+    title: str
+    kind: str
+    item_type: str = ""
+    artist: str = ""
+    album: str = ""
+    album_artist: str = ""
+    artist_id: str = ""
+    album_id: str = ""
+    track_number: Optional[Union[str, int]] = None
+    summary: str = ""
+    album_art_uri: str = ""
+    source_transport: str = "smapi"
+    section: str = ""
+    display_type: str = ""
+    variant: str = ""
+    can_play: Optional[bool] = None
+    can_enumerate: Optional[bool] = None
+    can_resume: Optional[bool] = None
+    can_add_to_favorites: Optional[bool] = None
+    is_ephemeral: Optional[bool] = None
+    duration: Optional[Union[int, float, str]] = None
+    is_favorite: Optional[bool] = None
+    is_explicit: Optional[bool] = None
+    can_seek: Optional[bool] = None
+    can_skip: Optional[bool] = None
+    can_scroll: Optional[bool] = None
+    release_date: str = ""
+    mime_type: str = ""
+    layout: dict = field(default_factory=dict)
+    raw: dict = field(default_factory=dict)
+    current_show: str = ""
+    description: str = ""
+    semantic_type: str = ""
+    podcast_id: str = ""
+    podcast: str = ""
+    duration_ms: Optional[int] = None
+    position_ms: Optional[int] = None
+    is_completed: Optional[bool] = None
+    read_only: Optional[bool] = None
+    renameable: Optional[bool] = None
+    is_user_content: Optional[bool] = None
+    can_shuffle: Optional[bool] = None
+    dynamic: Optional[Union[str, bool]] = None
+    browser: InitVar[object] = None
 
-    def to_didl(self, *, purpose="metadata", start_index=None, shuffle=None):
+    def __post_init__(self, browser):
+        self._browser = browser
+        if self.duration is None and self.duration_ms is not None:
+            self.duration = self.duration_ms / 1000
+
+    def presentation_values(self):
+        """Return only fields that a provider may use in a layout template."""
+        return {
+            "title": self.title,
+            "artist": self.artist,
+            "album": self.album,
+            "summary": self.summary,
+            "duration": self.duration if self.duration is not None else "",
+            "release_date": self.release_date,
+            "releaseDate": self.release_date,
+            "item_type": self.item_type,
+            "kind": self.kind,
+        }
+
+    def to_didl(self):
         """Resolve through the account that supplied this item, only on demand."""
         if self._browser is None:
             raise MusicServiceException("This item has no configured music service")
-        return resolve_didl(self._browser, self, purpose, start_index, shuffle)
+        return resolve_didl(self._browser, self)
 
     def __getstate__(self):
         """Never serialize the originating session with an item."""
@@ -155,9 +126,12 @@ class MusicServiceBrowseItem(DidlConvertible):
         # Opening its detail is independent of enumerating children.
         if self.resource_type in ("station", "stream", "program"):
             return False
-        if self.source_transport == "content":
-            if self.item_type == "unknown" and not self.title:
-                return False
+        if (
+            self.source_transport == "content"
+            and self.item_type == "unknown"
+            and not self.title
+        ):
+            return False
         return self.kind == "mediaCollection"
 
 
@@ -187,8 +161,7 @@ class MusicServiceBrowseResult(SearchResult):
 
     Pass ``next_variant_indices`` to search as ``variant_indices`` for the
     next page. A None offset skips that route. Stop when every offset is
-    None. Check ``pagination_error`` for a wrong page or a stalled provider
-    before treating the results as complete.
+    None. Each route reports its own provider index, count and total.
     """
 
     def __init__(
@@ -206,6 +179,7 @@ class MusicServiceBrowseResult(SearchResult):
         variant_pages=None,
         raw=None,
         provider_count=None,
+        display_type="",
     ):
         super().__init__(
             items,
@@ -216,15 +190,15 @@ class MusicServiceBrowseResult(SearchResult):
         )
         self.index = int(index)
         self.provider_count = provider_count
+        self.display_type = display_type
         self.transport = transport
         self.requested_id = requested_id
         self.endpoint = endpoint
         self.layout = layout or {}
         self.presentation = presentation
         self.presentation_error = presentation_error
-        self.variant_pages = list(variant_pages or [])
+        self.variant_pages = variant_pages or []
         self.next_variant_indices = {}
-        self.pagination_error = ""
         self.raw = raw
 
 
@@ -237,55 +211,49 @@ def _milliseconds(value):
     return None
 
 
-def _resource_fields(field, policy):
+def _resource_fields(value, policy):
     """Read shared provider metadata without inferring permissions."""
-    position = _as_mapping(field("positionInformation"))
-    podcast = field("podcast")
+    position = value("positionInformation") or {}
+    podcast = value("podcast", "")
     return {
-        "semantic_type": _as_string(field("semanticType")),
-        "podcast_id": _as_string(field("podcastId")),
-        "podcast": _as_string(podcast) or _as_string(_as_mapping(podcast).get("name")),
-        "duration_ms": _milliseconds(field("durationMillis")),
+        "semantic_type": value("semanticType", ""),
+        "podcast_id": value("podcastId", ""),
+        "podcast": podcast.get("name", "") if isinstance(podcast, dict) else podcast,
+        "duration_ms": _milliseconds(value("durationMillis")),
         "position_ms": _milliseconds(position.get("offsetMillis")),
         "is_completed": _explicit_bool(
-            position.get("isCompleted", field("isCompleted"))
+            position.get("isCompleted", value("isCompleted"))
         ),
         "read_only": policy("readOnly"),
         "renameable": policy("renameable"),
         "is_user_content": policy("userContent"),
         "can_shuffle": policy("canShuffle"),
-        "dynamic": field("dynamic"),
+        "dynamic": value("dynamic"),
     }
 
 
 def smapi_item(record, browser=None, *, item_class=MusicServiceBrowseItem):
     """Normalize one legacy SMAPI record."""
-    stream_metadata = _as_mapping(record.get("streamMetadata"))
-    metadata = _as_mapping(record.get("trackMetadata") or stream_metadata)
+    stream_metadata = record.get("streamMetadata") or {}
+    metadata = record.get("trackMetadata") or stream_metadata
 
-    def field(key, default=None):
-        if key in metadata:
-            return metadata[key]
-        return record.get(key, default)
+    def value(key, default=None):
+        return metadata.get(key, record.get(key, default))
 
     def track_policy(key):
         # TrackMetadata declares these flags for mediaMetadata; collections
         # declare their own flags directly, even if nested metadata is present.
-        outer = _explicit_bool(record.get(key))
-        inner = _explicit_bool(metadata.get(key))
-        if record.get("kind") == "mediaCollection":
-            return outer
-        return inner if inner is not None else outer
+        if record.get("kind") != "mediaCollection":
+            inner = _explicit_bool(metadata.get(key))
+            if inner is not None:
+                return inner
+        return _explicit_bool(record.get(key))
 
-    artist = _as_string(field("artist", ""))
-    album_value = field("album", "")
-    album = _as_string(album_value) or _as_string(_as_mapping(album_value).get("name"))
-    album_artist = _as_string(field("albumArtist", ""))
-    artist_id = _as_string(field("artistId", ""))
-    album_id = _as_string(field("albumId", ""))
-    track_number = field("trackNumber")
+    album = value("album", "")
+    if isinstance(album, dict):
+        album = album.get("name", "")
     title = record.get("title") or record.get("name") or ""
-    explicit = _explicit_bool(field("isExplicit"))
+    explicit = _explicit_bool(value("isExplicit"))
     if explicit is None:
         explicit = _explicit_from_tags(record.get("tags"))
     return item_class(
@@ -294,15 +262,15 @@ def smapi_item(record, browser=None, *, item_class=MusicServiceBrowseItem):
         title=title,
         kind=record.get("kind", ""),
         item_type=str(record.get("itemType", "")),
-        artist=artist,
+        artist=value("artist", ""),
         album=album,
-        album_artist=album_artist,
-        artist_id=artist_id,
-        album_id=album_id,
-        track_number=track_number,
+        album_artist=value("albumArtist", ""),
+        artist_id=value("artistId", ""),
+        album_id=value("albumId", ""),
+        track_number=value("trackNumber"),
         summary=str(record.get("summary", "")),
-        current_show=_as_string(stream_metadata.get("currentShow")),
-        description=_as_string(stream_metadata.get("description")),
+        current_show=stream_metadata.get("currentShow", ""),
+        description=stream_metadata.get("description", ""),
         album_art_uri=_artwork_uri(record),
         display_type=str(record.get("displayType", "")),
         can_play=track_policy("canPlay"),
@@ -310,14 +278,14 @@ def smapi_item(record, browser=None, *, item_class=MusicServiceBrowseItem):
         can_resume=track_policy("canResume"),
         can_add_to_favorites=track_policy("canAddToFavorites"),
         is_ephemeral=_explicit_bool(record.get("isEphemeral")),
-        duration=field("duration"),
-        **_resource_fields(field, track_policy),
+        duration=value("duration"),
+        **_resource_fields(value, track_policy),
         is_favorite=track_policy("isFavorite"),
         is_explicit=explicit,
         can_seek=track_policy("canSeek"),
         can_skip=track_policy("canSkip"),
         can_scroll=_explicit_bool(record.get("canScroll")),
-        release_date=_as_string(field("releaseDate", "")),
-        mime_type=_as_string(field("mimeType", "")),
-        raw=dict(record),
+        release_date=value("releaseDate", ""),
+        mime_type=value("mimeType", ""),
+        raw=record,
     )

@@ -72,18 +72,17 @@ class JsonFileTokenStore(TokenStoreBase):
     def save_collection(self):
         """Save the collection to a config file"""
         folder = path.dirname(self.filepath)
-        if not path.exists(folder):
-            makedirs(folder)
+        if folder:
+            makedirs(folder, exist_ok=True)
         with open(self.filepath, "w", encoding="UTF-8") as file_:
             json.dump(self._token_store, file_, indent=4)
 
     def save_token_pair(self, music_service_id, household_id, token_pair):
         """Save a token value pair (token, key) which is a 2 item sequence"""
-        if self.token_collection not in self._token_store:
-            self._token_store[self.token_collection] = {}
-        self._token_store[self.token_collection][
-            self._create_jsonable_key(music_service_id, household_id)
-        ] = list(token_pair)
+        collection = self._token_store.setdefault(self.token_collection, {})
+        collection[self._create_jsonable_key(music_service_id, household_id)] = list(
+            token_pair
+        )
         self.save_collection()
 
     def load_token_pair(self, music_service_id, household_id):
@@ -103,8 +102,3 @@ class JsonFileTokenStore(TokenStoreBase):
         """Return a JSON-able dictionary key created from music_service_id and
         household_id"""
         return str(music_service_id) + "#" + str(household_id)
-
-
-if __name__ == "__main__":
-    ts = JsonFileTokenStore.from_config_file()
-    print(ts)

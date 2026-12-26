@@ -78,22 +78,19 @@ and account management without putting credential decryption in SoCo itself.
 Playback
 ^^^^^^^^
 
-Pass a result directly to the group coordinator. It resolves the item
-using the selected account and sends the same SOAP transport commands
-used for local music. Queue positions start at one and playback indices
-start at zero.
+Pass results directly to the group coordinator. Use ``play_now()`` to insert
+and start a track, or ``add_to_queue()`` to append without starting playback.
 
 .. code:: python
 
     player = service.device.group.coordinator
     if tracks:
-        first = player.add_to_queue(tracks[0])
-        player.play_from_queue(first - 1)
+        player.play_now(tracks[0])
 
-Use ``player.add_to_queue(album, as_next=True)`` to play an album next,
-or ``player.play_now(album, start_index=2)`` to start its third track.
-A selected episode in a browsable show also requires a starting index.
-Use ``player.play_uri(station)`` for direct playback.
+For albums and playlists the speaker expands the collection. Pass
+``start_index=2`` to start the third track. With ``replace_queue=True``,
+SoCo clears the queue before insertion. If insertion fails, the queue
+remains cleared. Use ``item.to_didl()`` for the underlying media object.
 
 For device linking, use ``ServiceDescriptor.begin_authentication()`` and
 ``complete_authentication()`` on the same descriptor. Open the linked
@@ -105,8 +102,7 @@ udn=udn)``. The service exposes its provider details as ``service.descriptor``.
 flags, including ``None``. The service searches all variants of a category
 by default. Use ``variant`` or ``mapped_id`` to narrow the search.
 
-Use ``item.resource_type`` for browsing and pass the original item to
-``player.play_now()``. For example, a provider can send a ``track`` with
+Use ``item.resource_type`` for browsing. A provider can send a ``track`` with
 ``semantic_type="episode.podcast"``. Its resource type is ``episode``
 and its ``item_type`` stays ``track``. Where supplied, ``podcast_id``,
 ``podcast``, ``position_ms`` and ``is_completed`` describe the episode.
@@ -290,7 +286,7 @@ SoCo supports the following controls amongst others:
 -  Search for and play music items:
 
    -  Local music library
-   -  Webradio via TuneIn and music services (see the `Music Services`_ section above for current status)
+   -  Webradio via TuneIn and music services (note: some services have known issues — see Warning above)
    -  Saved Sonos favorites, favorite radio stations and shows
 
 -  Switch the speaker’s source to line-in or TV input (if the Zone Player

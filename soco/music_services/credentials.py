@@ -7,50 +7,35 @@ or pass an account explicitly.
 """
 
 import re
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from ..exceptions import MusicServiceAuthException
 
 
+@dataclass(eq=False)
 class ConfiguredMusicServiceAccount:
     """Credentials for one music-service account supplied by the caller."""
 
-    def __init__(
-        self,
-        service_id,
-        serial_number,
-        udn,
-        username="",
-        password="",
-        token="",
-        key="",
-        nickname="",
-        tier="",
-        schema_revision=7,
-        device_cert="",
-        ms_sig="",
-    ):
-        self.service_id = int(service_id)
-        if not str(serial_number).isascii() or not str(serial_number).isdigit():
-            raise ValueError("serial_number must be a nonnegative integer")
-        self.serial_number = int(serial_number)
-        self.udn = udn
-        self.username = username
-        self.password = password
-        self.token = token
-        self.key = key
-        self.nickname = nickname
-        self.tier = tier
-        self.schema_revision = int(schema_revision)
-        self.device_cert = device_cert
-        self.ms_sig = ms_sig
+    service_id: int
+    serial_number: int
+    udn: str = field(repr=False)
+    username: str = field(default="", repr=False)
+    password: str = field(default="", repr=False)
+    token: str = field(default="", repr=False)
+    key: str = field(default="", repr=False)
+    nickname: str = ""
+    tier: str = ""
+    schema_revision: int = 7
+    device_cert: str = field(default="", repr=False)
+    ms_sig: str = field(default="", repr=False)
 
-    def __repr__(self):
-        return (
-            f"<{self.__class__.__name__} service_id={self.service_id} "
-            f"serial_number={self.serial_number} nickname={self.nickname!r} "
-            f"at {hex(id(self))}>"
-        )
+    def __post_init__(self):
+        if not re.fullmatch("[0-9]+", str(self.serial_number)):
+            raise ValueError("serial_number must be a nonnegative integer")
+        self.serial_number = int(self.serial_number)
+        self.service_id = int(self.service_id)
+        self.schema_revision = int(self.schema_revision)
 
     @property
     def account_uid(self):
@@ -83,10 +68,5 @@ def _local_time_zone():
     Sonos context headers use a signed ``HH:MM`` offset (for example
     ``-08:00`` or ``+05:45``), not an IANA zone name.
     """
-    offset = datetime.now().astimezone().utcoffset()
-    if offset is None:
-        return "+00:00"
-    total_minutes = int(offset.total_seconds() // 60)
-    sign = "+" if total_minutes >= 0 else "-"
-    hours, minutes = divmod(abs(total_minutes), 60)
-    return f"{sign}{hours:02d}:{minutes:02d}"
+    offset = datetime.now().astimezone().strftime("%z")
+    return f"{offset[:3]}:{offset[3:]}"

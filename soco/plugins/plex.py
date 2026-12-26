@@ -120,7 +120,7 @@ class PlexPlugin(SoCoPlugin):
             position (int): The index (1-based) at which the media should be
                 added. Default is 0 (append to the end of the queue).
             as_next (bool): Insert after the current queue track and request
-                shuffle priority. Leave position at zero when enabled.
+                shuffle priority. An explicit position takes precedence.
 
                 Note: Enqueuing multi-track items like albums or playlists will
                 select one track randomly as the next item and shuffle the

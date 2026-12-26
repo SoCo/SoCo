@@ -68,11 +68,8 @@
 [tool.black]
 target-version = ["py37"]
 
-[tool.setuptools.packages.find]
-    namespaces = false
-    include = ["soco*"]
-
 [tool.setuptools]
+    packages = ["soco", "soco.plugins", "soco.music_services"]
     include-package-data = false
 
 [tool.setuptools.dynamic.version]

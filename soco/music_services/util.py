@@ -2,7 +2,9 @@
 
 from collections.abc import Mapping
 
-SMAPI_NS = "http://www.sonos.com/Services/1.1"
+from ..xml import NAMESPACES
+
+SMAPI_NS = NAMESPACES["ms"]
 
 # User agent used for Sonos controller-style requests. Keep it explicit
 # rather than relying on requests' default user agent.
@@ -11,37 +13,10 @@ DESKTOP_USER_AGENT = (
 )
 
 
-def _as_mapping(value):
-    """Return a provider mapping, or an empty mapping for a malformed value."""
-    return value if isinstance(value, Mapping) else {}
-
-
-def _as_list(value):
-    """Return a provider list, or an empty list for a malformed value."""
-    return value if isinstance(value, list) else []
-
-
-def _as_string(value):
-    """Return a provider string, or an empty string for a malformed value."""
-    return value if isinstance(value, str) else ""
-
-
-def _local_name(tag):
-    """Return an XML tag name without its namespace."""
-    return tag.rsplit("}", 1)[-1]
-
-
-def _children(node, name):
-    """Return descendants whose local XML name matches ``name``."""
-    return [child for child in node.iter() if _local_name(child.tag) == name]
-
-
-def _child_text(node, name, default=""):
-    """Return the text of a direct child identified by local XML name."""
-    for child in node:
-        if _local_name(child.tag) == name:
-            return child.text or default
-    return default
+def strip_namespaces(root):
+    """Normalize provider element names once. Keep attributes such as xml:lang."""
+    for node in root.iter():
+        node.tag = node.tag.rpartition("}")[2]
 
 
 def _element_value(node):
@@ -52,12 +27,12 @@ def _element_value(node):
     elements, and the public browse models normalize only the small set of
     fields needed to navigate the result.
     """
-    if not list(node):
+    if len(node) == 0:
         return node.text or ""
 
     result = {}
     for child in node:
-        name = _local_name(child.tag)
+        name = child.tag
         value = _element_value(child)
         if name not in result:
             result[name] = value
@@ -102,12 +77,11 @@ def _explicit_from_tags(tags):
 
 def _artwork_uri(record):
     """Return the provider URI, preserving any template tokens."""
-    record = _as_mapping(record)
-    if not record:
+    if not isinstance(record, Mapping):
         return ""
     for key in ("albumArtURI", "albumArtUri", "imageUrl", "logo", "album_art_uri"):
-        value = _as_string(record.get(key))
-        if value:
+        value = record.get(key)
+        if isinstance(value, str) and value:
             return value
 
     for key in (
@@ -118,7 +92,8 @@ def _artwork_uri(record):
         "track",
         "album",
     ):
-        value = _artwork_uri(record.get(key))
-        if value:
-            return value
+        if key in record:
+            value = _artwork_uri(record[key])
+            if value:
+                return value
     return ""

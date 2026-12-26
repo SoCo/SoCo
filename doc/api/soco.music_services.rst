@@ -6,6 +6,7 @@ Submodules
 
 .. toctree::
 
+   ../controller-features
    soco.music_services.token_store
    soco.music_services.music_service
    soco.music_services.descriptor

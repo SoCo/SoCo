@@ -2,10 +2,8 @@
 
 import locale
 
-import requests
-
 from ..data_structures import DidlMusicTrack
-from ..exceptions import DIDLMetadataError, SoCoUPnPException
+from ..exceptions import DIDLMetadataError
 from ..music_services.models import (
     MusicServiceBrowseItem,
     MusicServiceBrowseResult,
@@ -13,8 +11,8 @@ from ..music_services.models import (
 )
 from ..music_services.resources import ServiceContainer
 from ..music_services.smapi import media_page
-from ..music_services.util import SMAPI_NS
-from ..soap import SoapFault, SoapMessage
+from ..music_services.util import SMAPI_NS, strip_namespaces
+from ..soap import SoapMessage
 from ..xml import XML
 from . import SoCoPlugin
 
@@ -50,8 +48,8 @@ class _WimpItem(MusicServiceBrowseItem):
         """Check the account that returned this item."""
         return self._browser is service
 
-    def to_didl(self, *, purpose="metadata", start_index=None, shuffle=None):
-        if self.can_play is not True or not self.extended_id:
+    def to_didl(self):
+        if not self.extended_id:
             raise DIDLMetadataError("This Wimp item is not playable")
         if self.item_type == "track":
             if self.mime_type != "audio/aac":
@@ -86,12 +84,9 @@ class Wimp(SoCoPlugin):
     service_id = 20
     _url = "http://client.wimpmusic.com/sonos/services/Sonos"
 
-    def __init__(self, soco, username, retries=3, timeout=3.0):
+    def __init__(self, soco, username, timeout=3.0):
         super().__init__(soco)
-        if retries < 1:
-            raise ValueError("retries must be positive")
         self.username = username
-        self.retries = retries
         self.timeout = timeout
         self._serial_number = soco.get_speaker_info()["serial_number"]
         self._session_id = soco.musicServices.GetSessionId(
@@ -134,10 +129,6 @@ class Wimp(SoCoPlugin):
 
         See get_music_service_information for details on the arguments.
 
-        Note:
-
-            Un-intuitively this method returns MSAlbumList items. See
-            note in class doc string for details.
         """
         return self.get_music_service_information("playlists", search, start, max_items)
 
@@ -188,18 +179,8 @@ class Wimp(SoCoPlugin):
             soap_header=XML.tostring(credentials, encoding="unicode"),
             timeout=self.timeout,
         )
-        for attempt in range(self.retries):
-            try:
-                response = message.call()
-                break
-            except requests.Timeout:
-                if attempt + 1 == self.retries:
-                    raise
-            except SoapFault as fault:
-                code = 20001 if fault.faultstring == "ItemNotFound" else 20000
-                raise SoCoUPnPException(
-                    str(fault), str(code), fault.detail_string, fault.faultstring
-                ) from fault
+        response = message.call()
+        strip_namespaces(response)
         page = media_page(response, method, fields["index"])
         items = [
             smapi_item(record, self, item_class=_WimpItem) for record in page["items"]

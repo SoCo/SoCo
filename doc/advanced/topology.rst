@@ -52,11 +52,9 @@ For convenience, ``ZoneGroup`` is also a container:
     Living Room
     Kitchen
 
-The :attr:`~soco.core.SoCo.all_groups` property returns a set. Iterate
-over the groups to find their coordinators.
+If you need it, you can get an iterator over all groups on the network:
 
 .. code-block:: python
 
-    >>> for group in my_player.all_groups:
-    ...     print(group.coordinator.player_name)
-    Kitchen
+    >>> my_player.all_groups
+    <generator object all_groups at 0x108cf0c30>

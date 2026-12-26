@@ -8,7 +8,6 @@ import pytest
 
 from soco.exceptions import (
     MusicServiceAuthException,
-    MusicServiceDisabledException,
     MusicServiceException,
 )
 from soco.music_services import music_service as browser
@@ -22,8 +21,7 @@ from soco.music_services.catalog import (
     parse_presentation_map,
     parse_string_tables,
 )
-from soco.music_services.smapi import _ConfiguredSmapiClient
-from soco.music_services.util import _children, _local_name
+from soco.music_services.content import _content_item
 from soco.music_services import ServiceDescriptor, PresentationMap, StringTables
 from soco.xml import XML
 
@@ -274,27 +272,20 @@ def test_disabled_service_requires_exact_reaper_pair(uri, secure_uri, disabled):
     assert is_disabled_service(uri, secure_uri) is disabled
 
 
-def test_disabled_service_never_initializes_provider(monkeypatch):
+def test_retirement_status_does_not_block_service(monkeypatch):
     service = FakeService()
     service.uri = service.secure_uri = "https://reaper.ws.sonos.com/smapi"
     monkeypatch.setattr(browser, "ServiceDescriptor", lambda *_args, **_kwargs: service)
     session = FakeSession()
 
-    def fail_provider(**kwargs):
-        pytest.fail("Must not request account credentials for a disabled service")
-
-    with pytest.raises(MusicServiceDisabledException, match="no longer available"):
-        MusicService(
-            "Example",
-            device=FakeDevice(),
-            session=session,
-            credential_provider=fail_provider,
-        )
+    client = MusicService(
+        "Example", device=FakeDevice(), session=session, account=make_account()
+    )
+    assert is_disabled_service(client.descriptor.uri, client.descriptor.secure_uri)
     assert session.get_calls == session.post_calls == []
 
 
 def test_content_item_prefers_track_and_reads_content_type():
-    from soco.music_services.content import _content_item
 
     item = _content_item(
         {
@@ -360,7 +351,6 @@ def test_content_item_prefers_track_and_reads_content_type():
     ],
 )
 def test_content_track_content_type_can_be_mime_type(object_id, title, content_type):
-    from soco.music_services.content import _content_item
 
     raw = {
         "id": {"objectId": object_id},
@@ -384,7 +374,6 @@ def test_content_track_content_type_can_be_mime_type(object_id, title, content_t
 
 
 def test_content_track_explicit_mime_and_semantic_type_remain_authoritative():
-    from soco.music_services.content import _content_item
 
     item = _content_item(
         {
@@ -403,7 +392,6 @@ def test_content_track_explicit_mime_and_semantic_type_remain_authoritative():
 
 
 def test_content_item_reads_browse_policies_and_tags():
-    from soco.music_services.content import _content_item
 
     item = _content_item(
         {
@@ -436,7 +424,6 @@ def test_content_item_reads_browse_policies_and_tags():
 
 @pytest.mark.parametrize("can_play", [None, True, False])
 def test_content_station_wrapper_preserves_unknown_enumeration(can_play):
-    from soco.music_services.content import _content_item
 
     # Live Apple and SiriusXM station cards are container-wrapped stream
     # resources; neither supplied canEnumerate. Child browsing both faulted.
@@ -454,7 +441,6 @@ def test_content_station_wrapper_preserves_unknown_enumeration(can_play):
 
 
 def test_content_station_enumeration_policy_and_programs_are_preserved():
-    from soco.music_services.content import _content_item
     from soco.music_services.models import MusicServiceBrowseItem
 
     raw = {
@@ -478,7 +464,6 @@ def test_content_station_enumeration_policy_and_programs_are_preserved():
 
 
 def test_content_unknown_unnamed_placeholders_do_not_infer_browse_action():
-    from soco.music_services.content import _content_item
 
     # Actual provider Replay root placeholder shape, with only the public
     # resource identity and artwork URL. No name or explicit browse policy.
@@ -506,7 +491,6 @@ def test_content_unknown_unnamed_placeholders_do_not_infer_browse_action():
 
 
 def test_content_unknown_placeholder_honors_policy_and_named_containers():
-    from soco.music_services.content import _content_item
     from soco.music_services.models import MusicServiceBrowseItem
 
     raw = {
@@ -581,38 +565,34 @@ def testsmapi_item_normalizes_soap_policies_and_metadata():
 
 def test_smapi_get_metadata_preserves_provider_quirks_and_artwork():
     session = FakeSession(post_responses=[FakeResponse(content=SMAPI_METADATA)])
-    client = _ConfiguredSmapiClient(
-        FakeService(capabilities=str(1 << 16)),
-        make_account(),
-        FakeDevice(),
-        FakeDevice.household_id,
-        "player-device-id",
-        "controller-id",
-        "America/Los_Angeles",
+    descriptor = FakeService(capabilities=str(1 << 16))
+    client = MusicService(
+        descriptor,
+        account=make_account(),
+        device=FakeDevice(),
+        time_zone="America/Los_Angeles",
         session=session,
     )
 
     page = client.get_metadata()
 
-    assert page["total"] == 2
-    assert page["items"][0]["kind"] == "mediaCollection"
-    assert page["items"][0]["album_art_uri"] == "https://img/${width}/${height}"
-    assert page["items"][1]["kind"] == "mediaCollection"
+    assert page.total_matches == 2
+    assert page[0].kind == "mediaCollection"
+    assert page[0].album_art_uri == "https://img/${width}/${height}"
+    assert page[1].kind == "mediaCollection"
     _url, request = session.post_calls[0]
     envelope = XML.fromstring(request["data"])
-    assert _children(envelope, "timeZone")[0].text == "America/Los_Angeles"
+    assert envelope.findtext(".//{*}timeZone") == "America/Los_Angeles"
 
 
 def test_capability_eight_moves_token_to_bearer_header():
     session = FakeSession(post_responses=[FakeResponse(content=SMAPI_METADATA)])
-    client = _ConfiguredSmapiClient(
-        FakeService(capabilities="8"),
-        make_account(),
-        FakeDevice(),
-        FakeDevice.household_id,
-        "player-device-id",
-        "controller-id",
-        "UTC",
+    descriptor = FakeService(capabilities="8")
+    client = MusicService(
+        descriptor,
+        account=make_account(),
+        device=FakeDevice(),
+        time_zone="UTC",
         session=session,
     )
 
@@ -621,11 +601,11 @@ def test_capability_eight_moves_token_to_bearer_header():
     _url, request = session.post_calls[0]
     assert request["headers"]["Authorization"] == "Bearer token-value"
     envelope = XML.fromstring(request["data"])
-    assert not _children(envelope, "token")
-    assert _children(envelope, "householdId")[0].text == FakeDevice.household_id
+    assert not envelope.findall(".//{*}token")
+    assert envelope.findtext(".//{*}householdId") == "Sonos_household_abcdef"
 
 
-def test_get_metadata_retries_transient_fault():
+def test_metadata_propagates_first_transient_fault():
     fault = b"""\
     <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
       <s:Body><s:Fault><faultcode>Server</faultcode><faultstring>Temporary</faultstring>
@@ -635,19 +615,18 @@ def test_get_metadata_retries_transient_fault():
     session = FakeSession(
         post_responses=[FakeResponse(500, fault), FakeResponse(content=SMAPI_METADATA)]
     )
-    client = _ConfiguredSmapiClient(
-        FakeService(),
-        make_account(),
-        FakeDevice(),
-        FakeDevice.household_id,
-        "player-device-id",
-        "controller-id",
-        "UTC",
+    descriptor = FakeService()
+    client = MusicService(
+        descriptor,
+        account=make_account(),
+        device=FakeDevice(),
+        time_zone="UTC",
         session=session,
     )
 
-    assert client.get_metadata()["count"] == 2
-    assert len(session.post_calls) == 2
+    with pytest.raises(MusicServiceException, match="Temporary"):
+        client.get_metadata()
+    assert len(session.post_calls) == 1
 
 
 def test_expired_token_does_not_refresh_unless_enabled():
@@ -658,14 +637,12 @@ def test_expired_token_does_not_refresh_unless_enabled():
     </s:Envelope>
     """
     session = FakeSession(post_responses=[FakeResponse(500, fault)])
-    client = _ConfiguredSmapiClient(
-        FakeService(),
-        make_account(),
-        FakeDevice(),
-        FakeDevice.household_id,
-        "player-device-id",
-        "controller-id",
-        "UTC",
+    descriptor = FakeService()
+    client = MusicService(
+        descriptor,
+        account=make_account(),
+        device=FakeDevice(),
+        time_zone="UTC",
         allow_credential_refresh=False,
         session=session,
     )
@@ -736,7 +713,7 @@ def test_manifest_root_returns_sections_and_embedded_items(monkeypatch, image):
     assert len(subpage) == 2
     _soap_url, soap_request = session.post_calls[0]
     envelope = XML.fromstring(soap_request["data"])
-    assert _children(envelope, "id")[0].text == "library"
+    assert envelope.findtext(".//{*}id") == "library"
     _url, request = session.get_calls[1]
     assert request["headers"]["X-Sonos-Device-Id"] == "Sonos_household_abcdef"
     assert request["headers"]["Authorization"] == "Bearer token-value"
@@ -766,7 +743,7 @@ def test_content_child_switches_to_smapi_with_account_scoped_household(monkeypat
     assert child[0].source_transport == "smapi"
     _url, request = session.post_calls[0]
     envelope = XML.fromstring(request["data"])
-    assert _children(envelope, "householdId")[0].text == ("Sonos_household_abcdef")
+    assert envelope.findtext(".//{*}householdId") == ("Sonos_household_abcdef")
 
 
 def test_manifest_without_browse_endpoint_falls_back_to_smapi(monkeypatch):
@@ -803,12 +780,12 @@ def test_search_uses_existing_music_service_category_map(monkeypatch):
     assert result[0].artist == "Artist"
     _url, request = session.post_calls[0]
     envelope = XML.fromstring(request["data"])
-    assert _children(envelope, "id")[0].text == "search:track"
-    assert _children(envelope, "term")[0].text == "hello"
+    assert envelope.findtext(".//{*}id") == "search:track"
+    assert envelope.findtext(".//{*}term") == "hello"
     # Search runs under the account's OAuth device identity, not the bare
     # household ID: Apple rejects SMAPI calls under the plain household
     # identity with InvalidTokenException.
-    assert _children(envelope, "householdId")[0].text == ("Sonos_household_abcdef")
+    assert envelope.findtext(".//{*}householdId") == ("Sonos_household_abcdef")
 
 
 def test_search_combines_all_variants_and_labels_items(monkeypatch):
@@ -846,13 +823,13 @@ def test_search_combines_all_variants_and_labels_items(monkeypatch):
     assert len(session.post_calls) == 2
     for _url, request in session.post_calls:
         envelope = XML.fromstring(request["data"])
-        assert _children(envelope, "householdId")[0].text == ("Sonos_household_abcdef")
+        assert envelope.findtext(".//{*}householdId") == ("Sonos_household_abcdef")
     _url, first = session.post_calls[0]
     _url, second = session.post_calls[1]
     first_envelope = XML.fromstring(first["data"])
     second_envelope = XML.fromstring(second["data"])
-    assert _children(first_envelope, "id")[0].text == "search:track"
-    assert _children(second_envelope, "id")[0].text == "librarytrack"
+    assert first_envelope.findtext(".//{*}id") == "search:track"
+    assert second_envelope.findtext(".//{*}id") == "librarytrack"
 
 
 def test_search_single_variant_only(monkeypatch):
@@ -877,7 +854,7 @@ def test_search_single_variant_only(monkeypatch):
     assert len(session.post_calls) == 1
     _url, request = session.post_calls[0]
     envelope = XML.fromstring(request["data"])
-    assert _children(envelope, "id")[0].text == "librarytrack"
+    assert envelope.findtext(".//{*}id") == "librarytrack"
 
 
 def test_search_unknown_variant_raises(monkeypatch):
@@ -892,7 +869,7 @@ def test_search_unknown_variant_raises(monkeypatch):
         music_browser.search("tracks", "hello", variant="nope")
 
 
-def test_anonymous_browse_with_bare_udn_uses_shared_client(monkeypatch):
+def test_anonymous_browse_with_bare_udn_omits_household_id(monkeypatch):
     # Anonymous services (eg myTuner Radio) have a bare ``SA_RINCON…_`` UDN
     # with no account UID; scoping must not crash on it.
     session = FakeSession(post_responses=[FakeResponse(content=SMAPI_METADATA)])
@@ -909,10 +886,10 @@ def test_anonymous_browse_with_bare_udn_uses_shared_client(monkeypatch):
     _url, request = session.post_calls[0]
     envelope = XML.fromstring(request["data"])
     # No account-scoped householdId may be derived from a bare UDN.
-    assert not _children(envelope, "householdId")
+    assert not envelope.findall(".//{*}householdId")
 
 
-def test_anonymous_search_uses_shared_household_client(monkeypatch):
+def test_anonymous_search_omits_household_id(monkeypatch):
     session = FakeSession(post_responses=[FakeResponse(content=SEARCH_RESPONSE)])
     service = FakeService(auth_type="Anonymous")
     monkeypatch.setattr(browser, "ServiceDescriptor", lambda *_args, **_kwargs: service)
@@ -930,7 +907,7 @@ def test_anonymous_search_uses_shared_household_client(monkeypatch):
     envelope = XML.fromstring(request["data"])
     # Anonymous services carry no token, so no account-scoped householdId is
     # sent; the search runs through the shared plain client.
-    assert not _children(envelope, "householdId")
+    assert not envelope.findall(".//{*}householdId")
 
 
 def test_get_media_metadata_is_read_only(monkeypatch):
@@ -947,12 +924,12 @@ def test_get_media_metadata_is_read_only(monkeypatch):
     assert metadata.album_art_uri == "https://img/cover.jpg"
     _url, request = session.post_calls[0]
     envelope = XML.fromstring(request["data"])
-    assert _children(envelope, "getMediaMetadata")
-    assert not _children(envelope, "AddAccountX")
-    assert not _children(envelope, "AddOAuthAccountX")
+    assert envelope.findall(".//{*}getMediaMetadata")
+    assert not envelope.findall(".//{*}AddAccountX")
+    assert not envelope.findall(".//{*}AddOAuthAccountX")
     # SMAPI providers reject the plain household identity (InvalidToken);
     # get_media_metadata must use the account-scoped device identity.
-    household = _children(envelope, "householdId")
+    household = envelope.findall(".//{*}householdId")
     assert household and household[0].text == "Sonos_household_abcdef"
 
 
@@ -971,11 +948,10 @@ def test_uri_uses_metadata_for_opaque_ids(monkeypatch, item_type, mime, scheme):
         "Example", account=make_account(), device=FakeDevice(), session=FakeSession()
     )
 
-    def metadata(item_id):
-        assert item_id == "1234567890"
-        return {"itemType": item_type, "mimeType": mime}
-
-    monkeypatch.setattr(music_browser._client, "get_media_metadata", metadata)
+    reply = f"""<getMediaMetadataResult><id>1234567890</id>
+    <itemType>{item_type}</itemType><mimeType>{mime}</mimeType>
+    </getMediaMetadataResult>"""
+    music_browser.session.post_responses.append(FakeResponse(content=reply.encode()))
     uri = music_browser.get_media_metadata("1234567890").to_didl().get_uri()
     assert uri.startswith(scheme + "1234567890")
     assert "sid=204" in uri and uri.endswith("&sn=3")
@@ -1024,8 +1000,8 @@ def test_get_extended_metadata_parses_related_items_and_text(monkeypatch):
     assert data["text"] == [{"type": "ARTIST_BIO", "text": "Some biography text"}]
     _url, request = session.post_calls[0]
     envelope = XML.fromstring(request["data"])
-    assert _children(envelope, "getExtendedMetadata")
-    assert _children(envelope, "id")[0].text == "track:1"
+    assert envelope.findall(".//{*}getExtendedMetadata")
+    assert envelope.findtext(".//{*}id") == "track:1"
 
 
 def test_get_last_update_returns_change_timestamps(monkeypatch):
@@ -1056,7 +1032,7 @@ def test_get_last_update_returns_change_timestamps(monkeypatch):
     }
     _url, request = session.post_calls[0]
     envelope = XML.fromstring(request["data"])
-    assert _children(envelope, "getLastUpdate")
+    assert envelope.findall(".//{*}getLastUpdate")
 
 
 def test_available_search_variants_delegates_to_legacy(monkeypatch):
@@ -1092,14 +1068,12 @@ def test_device_link_without_token_uses_get_session_id():
             FakeResponse(content=SMAPI_METADATA),
         ]
     )
-    client = _ConfiguredSmapiClient(
-        FakeService(auth_type="DeviceLink"),
-        account,
-        FakeDevice(),
-        FakeDevice.household_id,
-        "player-device-id",
-        "controller-id",
-        "UTC",
+    descriptor = FakeService(auth_type="DeviceLink")
+    client = MusicService(
+        descriptor,
+        account=account,
+        device=FakeDevice(),
+        time_zone="UTC",
         session=session,
     )
 
@@ -1107,8 +1081,8 @@ def test_device_link_without_token_uses_get_session_id():
 
     first = XML.fromstring(session.post_calls[0][1]["data"])
     second = XML.fromstring(session.post_calls[1][1]["data"])
-    assert _children(first, "getSessionId")
-    assert _children(second, "sessionId")[0].text == "session-123"
+    assert first.findall(".//{*}getSessionId")
+    assert second.findtext(".//{*}sessionId") == "session-123"
 
 
 def test_browser_reuses_scoped_device_link_session(monkeypatch):
@@ -1148,10 +1122,8 @@ def test_browser_reuses_scoped_device_link_session(monkeypatch):
 
     calls = [XML.fromstring(request["data"]) for _, request in session.post_calls]
     assert len(calls) == 4
-    assert _children(calls[0], "getSessionId")
-    assert all(
-        _children(call, "sessionId")[0].text == "session-123" for call in calls[1:]
-    )
+    assert calls[0].findall(".//{*}getSessionId")
+    assert all(call.findtext(".//{*}sessionId") == "session-123" for call in calls[1:])
 
 
 def test_session_id_invalid_fault_triggers_device_link_retry():
@@ -1166,21 +1138,18 @@ def test_session_id_invalid_fault_triggers_device_link_retry():
             FakeResponse(content=SMAPI_METADATA),
         ]
     )
-    client = _ConfiguredSmapiClient(
-        FakeService(auth_type="DeviceLink"),
-        make_account(),
-        FakeDevice(),
-        FakeDevice.household_id,
-        "player-device-id",
-        "controller-id",
-        "UTC",
+    descriptor = FakeService(auth_type="DeviceLink")
+    client = MusicService(
+        descriptor,
+        account=make_account(),
+        device=FakeDevice(),
+        time_zone="UTC",
         session=session,
     )
-    client.session_id = "stale-session"
 
     result = client.get_metadata()
 
-    assert result["items"]
+    assert result
     assert len(session.post_calls) == 2
 
 
@@ -1195,14 +1164,12 @@ def test_device_cert_headers_and_credentials():
         ms_sig="ms-signature",
     )
     session = FakeSession(post_responses=[FakeResponse(content=SMAPI_METADATA)])
-    client = _ConfiguredSmapiClient(
-        FakeService(capabilities=str((1 << 17) | (1 << 18))),
-        account,
-        FakeDevice(),
-        FakeDevice.household_id,
-        "player-device-id",
-        "controller-id",
-        "UTC",
+    descriptor = FakeService(capabilities=str(1 << 17 | 1 << 18))
+    client = MusicService(
+        descriptor,
+        account=account,
+        device=FakeDevice(),
+        time_zone="UTC",
         session=session,
     )
 
@@ -1217,8 +1184,8 @@ def test_device_cert_headers_and_credentials():
         '"http://www.sonos.com/Services/1.1#'
     )
     envelope = XML.fromstring(request["data"])
-    assert _children(envelope, "deviceCert")[0].text == "device-cert"
-    assert _children(envelope, "zonePlayerId")[0].text == FakeDevice.uid
+    assert envelope.findtext(".//{*}deviceCert") == "device-cert"
+    assert envelope.findtext(".//{*}zonePlayerId") == FakeDevice.uid
 
 
 def test_get_session_id_omits_zone_player_id():
@@ -1239,23 +1206,22 @@ def test_get_session_id_omits_zone_player_id():
         password="password",
     )
     session = FakeSession(post_responses=[FakeResponse(content=session_response)])
-    client = _ConfiguredSmapiClient(
-        FakeService(auth_type="DeviceLink", capabilities=str(1 << 18)),
-        account,
-        FakeDevice(),
-        FakeDevice.household_id,
-        "player-device-id",
-        "controller-id",
-        "UTC",
+    descriptor = FakeService(auth_type="DeviceLink", capabilities=str(1 << 18))
+    client = MusicService(
+        descriptor,
+        account=account,
+        device=FakeDevice(),
+        time_zone="UTC",
         session=session,
     )
 
-    client.get_session_id()
+    session.post_responses.append(FakeResponse(content=SMAPI_METADATA))
+    client.get_metadata()
 
     _url, request = session.post_calls[0]
     envelope = XML.fromstring(request["data"])
-    assert _children(envelope, "deviceId")
-    assert not _children(envelope, "zonePlayerId")
+    assert envelope.findall(".//{*}deviceId")
+    assert not envelope.findall(".//{*}zonePlayerId")
     assert request["timeout"] == 40
 
 
@@ -1268,14 +1234,12 @@ def test_user_id_password_credentials_stay_in_soap():
         password="password",
     )
     session = FakeSession(post_responses=[FakeResponse(content=SMAPI_METADATA)])
-    client = _ConfiguredSmapiClient(
-        FakeService(auth_type="UserIdPassword"),
-        account,
-        FakeDevice(),
-        FakeDevice.household_id,
-        "player-device-id",
-        "controller-id",
-        "UTC",
+    descriptor = FakeService(auth_type="UserIdPassword")
+    client = MusicService(
+        descriptor,
+        account=account,
+        device=FakeDevice(),
+        time_zone="UTC",
         session=session,
     )
 
@@ -1283,8 +1247,8 @@ def test_user_id_password_credentials_stay_in_soap():
 
     _url, request = session.post_calls[0]
     envelope = XML.fromstring(request["data"])
-    assert _children(envelope, "username")[0].text == "user"
-    assert _children(envelope, "password")[0].text == "password"
+    assert envelope.findtext(".//{*}username") == "user"
+    assert envelope.findtext(".//{*}password") == "password"
     assert "Authorization" not in request["headers"]
 
 
@@ -1310,14 +1274,12 @@ def test_embedded_refresh_credentials_are_accepted_only_when_enabled():
             FakeResponse(content=SMAPI_METADATA),
         ]
     )
-    client = _ConfiguredSmapiClient(
-        FakeService(),
-        account,
-        FakeDevice(),
-        FakeDevice.household_id,
-        "player-device-id",
-        "controller-id",
-        "UTC",
+    descriptor = FakeService()
+    client = MusicService(
+        descriptor,
+        account=account,
+        device=FakeDevice(),
+        time_zone="UTC",
         allow_credential_refresh=True,
         session=session,
     )
@@ -1334,18 +1296,16 @@ def test_malformed_sonos_radio_xsi_prefix_is_repaired():
         b"<index>0</index>", b'<index xsi:nil="true">0</index>'
     )
     session = FakeSession(post_responses=[FakeResponse(content=malformed)])
-    client = _ConfiguredSmapiClient(
-        FakeService(),
-        make_account(),
-        FakeDevice(),
-        FakeDevice.household_id,
-        "player-device-id",
-        "controller-id",
-        "UTC",
+    descriptor = FakeService()
+    client = MusicService(
+        descriptor,
+        account=make_account(),
+        device=FakeDevice(),
+        time_zone="UTC",
         session=session,
     )
 
-    assert client.get_metadata()["count"] == 2
+    assert client.get_metadata().number_returned == 2
 
 
 def test_plain_text_unauthorized_is_an_auth_fault_not_malformed_xml():
@@ -1354,14 +1314,12 @@ def test_plain_text_unauthorized_is_an_auth_fault_not_malformed_xml():
     session = FakeSession(post_responses=[FakeResponse(content=b"Unauthorized")])
     # Refresh is on by default now; this test is about error classification,
     # so opt out to keep it focused on the plain-text fault surfacing.
-    client = _ConfiguredSmapiClient(
-        FakeService(),
-        make_account(),
-        FakeDevice(),
-        FakeDevice.household_id,
-        "player-device-id",
-        "controller-id",
-        "UTC",
+    descriptor = FakeService()
+    client = MusicService(
+        descriptor,
+        account=make_account(),
+        device=FakeDevice(),
+        time_zone="UTC",
         allow_credential_refresh=False,
         session=session,
     )
@@ -1480,7 +1438,13 @@ def test_content_http_401_refreshes_by_default(monkeypatch):
     assert len(session.post_calls) == 1
     _url, request = session.post_calls[0]
     envelope = XML.fromstring(request["data"])
-    assert _children(envelope, "refreshAuthToken")
+    assert envelope.findall(".//{*}refreshAuthToken")
+    assert envelope.findtext(".//{*}householdId") == FakeDevice.household_id
+    session.post_responses.append(FakeResponse(content=SMAPI_METADATA))
+    music_browser.get_metadata("library")
+    after = XML.fromstring(session.post_calls[-1][1]["data"])
+    assert after.findtext(".//{*}householdId") == "Sonos_household_abcdef"
+    assert after.findtext(".//{*}token") == "new-token"
 
 
 def test_content_refresh_fault_raises_public_exception(monkeypatch):
@@ -1519,19 +1483,6 @@ def test_credential_refresh_is_enabled_by_default(monkeypatch):
     )
 
     assert music_browser.allow_credential_refresh is True
-    assert music_browser._client.allow_credential_refresh is True
-
-    client = _ConfiguredSmapiClient(
-        FakeService(),
-        make_account(),
-        FakeDevice(),
-        FakeDevice.household_id,
-        "player-device-id",
-        "controller-id",
-        "UTC",
-        session=FakeSession(),
-    )
-    assert client.allow_credential_refresh is True
 
 
 PMAP_XML = b"""\
@@ -1820,7 +1771,7 @@ def test_attach_presentation_sets_item_and_result_layouts(monkeypatch):
         album="Kind of Blue",
         display_type="TitleWithArtist",
     )
-    result = browser.MusicServiceBrowseResult([item], raw={"displayType": "GridView"})
+    result = browser.MusicServiceBrowseResult([item], display_type="GridView")
 
     music_browser.attach_presentation(result)
 
@@ -1852,7 +1803,7 @@ def test_attach_presentation_reports_strings_failure_and_recovers(monkeypatch):
     item = MusicServiceBrowseItem(
         "track:1", "So What", "mediaMetadata", display_type="TitleWithArtist"
     )
-    result = browser.MusicServiceBrowseResult([item], raw={"displayType": "GridView"})
+    result = browser.MusicServiceBrowseResult([item], display_type="GridView")
 
     music_browser.attach_presentation(result)
     assert result == [item]
@@ -1871,7 +1822,7 @@ def test_attach_presentation_without_advertised_strings_is_not_an_error(monkeypa
     music_browser = MusicService(
         "Example", account=make_account(), device=FakeDevice(), session=session
     )
-    result = browser.MusicServiceBrowseResult([], raw={"displayType": "GridView"})
+    result = browser.MusicServiceBrowseResult([], display_type="GridView")
     music_browser.attach_presentation(result)
     assert result.layout["display_mode"] == "GRID"
     assert not result.presentation_error
@@ -1899,7 +1850,10 @@ def test_attach_presentation_uses_root_node_for_modern_root(monkeypatch):
         "Example", account=make_account(), device=FakeDevice(), session=session
     )
     result = browser.MusicServiceBrowseResult(
-        [], requested_id="root", raw={"displayType": "displayRootBrowse", "views": []}
+        [],
+        requested_id="root",
+        transport="content",
+        raw={"displayType": "displayRootBrowse", "views": []},
     )
 
     music_browser.attach_presentation(result)
@@ -2189,8 +2143,8 @@ def test_get_scroll_indices_parses_jump_entries(monkeypatch):
     ]
     _url, request = session.post_calls[0]
     envelope = XML.fromstring(request["data"])
-    assert _children(envelope, "getScrollIndices")
-    assert _children(envelope, "id")[0].text == "albums"
+    assert envelope.findall(".//{*}getScrollIndices")
+    assert envelope.findtext(".//{*}id") == "albums"
 
 
 def test_get_scroll_indices_accepts_browse_item(monkeypatch):
@@ -2231,8 +2185,8 @@ def test_set_played_seconds_sends_progress(monkeypatch):
     assert result is None
     _url, request = session.post_calls[0]
     envelope = XML.fromstring(request["data"])
-    op = _children(envelope, "setPlayedSeconds")[0]
-    fields = {_local_name(node.tag): node.text or "" for node in op}
+    op = envelope.find(".//{*}setPlayedSeconds")
+    fields = {node.tag.rpartition("}")[2]: node.text or "" for node in op}
     assert fields == {"id": "track:1", "seconds": "42"}
 
 
@@ -2246,27 +2200,6 @@ def test_set_played_seconds_requires_integer_seconds(monkeypatch):
 
     with pytest.raises(ValueError, match="invalid literal"):
         music_browser.set_played_seconds("track:1", "not-a-number")
-
-
-def test_manifest_schema_version_is_validated_when_present(monkeypatch):
-    manifest = {
-        "schemaVersion": "2.0",
-        "endpoints": [{"type": "browse", "uri": "https://content.invalid/browse/v1"}],
-    }
-    session = FakeSession(
-        get_responses=[
-            FakeResponse(json_value=manifest),
-            FakeResponse(json_value=manifest),
-        ]
-    )
-    service = FakeService(manifest_uri="https://content.invalid/manifest.json")
-    monkeypatch.setattr(browser, "ServiceDescriptor", lambda *_args, **_kwargs: service)
-    music_browser = MusicService(
-        "Example", account=make_account(), device=FakeDevice(), session=session
-    )
-
-    with pytest.raises(MusicServiceException, match="unsupported"):
-        music_browser.get_manifest()
 
 
 def test_manifest_schema_version_accepts_live_1_0_manifest(monkeypatch):
@@ -2426,8 +2359,8 @@ def test_get_extended_metadata_text_uses_declared_id_and_type(monkeypatch):
     assert text == "Artist biography body"
     _url, request = session.post_calls[0]
     envelope = XML.fromstring(request["data"])
-    op = _children(envelope, "getExtendedMetadataText")[0]
-    fields = {_local_name(node.tag): node.text or "" for node in op}
+    op = envelope.find(".//{*}getExtendedMetadataText")
+    fields = {node.tag.rpartition("}")[2]: node.text or "" for node in op}
     assert fields == {"id": "artist:1", "type": "ARTIST_BIO"}
 
 
@@ -2507,7 +2440,7 @@ def test_get_scroll_indices_distinguishes_empty_and_missing_result(monkeypatch):
         music_browser.get_scroll_indices("albums")
 
 
-def test_get_scroll_indices_respects_explicit_capability(monkeypatch):
+def test_scroll_request_ignores_capability_hint(monkeypatch):
     session = FakeSession()
     service = FakeService()
     monkeypatch.setattr(browser, "ServiceDescriptor", lambda *_args, **_kwargs: service)
@@ -2518,9 +2451,10 @@ def test_get_scroll_indices_respects_explicit_capability(monkeypatch):
         "albums", "Albums", "mediaCollection", can_scroll=False
     )
 
-    with pytest.raises(MusicServiceException, match="does not support scroll"):
-        music_browser.get_scroll_indices(item)
-    assert session.post_calls == []
+    session.post_responses.append(FakeResponse(content=SCROLL_INDICES))
+    music_browser.get_scroll_indices(item)
+    envelope = XML.fromstring(session.post_calls[0][1]["data"])
+    assert envelope.findtext(".//{*}id") == "albums"
 
 
 def test_failed_manifest_does_not_freeze_content_endpoint(monkeypatch):
@@ -2599,8 +2533,8 @@ def test_section_enumeration_uses_smapi_in_both_modes(monkeypatch):
     assert len(session.post_calls) == 2
     for recursive_expected, (_url, request) in zip((False, True), session.post_calls):
         envelope = XML.fromstring(request["data"])
-        assert _children(envelope, "id")[0].text == "library"
-        assert bool(_children(envelope, "recursive")) == recursive_expected
+        assert envelope.findtext(".//{*}id") == "library"
+        assert bool(envelope.findall(".//{*}recursive")) == recursive_expected
 
 
 def test_root_content_presentation_is_isolated_per_request(monkeypatch):
@@ -2698,7 +2632,7 @@ def test_search_uses_presentation_map_variants(monkeypatch):
     assert result[0].item_id == "track:1"
     _url, request = session.post_calls[0]
     envelope = XML.fromstring(request["data"])
-    assert _children(envelope, "id")[0].text == "song"
+    assert envelope.findtext(".//{*}id") == "song"
     assert music_browser.available_search_categories == [
         "artists",
         "tracks",
@@ -2854,7 +2788,7 @@ def test_classic_search_discovery_supplies_categories_and_mapped_ids(monkeypatch
     assert result[0].item_id == "track:1"
     _url, request = session.post_calls[1]
     envelope = XML.fromstring(request["data"])
-    assert _children(envelope, "id")[0].text == "track"
+    assert envelope.findtext(".//{*}id") == "track"
 
 
 def test_presentation_map_search_categories_win_when_both_sources_exist(monkeypatch):
@@ -2903,24 +2837,21 @@ def test_transport_search_preserves_requested_count_and_total(monkeypatch):
     session = FakeSession(post_responses=[FakeResponse(content=response)])
     service = FakeService()
     monkeypatch.setattr(browser, "ServiceDescriptor", lambda *_args, **_kwargs: service)
-    client = _ConfiguredSmapiClient(
-        service,
-        make_account(),
-        FakeDevice(),
-        FakeDevice.household_id,
-        "player-device-id",
-        "controller-id",
-        "UTC",
+    client = MusicService(
+        "Example",
+        account=make_account(),
+        device=FakeDevice(),
+        time_zone="UTC",
         session=session,
     )
 
-    result = client.search("song", "hello", index=950, count=100)
+    result = client.search("tracks", "hello", index=950, count=100)
 
-    assert result["total"] == 1500
+    assert result.total_matches == 1500
     _url, request = session.post_calls[0]
     envelope = XML.fromstring(request["data"])
-    assert _children(envelope, "count")[0].text == "100"
-    assert _children(envelope, "index")[0].text == "950"
+    assert envelope.findtext(".//{*}count") == "100"
+    assert envelope.findtext(".//{*}index") == "950"
 
 
 def test_multi_variant_search_accepts_per_variant_indexes(monkeypatch):
@@ -2957,23 +2888,11 @@ def test_multi_variant_search_accepts_per_variant_indexes(monkeypatch):
     assert [page["index"] for page in result.variant_pages] == [0, 100]
     for expected, (_url, request) in zip([0, 100], session.post_calls):
         envelope = XML.fromstring(request["data"])
-        assert _children(envelope, "index")[0].text == str(expected)
+        assert envelope.findtext(".//{*}index") == str(expected)
 
 
-@pytest.mark.parametrize(
-    "version, accepted",
-    [
-        ("1.0", True),
-        ("1.1", False),
-        ("2.0", False),
-        (None, False),
-        ("1", False),
-        ("x.y", False),
-        ("0.9", True),
-        ("-1.0", False),
-    ],
-)
-def test_manifest_schema_version_boundaries(monkeypatch, version, accepted):
+@pytest.mark.parametrize("version", ["1.0", "1.1", "2.0", None, "x.y"])
+def test_manifest_reads_advertised_fields(monkeypatch, version):
     manifest = {
         "endpoints": [{"type": "browse", "uri": "https://content.invalid/browse/v1"}]
     }
@@ -2991,11 +2910,8 @@ def test_manifest_schema_version_boundaries(monkeypatch, version, accepted):
         "Example", account=make_account(), device=FakeDevice(), session=session
     )
 
-    if accepted:
-        assert music_browser.get_manifest() == manifest
-    else:
-        with pytest.raises(MusicServiceException, match="schemaVersion"):
-            music_browser.get_manifest()
+    assert music_browser.get_manifest() == manifest
+    assert music_browser.root_transport == "content"
 
 
 def test_classic_discovery_does_not_advertise_non_search_containers(monkeypatch):
@@ -3035,7 +2951,7 @@ def test_legacy_search_groups_match_backend_and_keep_variant_ids(monkeypatch):
     result = music_browser.search("tracks", "hello", variant=groups[1]["id"])
     assert result[0].item_id == "track:1"
     envelope = XML.fromstring(session.post_calls[0][1]["data"])
-    assert _children(envelope, "id")[0].text == "librarytrack"
+    assert envelope.findtext(".//{*}id") == "librarytrack"
 
 
 @pytest.mark.parametrize("source_transport", ["smapi", "content", "content-section"])
@@ -3103,8 +3019,8 @@ def test_same_variant_distinct_search_routes_have_independent_indexes(monkeypatc
         ["song", "live_song"], [0, 100], session.post_calls
     ):
         envelope = XML.fromstring(request["data"])
-        assert _children(envelope, "id")[0].text == mapped_id
-        assert _children(envelope, "index")[0].text == str(expected_index)
+        assert envelope.findtext(".//{*}id") == mapped_id
+        assert envelope.findtext(".//{*}index") == str(expected_index)
 
     single = music_browser.search("tracks", "hello", mapped_id="live_song")
     assert [page["mapped_id"] for page in single.variant_pages] == ["live_song"]
@@ -3149,7 +3065,7 @@ def test_search_preserves_provider_returned_index(monkeypatch):
     assert result.variant_pages[0]["index"] == 4
     assert result.index == 4
     envelope = XML.fromstring(session.post_calls[0][1]["data"])
-    assert _children(envelope, "index")[0].text == "5"
+    assert envelope.findtext(".//{*}index") == "5"
 
 
 def _real_legacy_descriptor(**kwargs):
@@ -3264,7 +3180,7 @@ def test_classic_search_discovery_fault_does_not_report_empty_categories(
 
     expected_offsets = ["0"] if fail_first_page else ["0", "3"]
     actual_offsets = [
-        _children(XML.fromstring(request["data"]), "index")[0].text
+        XML.fromstring(request["data"]).findtext(".//{*}index")
         for _, request in session.post_calls
     ]
     assert actual_offsets == expected_offsets
@@ -3467,14 +3383,11 @@ def test_builtin_tunein_and_language(monkeypatch):
     client.get_metadata()
     assert session.post_calls[0][1]["headers"]["Accept-Language"] == "de-DE"
     payload = session.post_calls[0][1]["data"]
-    assert (
-        b'<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">' in payload
-    )
-    assert b'<credentials xmlns="http://www.sonos.com/Services/1.1">' in payload
-    assert (
-        b'<getMetadata xmlns="http://www.sonos.com/Services/1.1"><id>root</id>'
-        in payload
-    )
+    envelope = XML.fromstring(payload)
+    assert envelope.tag == "{http://schemas.xmlsoap.org/soap/envelope/}Envelope"
+    smapi = "{http://www.sonos.com/Services/1.1}"
+    assert envelope.find(".//" + smapi + "credentials") is not None
+    assert envelope.findtext(f".//{smapi}getMetadata/{smapi}id") == "root"
     assert client.artwork_uri("https://img/{width}", 72) == "https://img/72"
     assert not session.get_calls
 
@@ -3492,7 +3405,8 @@ def test_missing_classic_search_root(monkeypatch):
     client = MusicService(
         "Example", account=make_account(), device=FakeDevice(), session=session
     )
-    assert client.available_search_categories == []
+    with pytest.raises(MusicServiceException, match="ItemNotFound"):
+        _ = client.available_search_categories
     with pytest.raises(MusicServiceException, match="ItemNotFound"):
         client.get_metadata("ordinary")
 
@@ -3547,7 +3461,7 @@ def test_semantic_episode_preserves_transport_and_progress():
 
 
 def test_content_resource_duration_and_flags():
-    item = browser._content_item(
+    item = _content_item(
         {
             "id": {"objectId": "x"},
             "content": {
@@ -3639,28 +3553,24 @@ def test_optional_presentation_and_exact_ratio(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "code,status,expected",
+    "code,status",
     [
-        ("Server", 503, 3),
-        ("Client.LoginUnsupported", 200, 1),
-        ("Server", 429, 1),
+        ("Server", 503),
+        ("Client.LoginUnsupported", 200),
+        ("Server", 429),
     ],
 )
-def test_metadata_retry_limit(monkeypatch, code, status, expected):
-    from soco.music_services.smapi import _BrowseSoapFault
-
-    client = object.__new__(_ConfiguredSmapiClient)
-    calls = []
-
-    def fail(*args):
-        calls.append(args)
-        raise _BrowseSoapFault(code, "fault", status)
-
-    monkeypatch.setattr(client, "_request_with_refresh", fail)
+def test_metadata_does_not_retry_faults(monkeypatch, code, status):
+    fault = (
+        f"<Envelope><Body><Fault><faultcode>{code}</faultcode>"
+        "<faultstring>fault</faultstring></Fault></Body></Envelope>"
+    )
+    service = audit_browser(monkeypatch)
+    service.session.post_responses.append(FakeResponse(status, fault.encode()))
     with pytest.raises(MusicServiceException) as error:
-        client.get_metadata()
+        service.get_metadata()
     assert not isinstance(error.value, MusicServiceAuthException)
-    assert len(calls) == expected
+    assert len(service.session.post_calls) == 1
 
 
 def audit_browser(monkeypatch, *replies, **kwargs):
@@ -3731,14 +3641,13 @@ def test_search_skips_exhausted_routes_and_preserves_order(monkeypatch):
     assert second.next_variant_indices == {a["route_key"]: None, b["route_key"]: None}
 
 
-def test_misaligned_search_does_not_offer_a_continuation(monkeypatch):
+def test_search_exposes_provider_offset(monkeypatch):
     xml = SEARCH_RESPONSE.replace(b"<count>", b"<index>100</index><count>").replace(
         b"<total>1", b"<total>903"
     )
     result = audit_browser(monkeypatch, xml).search("tracks", index=81)
     assert result.index == 100
-    assert result.pagination_error == "wrong-page"
-    assert list(result.next_variant_indices.values()) == [None]
+    assert list(result.next_variant_indices.values()) == [101]
 
 
 def test_change_check_respects_disabled_and_partial_updates(monkeypatch):
@@ -3761,14 +3670,6 @@ def test_change_check_respects_disabled_and_partial_updates(monkeypatch):
     assert client.refresh_if_changed()
     assert client._classic_search_cache is None
     assert client.refresh_if_changed()
-
-
-@pytest.mark.parametrize("value", [None, True, "1.+0", "1.0 ", "0._5", "1.0.0"])
-def test_malformed_explicit_schema_version(value):
-    from soco.music_services.content import _validate_manifest_schema
-
-    with pytest.raises(MusicServiceException):
-        _validate_manifest_schema({"schemaVersion": value}, "Example")
 
 
 @pytest.mark.parametrize(
@@ -3882,7 +3783,7 @@ def test_search_item_uses_one_resource_across_player_operations(monkeypatch, moc
     assert len(service.session.post_calls) == 1
 
 
-def test_linked_account_uses_household_token_pair(monkeypatch):
+def test_linked_account_uses_household_token_pair():
     descriptor = FakeService()
     descriptor.device = FakeDevice()
 
@@ -3891,10 +3792,199 @@ def test_linked_account_uses_household_token_pair(monkeypatch):
         return "example-token", "example-key"
 
     descriptor.token_store = SimpleNamespace(load_token_pair=load_token_pair)
-    monkeypatch.setattr(browser, "ServiceDescriptor", lambda *a, **kw: descriptor)
     service = MusicService.from_token_store(
         descriptor, serial_number=3, udn=make_account().udn
     )
+    assert service.descriptor is descriptor
     assert service.account.token == "example-token"
     assert service.account.key == "example-key"
     assert service.account.serial_number == 3
+
+
+@pytest.mark.parametrize(
+    "views, message", [({}, "views must be a list"), ([None], "view at index 0")]
+)
+def test_malformed_home_is_not_an_empty_catalog(monkeypatch, views, message):
+    service = audit_browser(monkeypatch, manifest_uri="https://test.invalid/manifest")
+    service.session.get_responses.extend(
+        [
+            FakeResponse(
+                json_value={
+                    "endpoints": [
+                        {"type": "browse", "uri": "https://test.invalid/home"}
+                    ]
+                }
+            ),
+            FakeResponse(json_value={"views": views}),
+        ]
+    )
+    with pytest.raises(MusicServiceException, match=message):
+        service.get_metadata()
+
+
+def test_namespaced_presentation_map_keeps_search_routes():
+    payload = b"""<root xmlns="urn:provider"><BrowseOptions PageSize="37"/>
+        <PresentationMap type="Search"><SearchCategories>
+        <Category id="tracks" mappedId="songs"/>
+        </SearchCategories></PresentationMap></root>"""
+    presentation = parse_presentation_map(payload)
+    assert presentation.page_size == 37
+    assert presentation.search_variants()["tracks"] == [("default", "songs")]
+
+
+def test_presentation_maps_keep_independent_defaults_and_use_supplied_data():
+    layouts = {"grid": {"display_mode": "GRID"}}
+    first = PresentationMap(display_types=layouts)
+    second = PresentationMap()
+    first.menu_item_overrides.append({"StringId": "Open"})
+    first.quick_skips["episode"] = {"forward_seconds": 15}
+    assert first.display_types is layouts
+    assert not second.display_types
+    assert not second.menu_item_overrides
+    assert not second.quick_skips
+
+
+def test_layout_uses_normalized_fields_without_reinterpreting_the_payload():
+    item = MusicServiceBrowseItem(
+        "t",
+        "Normalized",
+        "mediaMetadata",
+        display_type="grid",
+        artist="Singer",
+        raw={"displayType": "stale", "content": {"track": {"name": "Old title"}}},
+    )
+    layout = PresentationMap(
+        display_types={"grid": {"lines": [{"token": "title"}, {"token": "artist"}]}}
+    )
+    assert [line["value"] for line in layout.layout_for(item)["lines"]] == [
+        "Normalized",
+        "Singer",
+    ]
+    assert layout.layout_for("grid")["lines"] == [
+        {"token": "title"},
+        {"token": "artist"},
+    ]
+    assert item.display_type == "grid"
+
+
+def test_export_does_not_change_cached_labels_or_badges():
+    presentation = parse_presentation_map(PMAP_XML)
+    exported = presentation.to_dict(parse_string_tables(STRINGS_XML))
+    exported["now_playing_ratings"][0]["rating"]["icons"].clear()
+    exported["display_types"]["TitleWithArtist"]["lines"][0]["token"] = "other"
+    exported["quality_badge_flags"]["16bit"]["track_enabled"] = True
+    assert (
+        presentation.now_playing_ratings[0]["rating"]["icons"]["acr"]
+        == "https://img/star-acr.png"
+    )
+    assert presentation.display_types["TitleWithArtist"]["lines"][0] == {
+        "token": "title"
+    }
+    assert presentation.quality_badge_flags["16bit"]["track_enabled"] is None
+
+
+def test_account_repr_and_item_pickle_omit_credential_material():
+    import pickle
+
+    account = make_account()
+    account.password = "fake-password"
+    account.device_cert = "fake-certificate"
+    account.ms_sig = "fake-signature"
+    item = MusicServiceBrowseItem(
+        "t", "Title", "mediaMetadata", browser=SimpleNamespace(account=account)
+    )
+    serialized = pickle.dumps(item)
+    for secret in (
+        account.token,
+        account.key,
+        account.password,
+        account.device_cert,
+        account.ms_sig,
+    ):
+        assert secret not in repr(account)
+        assert secret.encode() not in serialized
+    assert pickle.loads(serialized).title == "Title"
+
+
+def test_device_link_renews_expired_session_and_reuses_it_across_operations():
+    def session_reply(value):
+        payload = (
+            f"<getSessionIdResponse><getSessionIdResult>{value}</getSessionIdResult>"
+            "</getSessionIdResponse>"
+        )
+        return FakeResponse(content=payload.encode())
+
+    fault = b"""<Envelope><Body><Fault>
+        <faultcode>Client.SessionIdInvalid</faultcode><faultstring>expired</faultstring>
+    </Fault></Body></Envelope>"""
+    session = FakeSession(
+        post_responses=[
+            session_reply("old"),
+            FakeResponse(500, fault),
+            session_reply("new"),
+            FakeResponse(content=SMAPI_METADATA),
+            FakeResponse(
+                content=(
+                    b"<getLastUpdateResult><catalog>2</catalog>"
+                    b"</getLastUpdateResult>"
+                )
+            ),
+            FakeResponse(
+                content=(
+                    b"<getMediaURIResult>https://example.org/song"
+                    b"</getMediaURIResult>"
+                )
+            ),
+        ]
+    )
+    account = ConfiguredMusicServiceAccount(204, 3, make_account().udn, username="test")
+    service = MusicService(
+        FakeService(auth_type="DeviceLink"),
+        account=account,
+        device=FakeDevice(),
+        session=session,
+    )
+    assert service.get_metadata("library")
+    assert service.get_last_update() == {"catalog": "2"}
+    assert service.get_media_uri("song") == "https://example.org/song"
+    calls = [XML.fromstring(req["data"]) for _, req in session.post_calls]
+    assert [xml.findtext(".//{*}sessionId") for xml in calls] == [
+        None,
+        "old",
+        None,
+        "new",
+        "new",
+        "new",
+    ]
+
+
+def test_refresh_rejection_is_translated_without_another_retry():
+    fault = b"""<Envelope><Body><Fault>
+        <faultcode>Client.AuthTokenExpired</faultcode><faultstring>expired</faultstring>
+    </Fault></Body></Envelope>"""
+    refreshed = b"""<refreshAuthTokenResult>
+        <authToken>fresh</authToken><privateKey>fresh-key</privateKey>
+    </refreshAuthTokenResult>"""
+    session = FakeSession(
+        post_responses=[
+            FakeResponse(401, fault),
+            FakeResponse(content=refreshed),
+            FakeResponse(401, fault),
+        ]
+    )
+    service = MusicService(
+        FakeService(capabilities="8"),
+        account=make_account(),
+        device=FakeDevice(),
+        session=session,
+    )
+    with pytest.raises(MusicServiceAuthException) as caught:
+        service.get_last_update()
+    assert caught.value.http_status == 401
+    assert service.account.token == "fresh"
+    assert len(session.post_calls) == 3
+    refresh = session.post_calls[1][1]
+    assert "Authorization" not in refresh["headers"]
+    xml = XML.fromstring(refresh["data"])
+    assert xml.findtext(".//{*}householdId") == "Sonos_household_abcdef"
+    assert session.post_calls[2][1]["headers"]["Authorization"] == "Bearer fresh"

@@ -1,10 +1,13 @@
 """Sonos service descriptors and account linking through the token store."""
 
+import requests
+
 from .. import discovery
 from ..exceptions import MusicServiceException, MusicServiceAuthException
 from .token_store import JsonFileTokenStore
-from .smapi import _ConfiguredSmapiClient, device_identity
-from .util import _as_mapping
+from . import smapi
+from .smapi import _BrowseSoapFault
+from .util import _element_value
 from ..xml import XML
 
 
@@ -12,16 +15,16 @@ class ServiceDescriptor:
     """A service advertised by the speaker, independent of the selected account.
 
     Use begin_authentication and complete_authentication on the same instance
-    to link a provider. A configured catalog does not create a second SOAP
-    client or read the local token store.
+    to link a provider. Browsing does not open a linking session or read
+    the local token store.
     """
 
     def __init__(self, service_name, device=None, *, token_store=None):
         self.service_name = service_name
         self.device = device
         self._token_store = token_store
-        self._link_client = None
-        # Look up the data for this service
+        self._link_session = None
+        self._device_id = self._controller_id = None
         data = self.get_data_for_name(service_name, device)
         self.uri = data["Uri"]
         self.secure_uri = data["SecureUri"]
@@ -29,13 +32,9 @@ class ServiceDescriptor:
         self.version = data["Version"]
         self.container_type = data["ContainerType"]
         self.service_id = data["Id"]
-        # Auth_type can be 'Anonymous', 'UserId', 'DeviceLink' and 'AppLink'
         self.auth_type = data["Auth"]
         self.strings_uri = data.get("StringsUri")
         self.presentation_map_uri = data.get("PresentationMapUri")
-        # Certain music services don't have a PresentationMapUri element, but
-        # deliver it instead through a manifest. Get the URI for it to prepare
-        # for parsing.
         self.manifest_uri = data.get("ManifestUri")
         self.service_type = data["ServiceType"]
 
@@ -51,27 +50,30 @@ class ServiceDescriptor:
         return self._token_store
 
     def _link(self, action, **fields):
-        if self._link_client is None:
+        if self._link_session is None:
             self.device = self.device or discovery.any_soco()
             if self.device is None:
                 raise MusicServiceException("No Sonos player available")
-            device_id, controller_id = device_identity(self.device)
-            self._link_client = _ConfiguredSmapiClient(
+            self._device_id, self._controller_id = smapi.device_identity(self.device)
+            self._link_session = requests.Session()
+        try:
+            root = smapi.send(
                 self,
-                None,
-                self.device,
-                self.device.household_id,
-                device_id,
-                controller_id,
-                time_zone=None,
+                action,
+                {"householdId": self.device.household_id, **fields},
+                session=self._link_session,
+                controller_id=self._controller_id,
+                header=[smapi.device_credentials(self._device_id)],
             )
-        return self._link_client.link(action, fields)
+        except _BrowseSoapFault as fault:
+            raise fault.as_music_service_exception() from fault
+        result = _element_value(smapi.result_node(root, action))
+        if not isinstance(result, dict):
+            raise MusicServiceAuthException(f"Invalid {action} result")
+        return result
 
     def __repr__(self):
         return f"<{self.__class__.__name__} '{self.service_name}' at {hex(id(self))}>"
-
-    def __str__(self):
-        return self.__repr__()
 
     @staticmethod
     def _get_music_services_data_xml(soco=None):
@@ -163,12 +165,8 @@ class ServiceDescriptor:
         DIDL metadata, to indicate the relevant music service id.
         """
         if self.auth_type == "DeviceLink":
-            # It used to be that the second part (after the second _) was the username
-            desc = f"SA_RINCON{self.service_type}_X_#Svc{self.service_type}-0-Token"
-        else:
-            # This seems to at least be the case for TuneIn
-            desc = f"SA_RINCON{self.service_type}_"
-        return desc
+            return f"SA_RINCON{self.service_type}_X_#Svc{self.service_type}-0-Token"
+        return f"SA_RINCON{self.service_type}_"
 
     def begin_authentication(self):
         """Start account linking and return the provider registration URL."""
@@ -177,9 +175,7 @@ class ServiceDescriptor:
             result = self._link("getDeviceLinkCode")
         elif self.auth_type == "AppLink":
             result = self._link("getAppLink")
-            result = _as_mapping(
-                _as_mapping(result.get("authorizeAccount")).get("deviceLink")
-            )
+            result = result.get("authorizeAccount", {}).get("deviceLink", {})
         else:
             raise MusicServiceAuthException(f"Cannot link {self.auth_type} accounts")
         if not result.get("regUrl") or not result.get("linkCode"):
@@ -195,7 +191,7 @@ class ServiceDescriptor:
         result = self._link(
             "getDeviceAuthToken",
             linkCode=self.link_code,
-            linkDeviceId=self.link_device_id or self._link_client.device_id,
+            linkDeviceId=self.link_device_id or self._device_id,
         )
         if not result.get("authToken") or not result.get("privateKey"):
             raise MusicServiceAuthException("Incomplete provider token response")
@@ -205,3 +201,6 @@ class ServiceDescriptor:
             (result["authToken"], result["privateKey"]),
         )
         self.link_code = self.link_device_id = None
+        self._link_session.close()
+        self._link_session = None
+        self._device_id = self._controller_id = None

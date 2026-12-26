@@ -193,9 +193,9 @@ def test_tunein():
     assert tunein.service_type == "65031"
 
 
-def test_descriptor_does_not_open_linking_client_during_browse():
+def test_descriptor_does_not_open_linking_session_during_browse():
     descriptor = ServiceDescriptor("Spotify")
-    assert descriptor._link_client is None
+    assert descriptor._link_session is None
     assert descriptor._token_store is None
 
 
@@ -276,3 +276,15 @@ def test_link_failure_never_saves_tokens(monkeypatch, status):
     with pytest.raises(MusicServiceException, match="Denied"):
         provider.begin_authentication()
     store.save_token_pair.assert_not_called()
+
+
+def test_plex_reads_native_service_descriptor(monkeypatch):
+    from soco.plugins.plex import PlexPlugin
+
+    xml = SERVICES_DESCRIPTOR_LIST.replace('Name="Spotify"', 'Name="Plex"')
+    monkeypatch.setattr(
+        ServiceDescriptor, "_get_music_services_data_xml", mock.Mock(return_value=xml)
+    )
+    plugin = PlexPlugin(mock.Mock())
+    assert plugin.service_id == "9"
+    assert plugin.service_type == "2311"

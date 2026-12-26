@@ -173,13 +173,14 @@ def test_single_dict_track_resolves_to_standard_didl(moco):
     item = smapi_item(RESPONSES[2]["searchResult"]["mediaMetadata"], service)
     assert item.title == "Single Result Track"
     assert item.item_id == "track/amazon123"
-    assert isinstance(item.to_didl(), DidlMusicTrack)
-    assert "sample-account" in to_didl_string(item)
+    media = item.to_didl()
+    assert isinstance(media, DidlMusicTrack)
+    assert "sample-account" in to_didl_string(media)
     moco.avTransport.AddURIToQueue.return_value = {"FirstTrackNumberEnqueued": "1"}
-    assert moco.add_to_queue(item) == 1
+    assert moco.add_to_queue(media) == 1
     fields = dict(moco.avTransport.AddURIToQueue.call_args.args[0])
-    assert fields["EnqueuedURI"] == item.to_didl().get_uri()
-    assert fields["EnqueuedURIMetaData"] == to_didl_string(item)
+    assert fields["EnqueuedURI"] == media.get_uri()
+    assert fields["EnqueuedURIMetaData"] == to_didl_string(media)
 
 
 def test_malformed_field_does_not_discard_provider_data():

@@ -109,9 +109,8 @@ async def test_stop_listening_swallows_task_exception(
 
     with caplog.at_level(logging.DEBUG, logger="soco.events_asyncio"):
         listener.stop_listening(address=("127.0.0.1", 1400))
-        # The listener registered its logging callback first. Wait for the
-        # task without retrieving its exception or racing a fixed sleep.
-        await asyncio.wait([listener._stop_grace_task])
+        # Wait long enough for the grace window + the async_stop body.
+        await asyncio.sleep(0.1)
 
     listener.async_stop.assert_awaited_once()
     assert any(
