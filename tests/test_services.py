@@ -472,3 +472,28 @@ def test_handle_upnp_error_with_empty_response(service):
 
 
 # TODO: test iter_actions
+
+
+def test_event_vars(service):
+    """State variables are read from the serviceStateTable of the SCPD."""
+    scpd = (
+        '<scpd xmlns="urn:schemas-upnp-org:service-1-0">'
+        "<serviceStateTable>"
+        '<stateVariable sendEvents="yes">'
+        "<name>LastChange</name><dataType>string</dataType>"
+        "</stateVariable>"
+        '<stateVariable sendEvents="no">'
+        "<name>A_ARG_TYPE_InstanceID</name><dataType>ui4</dataType>"
+        "</stateVariable>"
+        # sendEvents defaults to "yes" in the UPnP Device Architecture
+        "<stateVariable>"
+        "<name>SystemUpdateID</name><dataType>ui4</dataType>"
+        "</stateVariable>"
+        "</serviceStateTable>"
+        "</scpd>"
+    )
+    with mock.patch("requests.get", return_value=mock.Mock(text=scpd)):
+        assert service.event_vars == [
+            ("LastChange", "string"),
+            ("SystemUpdateID", "ui4"),
+        ]
