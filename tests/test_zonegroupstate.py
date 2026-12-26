@@ -72,6 +72,34 @@ def test_get_groups_blocks_while_payload_is_being_processed():
     assert result[0] == zgs.groups
 
 
+def test_bonded_satellite_is_no_longer_coordinator():
+    member = (
+        'UUID="{0}" Location="http://{1}:1400/xml/device_description.xml" '
+        'ZoneName="{0}"'
+    )
+    bar = member.format("RINCON_BAR", "192.168.1.110")
+    rear = member.format("RINCON_REAR", "192.168.1.111")
+    group = '<ZoneGroup Coordinator="{0}" ID="{0}:1">{1}</ZoneGroup>'
+    separate = group.format("RINCON_BAR", f"<ZoneGroupMember {bar}/>") + group.format(
+        "RINCON_REAR", f"<ZoneGroupMember {rear}/>"
+    )
+    bonded = group.format(
+        "RINCON_BAR",
+        f"<ZoneGroupMember {bar}><Satellite {rear}/></ZoneGroupMember>",
+    )
+    zgs = ZoneGroupState()
+    for groups in (separate, bonded):
+        zgs.process_payload(
+            payload=f"<ZoneGroups>{groups}</ZoneGroups>",
+            source="event",
+            source_ip="192.168.1.110",
+        )
+
+    satellite = SoCo("192.168.1.111")
+    assert satellite._is_satellite
+    assert not satellite._is_coordinator
+
+
 def test_poll_discards_result_when_subscription_becomes_active():
     """A poll result fetched before a subscription became active is discarded.
 
