@@ -128,8 +128,8 @@ def test_unsupported_uri(uri):
         plugin.add_share_link_to_queue(uri)
 
 
-def test_add_share_link_to_queue():
-    soco = mock.Mock()
+def test_add_share_link_to_queue(moco):
+    soco = moco
     soco.avTransport.AddURIToQueue.return_value = {"FirstTrackNumberEnqueued": "3"}
     plugin = ShareLinkPlugin(soco)
 
@@ -145,17 +145,17 @@ def test_add_share_link_to_queue():
     assert args["DesiredFirstTrackNumberEnqueued"] == 2
     assert args["EnqueueAsNext"] == 0
     metadata = args["EnqueuedURIMetaData"]
-    assert '<item id="00040000spotify%3aalbum%3a6wiUBliPe76YAVpNEdidpY"' in metadata
+    assert 'id="00040000spotify%3aalbum%3a6wiUBliPe76YAVpNEdidpY"' in metadata
     assert "<dc:title>Title</dc:title>" in metadata
     assert "<upnp:class>object.container.album.musicAlbum</upnp:class>" in metadata
     # Spotify (non-US) service number
     assert "SA_RINCON2311_X_#Svc2311-0-Token" in metadata
 
 
-def test_add_share_link_to_queue_tries_next_service_on_failure():
+def test_add_share_link_to_queue_tries_next_service_on_failure(moco):
     # Spotify links match both SpotifyShare and SpotifyUSShare; if the first
     # one is rejected, the second service number is tried.
-    soco = mock.Mock()
+    soco = moco
     soco.avTransport.AddURIToQueue.side_effect = [
         SoCoException("rejected"),
         {"FirstTrackNumberEnqueued": "1"},
@@ -182,8 +182,8 @@ def test_add_share_link_to_queue_tries_next_service_on_failure():
         "Cafe & Co",
     ],
 )
-def test_add_share_link_to_queue_escapes_dc_title(dc_title):
-    soco = mock.Mock()
+def test_add_share_link_to_queue_escapes_dc_title(dc_title, moco):
+    soco = moco
     soco.avTransport.AddURIToQueue.return_value = {"FirstTrackNumberEnqueued": "1"}
     plugin = ShareLinkPlugin(soco)
 

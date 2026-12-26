@@ -3,23 +3,22 @@ which allows access to the various third party music services which can be used
 with Sonos."""
 
 from .music_service import MusicService
-from .accounts import Account
-from .browser import (
-    ConfiguredMusicServiceAccount,
+from .descriptor import ServiceDescriptor
+from .catalog import PresentationMap, StringTables
+from .credentials import ConfiguredMusicServiceAccount
+from .models import (
     MusicServiceBrowseItem,
     MusicServiceBrowseResult,
-    MusicServiceBrowser,
-    PresentationMap,
-    StringTables,
+    MusicServiceBrowseSection,
 )
 
 __all__ = [
     "MusicService",
-    "Account",
     "ConfiguredMusicServiceAccount",
     "MusicServiceBrowseItem",
     "MusicServiceBrowseResult",
-    "MusicServiceBrowser",
+    "MusicServiceBrowseSection",
+    "ServiceDescriptor",
     "PresentationMap",
     "StringTables",
 ]

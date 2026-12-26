@@ -14,10 +14,10 @@ from soco.data_structures import (
     DidlMusicTrack,
     DidlPlaylistContainer,
     DidlResource,
+    from_didl_string,
     playlist_track_from_queue,
     to_didl_string,
 )
-from soco.data_structures_entry import from_didl_string
 from soco.exceptions import (
     SoCoSlaveException,
     SoCoUPnPException,

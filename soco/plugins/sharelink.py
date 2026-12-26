@@ -1,7 +1,8 @@
 """ShareLink Plugin."""
 
 import re
-from xml.sax.saxutils import escape
+
+from ..data_structures import DidlItem
 
 from ..plugins import SoCoPlugin
 from ..exceptions import SoCoException
@@ -231,10 +232,10 @@ class ShareLinkPlugin(SoCoPlugin):
             uri (str): A URI like "spotify:album:6wiUBliPe76YAVpNEdidpY".
             position (int): The index (1-based) at which the URI should be
                 added. Default is 0 (add URI at the end of the queue).
-            as_next (bool): Whether this URI should be played as the next
-                track in shuffle mode. This only works if "play_mode=SHUFFLE".
+            as_next (bool): Insert after the current queue track and request
+                shuffle priority. Leave position at zero when enabled.
             **kwargs: any keyword arguments. If ``dc_title`` is specified,
-                this will be used as the dc:title of the metadata_template.
+                this will be used as the title of the DIDL item.
                 If not specified, the dc:title will be empty.
 
         Returns:
@@ -250,40 +251,18 @@ class ShareLinkPlugin(SoCoPlugin):
 
                 enqueue_uri = magic[share_type]["prefix"] + encoded_uri
 
-                metadata_template = (
-                    '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements'
-                    '/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata'
-                    '-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-'
-                    'com:metadata-1-0/" xmlns="urn:schemas-upnp-org:m'
-                    'etadata-1-0/DIDL-Lite/"><item id="{item_id}" par'
-                    'entID="-1" restricted="true"><dc:title>{title}</'
-                    "dc:title><upnp:class>{item_class}</upnp:class><d"
-                    'esc id="cdudn" nameSpace="urn:schemas-rinconnetw'
-                    'orks-com:metadata-1-0/">SA_RINCON{sn}_X_#Svc{sn}'
-                    "-0-Token</desc></item></DIDL-Lite>"
+                number = service.service_number()
+                metadata = DidlItem(
+                    "" if dc_title is None else str(dc_title),
+                    "-1",
+                    magic[share_type]["key"] + encoded_uri,
+                    desc=f"SA_RINCON{number}_X_#Svc{number}-0-Token",
                 )
-
-                metadata = metadata_template.format(
-                    item_id=magic[share_type]["key"] + encoded_uri,
-                    title=escape("" if dc_title is None else str(dc_title)),
-                    item_class=magic[share_type]["class"],
-                    sn=service.service_number(),
-                )
-
+                metadata.item_class = magic[share_type]["class"]
                 try:
-                    response = self.soco.avTransport.AddURIToQueue(
-                        [
-                            ("InstanceID", 0),
-                            ("EnqueuedURI", enqueue_uri),
-                            ("EnqueuedURIMetaData", metadata),
-                            ("DesiredFirstTrackNumberEnqueued", position),
-                            ("EnqueueAsNext", int(as_next)),
-                        ],
-                        **kwargs,
+                    return self.soco.add_uri_to_queue(
+                        enqueue_uri, position, as_next, metadata=metadata, **kwargs
                     )
-
-                    qnumber = response["FirstTrackNumberEnqueued"]
-                    return int(qnumber)
                 except SoCoException as err:
                     # Try remaining services on failure but keep the exception
                     # around in case nothing succeeds.

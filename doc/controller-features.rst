@@ -52,27 +52,28 @@ The Android SDK comparison below refers to the separate Python project
 Choosing a playback path
 ------------------------
 
-For a configured ``MusicServiceBrowser``, choose one of these independent
-operations. The first two leave the transport alone.
+Pass items from ``MusicService`` to the group coordinator. These are
+independent examples. The first two insertions leave playback alone.
 
 .. code-block:: python
 
-    first, count = browser.add_to_queue(track)
-    first, count = browser.add_to_queue(album, as_next=True)
-    browser.play_now(track, device=room.group.coordinator)
-    browser.play_now(playlist, replace_queue=True)
-    browser.play_container(album, start_index=2, shuffle=False)
+    player = room.group.coordinator
+    first = player.add_to_queue(track)
+    first = player.add_to_queue(album, as_next=True)
+    player.play_now(track)
+    player.play_now(playlist, replace_queue=True)
+    player.play_now(album, start_index=2, shuffle=False)
+    player.play_uri(station)
 
 Play Next requests the position after the active queue track and sets the
 speaker's shuffle priority flag. With another source selected, insertion is
-at position one. Play Now inserts and starts playback. By contrast,
-``play_container`` appends by default and can start at a specified offset.
-For a browsable show, supply an episode offset. For a station use
-``browser.play(station)``, which sets the source directly.
+at position one. Play Now inserts and starts playback. Pass
+``after_current=False`` to append. For a browsable show, supply the episode
+offset as ``start_index``. Stations use direct playback.
 
 Replacement is a sequence of speaker requests. An insertion can succeed
 even if the later checks fail. On failure, refresh the queue before retrying.
-The browser checks the first position, length and, when supplied by the
+The coordinator checks the first position, length and, when supplied by the
 speaker, the insertion revision. Some speakers omit that revision. A
 concurrent edit that preserves length can then escape detection. Avoid
 simultaneous replacements from multiple controllers.
@@ -119,7 +120,7 @@ Working with provider pages
 ---------------------------
 
 A home section contains a preview. Pass the section to
-:meth:`~soco.music_services.browser.MusicServiceBrowser.get_metadata`
+:meth:`~soco.music_services.music_service.MusicService.get_metadata`
 to enumerate it, even when its reported total equals the preview length.
 Keep the source row for navigation and use matching primary metadata for
 details. An absent play or favorite flag means unknown. A service can
@@ -134,11 +135,11 @@ the caller can keep the accepted pages and display a warning.
 
     offsets = None
     while True:
-        page = browser.search("tracks", "jazz", variant_indices=offsets)
+        page = service.search("tracks", "jazz", variant_indices=offsets)
         if page.pagination_error == "wrong-page":
             print("The provider skipped a page.")
             break
-        for item in page.items:
+        for item in page:
             print(item.title, item.resource_type)
         if page.pagination_error:
             print("The provider stopped before the reported total.")
@@ -154,16 +155,15 @@ complete playlist import, check the reported total and every page offset
 before writing any tracks. Do not assume the requested page size was
 consumed. The provider may filter out records or return additional ones.
 
-Use ``browser.refresh_if_changed()`` when checking an active view for
+Use ``service.refresh_if_changed()`` when checking an active view for
 changes. The first call records the available catalog and favorites
 versions. A later change clears cached configuration and returns true
 so the caller can reload that view. A service can opt out with
 ``autoRefreshEnabled=false``. For an explicit reload, call
-``browser.invalidate_caches()`` and browse again.
+``service.invalidate_caches()`` and browse again.
 See the `Sonos getLastUpdate contract <https://docs.sonos.com/docs/getlastupdate>`_.
 
-The browser accepts manifest versions through 1.0. It also accepts omitted
-versions for legacy compatibility. An explicit malformed or unsupported
-version raises :class:`~soco.exceptions.MusicServiceException`. For SOAP
+The service requires a manifest version when a manifest is advertised.
+A missing, malformed or unsupported version raises :class:`~soco.exceptions.MusicServiceException`. For SOAP
 faults, inspect ``fault_code``, ``http_status`` and ``sonos_error``
 separately. Some services return a SOAP fault with a successful HTTP status.

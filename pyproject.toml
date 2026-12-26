@@ -69,8 +69,7 @@
 target-version = ["py37"]
 
 [tool.setuptools.packages.find]
-    # Discover every subpackage (incl. soco.music_services.browser), so the
-    # built wheel never silently omits a module that soco imports.
+    namespaces = false
     include = ["soco*"]
 
 [tool.setuptools]

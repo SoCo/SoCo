@@ -13,14 +13,13 @@ Why can't I play a URI from music service X with the :meth:`~soco.core.SoCo.play
 A speaker needs a resource it can resolve and the metadata required by
 the service. A link to a service's web page usually identifies a page
 for a human reader. For configured accounts,
-:class:`~soco.music_services.browser.MusicServiceBrowser` builds the player
-URI and DIDL metadata together. Use ``browser.play(item)`` for direct
-playback or ``browser.play_now(item)`` for queue playback. Use the matching
-account when the same service is linked more than once.
+pass a result from :class:`~soco.music_services.music_service.MusicService`
+to ``player.play_uri(station)`` or ``player.play_now(track)`` on the group
+coordinator. The item resolves its URI and DIDL metadata using the selected
+account.
 
 See :doc:`controller-features` for queue insertion, replacement and
-provider limitations. The legacy :mod:`~soco.music_services.music_service`
-API also supports browsing and searching.
+provider limitations.
 
 Why can't I add a URI from music service X to the queue with the :meth:`~soco.core.SoCo.add_uri_to_queue` method?
 -----------------------------------------------------------------------------------------------------------------

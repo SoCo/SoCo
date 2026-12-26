@@ -12,7 +12,6 @@ from functools import wraps
 import urllib.parse
 from xml.sax.saxutils import escape
 from xml.parsers.expat import ExpatError
-import warnings
 import xmltodict
 
 
@@ -22,15 +21,17 @@ from requests.exceptions import ConnectTimeout, ReadTimeout
 
 from . import config
 from .data_structures import (
+    DidlConvertible,
     DidlMusicTrack,
     DidlObject,
     DidlPlaylistContainer,
     DidlResource,
     Queue,
+    as_didl,
+    from_didl_string,
     playlist_track_from_queue,
     to_didl_string,
 )
-from .data_structures_entry import from_didl_string
 from .exceptions import (
     DIDLMetadataError,
     SoCoSlaveException,
@@ -38,6 +39,7 @@ from .exceptions import (
     NotSupportedException,
     SoCoNotVisibleException,
     SoCoException,
+    QueueError,
 )
 from . import update
 from .favorites import Favorites
@@ -56,7 +58,6 @@ from .services import (
 )
 from .utils import (
     camel_to_underscore,
-    deprecated,
     really_utf8,
 )
 from .xml import XML
@@ -228,7 +229,7 @@ def _validate_queue_index(index):
         or isinstance(index, bool)
         or not 0 <= index < 0xFFFFFFFF
     ):
-        raise ValueError("Expected a nonnegative queue index")
+        raise ValueError("Queue index must be a nonnegative integer")
 
 
 def only_on_master(function):
@@ -307,6 +308,7 @@ class SoCo(_SocoSingletonBase):
         get_queue_info
         queue_size
         add_to_queue
+        play_now
         add_uri_to_queue
         add_multiple_to_queue
         remove_from_queue
@@ -378,9 +380,6 @@ class SoCo(_SocoSingletonBase):
         move_in_sonos_playlist
         remove_from_sonos_playlist
         get_sonos_playlist_by_attr
-        get_favorite_radio_shows
-        get_favorite_radio_stations
-        get_sonos_favorites
 
     ..  rubric:: Miscellaneous
     ..  autosummary::
@@ -923,7 +922,7 @@ class SoCo(_SocoSingletonBase):
         argument is provided the ``title`` argument is ignored.
 
         Args:
-            uri (str): URI of the stream to be played.
+            uri (str or item): Stream URI, DIDL object or browsed media item.
             meta (str): The metadata to show in the player, DIDL format.
             title (str): The title to show in the player (if no meta).
             start (bool): If the URI that has been set should start playing.
@@ -978,6 +977,12 @@ class SoCo(_SocoSingletonBase):
            not forced to Radio format.
 
         """
+        if isinstance(uri, (DidlConvertible, DidlObject)):
+            if meta or title or mime_type or force_radio:
+                raise ValueError("An item already supplies its playback metadata")
+            item = as_didl(uri, purpose="direct")
+            uri, meta = item.get_uri(), to_didl_string(item)
+
         if mime_type and force_radio:
             raise ValueError("mime_type cannot be used with force_radio=True")
 
@@ -2800,6 +2805,8 @@ class SoCo(_SocoSingletonBase):
         as_next=False,
         title="",
         mime_type=None,
+        *,
+        metadata=None,
         **kwargs,
     ):
         """Add the URI to the queue.
@@ -2808,12 +2815,13 @@ class SoCo(_SocoSingletonBase):
             uri (str): URI of the media to add.
             position (int): The index (1-based) at which the URI should be
                 added. Default is 0 (add URI at the end of the queue).
-            as_next (bool): Whether this URI should be played as the next
-                track in shuffle mode.
+            as_next (bool): Insert after the current queue track and request
+                shuffle priority. Leave position at zero when enabled.
             title (str): The title to show in the player.
             mime_type (str): The MIME type of the media. If provided, the
                 corresponding HTTP protocol info is included in the DIDL
                 metadata.
+            metadata (DidlObject): Explicit metadata for the supplied URI.
             kwargs: additional arguments such as timeout.
 
         Returns:
@@ -2821,6 +2829,13 @@ class SoCo(_SocoSingletonBase):
             one before passing it to `play_from_queue`, which takes a
             0-based index.
         """
+        if metadata is not None:
+            if title or mime_type:
+                raise ValueError("Provide metadata or title and MIME type separately")
+            first, _, _ = self._enqueue(
+                metadata, position, as_next, as_next, uri=uri, **kwargs
+            )
+            return first
         if mime_type:
             item = _create_uri_didl_item(uri, title, mime_type)
         else:
@@ -2830,35 +2845,122 @@ class SoCo(_SocoSingletonBase):
 
     @only_on_master
     def add_to_queue(self, queueable_item, position=0, as_next=False, **kwargs):
-        """Add a queueable item to the queue.
+        """Append a DIDL object or music-service item and return its first position.
 
-        Args:
-            queueable_item (DidlObject or MusicServiceItem): The item to be
-                added to the queue
-            position (int): The index (1-based) at which the URI should be
-                added. Default is 0 (add URI at the end of the queue).
-            as_next (bool): Whether this URI should be played as the next
-                track in shuffle mode. This only works if ``play_mode=SHUFFLE``.
-
-        Returns:
-            int: The 1-based position of the new item in the queue. Subtract
-            one before passing it to `play_from_queue`, which takes a
-            0-based index.
+        Position is one-based, with zero for append. Set as_next=True to
+        insert after the current track and request shuffle priority. When
+        another source is selected, Play Next inserts at the front.
         """
-        metadata = to_didl_string(queueable_item)
+        first, _, _ = self._enqueue(
+            queueable_item, position, as_next, as_next, **kwargs
+        )
+        return first
+
+    def _next_queue_position(self):
+        """Get the physical insertion position for Play Next or Play Now."""
+        uri = self.get_current_media_info()["uri"]
+        if not isinstance(uri, str):
+            raise QueueError("Player did not report its source")
+        if not uri.startswith("x-rincon-queue:"):
+            return 1
+        track = self.get_current_track_info().get("playlist_position")
+        if not re.fullmatch(r"[0-9]{1,10}", str(track)) or int(track) >= 0xFFFFFFFF:
+            raise QueueError("Player did not report a valid queue position")
+        return int(track) + 1
+
+    def _enqueue(self, item, position, as_next, after_current, *, uri=None, **kwargs):
+        """Resolve once and keep the speaker's position, size and revision."""
+        if (
+            not isinstance(position, int)
+            or isinstance(position, bool)
+            or not 0 <= position <= 0xFFFFFFFF
+        ):
+            raise ValueError("position must be a nonnegative integer")
+        if not isinstance(as_next, bool) or not isinstance(after_current, bool):
+            raise ValueError("as_next and after_current must be booleans")
+        if after_current and position:
+            raise ValueError("Cannot specify both after_current and position")
+        item = as_didl(item, purpose="queue")
+        metadata = to_didl_string(item)
+        if after_current:
+            position = self._next_queue_position()
         response = self.avTransport.AddURIToQueue(
             [
                 ("InstanceID", 0),
-                ("EnqueuedURI", queueable_item.resources[0].uri),
+                ("EnqueuedURI", item.resources[0].uri if uri is None else uri),
                 ("EnqueuedURIMetaData", metadata),
                 ("DesiredFirstTrackNumberEnqueued", position),
                 ("EnqueueAsNext", int(as_next)),
             ],
             **kwargs,
         )
-        qnumber = response["FirstTrackNumberEnqueued"]
-        return int(qnumber)
+        try:
+            first = int(response["FirstTrackNumberEnqueued"])
+            count = response.get("NumTracksAdded")
+            if count is not None:
+                count = int(count)
+            revision = response.get("NewUpdateID")
+            if revision is not None:
+                revision = int(revision)
+        except (KeyError, TypeError, ValueError) as error:
+            raise QueueError("Invalid queue insertion response") from error
+        if first < 1 or (count is not None and count < 1):
+            raise QueueError("Player did not add playable tracks")
+        return first, count, revision
 
+    @only_on_master
+    def play_now(
+        self,
+        item,
+        *,
+        replace_queue=False,
+        after_current=True,
+        shuffle=None,
+        start_index=None,
+    ):
+        """Enqueue an item and play at a zero-based offset within the insertion.
+
+        By default insert after the current track. With after_current=False,
+        append instead. Replacement stages the new tracks before removing the
+        old range. A conflict or out-of-range offset leaves the insertion
+        queued without starting playback. Return the number of tracks added.
+        """
+        if shuffle is not None and not isinstance(shuffle, bool):
+            raise ValueError("shuffle must be a boolean")
+        if not isinstance(replace_queue, bool) or not isinstance(after_current, bool):
+            raise ValueError("replace_queue and after_current must be booleans")
+        if start_index is not None:
+            _validate_queue_index(start_index)
+        item = as_didl(item, purpose="play", start_index=start_index, shuffle=shuffle)
+        if start_index is None:
+            start_index = 0
+        old_count = self.queue_size if replace_queue else 0
+        if old_count is None:
+            raise QueueError("Player did not report the queue size")
+        first, count, revision = self._enqueue(
+            item, 0, False, after_current and not replace_queue
+        )
+        if count is None:
+            raise QueueError("Invalid queue insertion response")
+        if start_index >= count:
+            raise QueueError("Starting position is outside the expanded collection")
+        if replace_queue:
+            queue = self.get_queue(max_items=1)
+            if (
+                first != old_count + 1
+                or queue.total_matches != old_count + count
+                or (revision is not None and revision != queue.update_id)
+            ):
+                raise QueueError("Queue changed during collection expansion")
+            if old_count:
+                self.remove_range_from_queue(0, old_count, update_id=queue.update_id)
+            first = 1
+        if shuffle is not None:
+            self.shuffle = shuffle
+        self.play_from_queue(first - 1 + start_index)
+        return count
+
+    @only_on_master
     def add_multiple_to_queue(self, items, container=None, **kwargs):
         """Add a sequence of items to the queue.
 
@@ -2868,6 +2970,7 @@ class SoCo(_SocoSingletonBase):
                 includes the items.
         """
         if container is not None:
+            container = as_didl(container, purpose="queue")
             container_uri = container.resources[0].uri
             container_metadata = to_didl_string(container)
         else:
@@ -2875,7 +2978,7 @@ class SoCo(_SocoSingletonBase):
             container_metadata = ""  # pylint: disable=redefined-variable-type
 
         chunk_size = 16  # With each request, we can only add 16 items
-        item_list = list(items)  # List for slicing
+        item_list = [as_didl(item, purpose="queue") for item in items]
         for index in range(0, len(item_list), chunk_size):
             chunk = item_list[index : index + chunk_size]
             uris = " ".join([item.resources[0].uri for item in chunk])
@@ -3037,117 +3140,6 @@ class SoCo(_SocoSingletonBase):
         insert_before = new_pos + 1 if new_pos > start else new_pos
         self._reorder_queue(start, 1, insert_before, queue_length, update_id)
 
-    @deprecated("0.13", "soco.music_library.get_favorite_radio_shows", "0.15", True)
-    def get_favorite_radio_shows(self, start=0, max_items=100):
-        """Get favorite radio shows from Sonos' Radio app.
-
-        Returns:
-            dict: A dictionary containing the total number of favorites, the
-            number of favorites returned, and the actual list of favorite radio
-            shows, represented as a dictionary with ``'title'`` and ``'uri'``
-            keys.
-
-        Depending on what you're building, you'll want to check to see if the
-        total number of favorites is greater than the amount you
-        requested (``max_items``), if it is, use ``start`` to page through and
-        get the entire list of favorites.
-        """
-        message = (
-            "The output type of this method will probably change in "
-            "the future to use SoCo data structures"
-        )
-        warnings.warn(message, stacklevel=2)
-        return self.__get_favorites(RADIO_SHOWS, start, max_items)
-
-    @deprecated("0.13", "soco.music_library.get_favorite_radio_stations", "0.15", True)
-    def get_favorite_radio_stations(self, start=0, max_items=100):
-        """Get favorite radio stations from Sonos' Radio app.
-
-        See :meth:`get_favorite_radio_shows` for return type and remarks.
-        """
-        message = (
-            "The output type of this method will probably change in "
-            "the future to use SoCo data structures"
-        )
-        warnings.warn(message, stacklevel=2)
-        return self.__get_favorites(RADIO_STATIONS, start, max_items)
-
-    @deprecated("0.13", "soco.music_library.get_sonos_favorites", "0.15", True)
-    def get_sonos_favorites(self, start=0, max_items=100):
-        """Get Sonos favorites.
-
-        See :meth:`get_favorite_radio_shows` for return type and remarks.
-        """
-        message = (
-            "The output type of this method will probably change in "
-            "the future to use SoCo data structures"
-        )
-        warnings.warn(message, stacklevel=2)
-        return self.__get_favorites(SONOS_FAVORITES, start, max_items)
-
-    def __get_favorites(self, favorite_type, start=0, max_items=100):
-        """Helper method for `get_favorite_radio_*` methods.
-
-        Args:
-            favorite_type (str): Specify either `RADIO_STATIONS` or
-                `RADIO_SHOWS`. Any other value returns Sonos favorites.
-            start (int): Which number to start the retrieval from. Used for
-                paging.
-            max_items (int): The total number of results to return.
-
-        """
-        if favorite_type not in (RADIO_SHOWS, RADIO_STATIONS):
-            favorite_type = SONOS_FAVORITES
-
-        response = self.contentDirectory.Browse(
-            [
-                (
-                    "ObjectID",
-                    (
-                        "FV:2"
-                        if favorite_type is SONOS_FAVORITES
-                        else f"R:0/{favorite_type}"
-                    ),
-                ),
-                ("BrowseFlag", "BrowseDirectChildren"),
-                ("Filter", "*"),
-                ("StartingIndex", start),
-                ("RequestedCount", max_items),
-                ("SortCriteria", ""),
-            ]
-        )
-        result = {}
-        favorites = []
-        results_xml = response["Result"]
-
-        if results_xml != "":
-            # Favorites are returned in DIDL-Lite format
-            metadata = XML.fromstring(really_utf8(results_xml))
-
-            for item in metadata.findall(
-                "{urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/}container"
-                if favorite_type == RADIO_SHOWS
-                else "{urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/}item"
-            ):
-                favorite = {}
-                favorite["title"] = item.findtext(
-                    "{http://purl.org/dc/elements/1.1/}title"
-                )
-                favorite["uri"] = item.findtext(
-                    "{urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/}res"
-                )
-                if favorite_type == SONOS_FAVORITES:
-                    favorite["meta"] = item.findtext(
-                        "{urn:schemas-rinconnetworks-com:metadata-1-0/}resMD"
-                    )
-                favorites.append(favorite)
-
-        result["total"] = response["TotalMatches"]
-        result["returned"] = len(favorites)
-        result["favorites"] = favorites
-
-        return result
-
     def create_sonos_playlist(self, title):
         """Create a new empty Sonos playlist.
 
@@ -3225,6 +3217,7 @@ class SoCo(_SocoSingletonBase):
             sonos_playlist (DidlPlaylistContainer): the Sonos' playlist to
                 which the item should be added
         """
+        queueable_item = as_didl(queueable_item, purpose="queue")
         # Get the update_id for the playlist
         response, _ = self.music_library._music_lib_search(sonos_playlist.item_id, 0, 1)
         update_id = response["UpdateID"]
@@ -3708,10 +3701,6 @@ def soco_reset():
 
 
 # definition section
-
-RADIO_STATIONS = 0
-RADIO_SHOWS = 1
-SONOS_FAVORITES = 2
 
 NS = {
     "dc": "{http://purl.org/dc/elements/1.1/}",

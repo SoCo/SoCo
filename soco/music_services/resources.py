@@ -6,15 +6,17 @@ playback flags and type code, while the MIME type selects a scheme and file
 extension. The DIDL metadata carries the account's service descriptor
 (``cdudn``) so the player knows which account's credentials to use.
 
-These builders back :meth:`MusicServiceBrowser.play` and are also usable on
-their own together with :meth:`SoCo.play_uri` /
-:meth:`SoCo.add_uri_to_queue`.
+This module maps provider identifiers and policy to standard SoCo DIDL
+objects. It performs no speaker operations.
 """
 
-from xml.sax.saxutils import escape, quoteattr
-
-from ...exceptions import MusicServiceAuthException, MusicServiceException
-from .models import MusicServiceBrowseItem, _legacy_item
+from ..data_structures import (
+    DidlContainer,
+    DidlMusicArtist,
+    DidlResource,
+    didl_class_to_soco_class,
+)
+from ..exceptions import MusicServiceAuthException, MusicServiceException
 from .util import _explicit_bool
 
 # MIME type -> file extension for ``x-sonos-http:`` track URIs.
@@ -119,7 +121,7 @@ def normalize_item_type(item_type):
 def _amazon_hls_track(browser, item_type, mime):
     """Match Amazon tracks returned by the player's SOAP queue expansion."""
     return (
-        int(browser.service_id) == 201
+        int(browser.descriptor.service_id) == 201
         and item_type == "track"
         and mime.lower() in _HLS_MIME_TYPES
     )
@@ -133,7 +135,7 @@ def _prefix_for(browser, item_type, mime=""):
         return "10030028"
     if item_type == "track":
         return _TRACK_PREFIX_OVERRIDES.get(
-            int(browser.service_id), _ITEM_ID_PREFIXES["track"]
+            int(browser.descriptor.service_id), _ITEM_ID_PREFIXES["track"]
         )
     return _ITEM_ID_PREFIXES[item_type]
 
@@ -147,9 +149,9 @@ def resolve_item(browser, item, *, for_playback=False):
     """Resolve the fields needed to build a playback URI and DIDL.
 
     Args:
-        browser (MusicServiceBrowser): The service/account to play through.
-        item (MusicServiceBrowseItem or str):
-            A browsed item or raw item id.
+        browser (MusicService): The service/account to play through.
+        item (MusicServiceBrowseItem):
+            An item returned by a browse, search or metadata read.
         for_playback (bool): Reject explicit play denials. Other consumers
             such as favorites can still resolve the resource.
 
@@ -158,18 +160,12 @@ def resolve_item(browser, item, *, for_playback=False):
         normalized base type and ``mime`` is lowercased (both may be empty
         when the provider does not advertise them).
     """
-    if isinstance(item, MusicServiceBrowseItem):
-        if for_playback and item.can_play is False:
-            raise MusicServiceException("Provider item is not playable")
-        item_id = item.item_id
-        title = item.title
-        item_type = normalize_item_type(item.item_type)
-        mime = str(item.mime_type or (item.raw or {}).get("mimeType", "") or "").lower()
-    else:
-        item_id = str(item)
-        title = ""
-        item_type = ""
-        mime = ""
+    if for_playback and item.can_play is False:
+        raise MusicServiceException("Provider item is not playable")
+    item_id = item.item_id
+    title = item.title
+    item_type = normalize_item_type(item.item_type)
+    mime = (item.mime_type or "").lower()
 
     # Compound browse types (eg ``trackList.program``) and missing MIME
     # information need the provider's authoritative ``getMediaMetadata``.
@@ -188,16 +184,13 @@ def resolve_item(browser, item, *, for_playback=False):
                 raise
             metadata = None
         if metadata:
-            resolved = _legacy_item(metadata)
-            if resolved.item_id and resolved.item_id != item_id:
-                raise MusicServiceException("Provider returned different item metadata")
-            if for_playback and resolved.can_play is False:
+            if for_playback and metadata.can_play is False:
                 raise MusicServiceException("Provider item is not playable")
-            metadata_type = normalize_item_type(resolved.item_type)
+            metadata_type = normalize_item_type(metadata.item_type)
             if item_type not in _ITEM_CLASSES:
                 item_type = metadata_type or item_type
-            mime = str(metadata.get("mimeType") or mime or "").lower()
-            title = title or str(metadata.get("title") or "")
+            mime = (metadata.mime_type or mime).lower()
+            title = title or metadata.title
 
     return item_id, item_type, mime, title
 
@@ -213,7 +206,7 @@ def build_uri(browser, item_id, item_type, mime=""):
     """Return the player URI for one playable item.
 
     Args:
-        browser (MusicServiceBrowser): The service/account to play through.
+        browser (MusicService): The service/account to play through.
         item_id (str): The provider item id (eg ``song:1844932150``).
         item_type (str): The normalized item type (``track``, ``stream``,
             ``program``, ``show``, ``episode`` or ``audiobook``).
@@ -230,12 +223,12 @@ def build_uri(browser, item_id, item_type, mime=""):
     item_type = normalize_item_type(item_type)
     if item_type not in _ITEM_CLASSES:
         raise MusicServiceException(
-            f"{browser.service_name} items of type "
+            f"{browser.descriptor.service_name} items of type "
             f"{item_type or 'unknown'!r} cannot be played directly; browse "
             "into the item to find a playable track or stream"
         )
 
-    service_id = int(browser.service_id)
+    service_id = int(browser.descriptor.service_id)
     serial = browser.account.serial_number
     prefix = _prefix_for(browser, item_type, mime or "")
     flags = _flags_from_prefix(prefix)
@@ -275,8 +268,8 @@ def build_uri(browser, item_id, item_type, mime=""):
     extension = _MIME_TO_EXT.get(mime)
     if extension is None:
         raise MusicServiceException(
-            f"Unsupported MIME type {mime!r} for {browser.service_name} item "
-            f"{item_id!r}"
+            f"Unsupported MIME type {mime!r} for "
+            f"{browser.descriptor.service_name} item {item_id!r}"
         )
     return _uri(
         "x-sonos-http:",
@@ -304,15 +297,8 @@ def _protocol_info(item_type, mime):
     return _MIME_TO_PROTOCOL_INFO.get(mime, "")
 
 
-def build_metadata(browser, item_id, title, item_type, mime="", uri=""):
-    """Return the DIDL metadata for a playable item.
-
-    The ``<desc>`` element carries the account's service descriptor (cdudn);
-    the player uses it to pick the account whose credentials dereference the
-    stream. The stream URI is sent separately by :meth:`SoCo.play_uri`; when
-    a URI is supplied, it is also included as a DIDL resource with the
-    matching protocolInfo.
-    """
+def media_didl(browser, item_id, title, item_type, mime="", uri=""):
+    """Build the provider's concrete track, broadcast or other DIDL item."""
     item_type = normalize_item_type(item_type)
     prefix = _prefix_for(browser, item_type, mime or "")
     klass = _ITEM_CLASSES[item_type]
@@ -320,33 +306,34 @@ def build_metadata(browser, item_id, title, item_type, mime="", uri=""):
     if uri.startswith("x-sonos-http:") or amazon_hls:
         item_id = escape_id(item_id)
     full_id = prefix + item_id
-    desc = browser.account.udn or browser.music_service.desc
+    desc = browser.account.udn or browser.descriptor.desc
     protocol_info = (
         "sonos.com-http:*:application/x-mpegURL:*"
         if amazon_hls
         else _protocol_info(item_type, mime)
     )
-    res = ""
-    if uri and protocol_info:
-        res = f'<res protocolInfo="{protocol_info}">' f"{escape(uri)}</res>"
-    return _didl_metadata(full_id, "1004006c" + item_id, title, klass, desc, res)
+    cls = didl_class_to_soco_class(klass)
+    resources = [DidlResource(uri, protocol_info)] if uri else []
+    return cls(title, "1004006c" + item_id, full_id, desc=desc, resources=resources)
 
 
-def _didl_metadata(item_id, parent_id, title, klass, desc, properties=""):
-    return (
-        '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
-        'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
-        'xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" '
-        'xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
-        f"<item id={quoteattr(item_id)} parentID={quoteattr(parent_id)} "
-        'restricted="true">'
-        f"<dc:title>{escape(title)}</dc:title>"
-        f"<upnp:class>{escape(klass)}</upnp:class>"
-        f"{properties}"
-        '<desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:'
-        f'metadata-1-0/">{escape(desc)}</desc>'
-        "</item></DIDL-Lite>"
-    )
+class ServiceContainer(DidlContainer):
+    """Sonos expands a service container using its separately supplied URI."""
+
+    tag = "item"
+    _translation = {
+        "album": ("upnp", "album"),
+        "creator": ("dc", "creator"),
+        "album_art_uri": ("upnp", "albumArtURI"),
+        "album_artist": ("r", "albumArtist"),
+        "description": ("r", "description"),
+    }
+
+    def to_element(self, include_namespaces=False):
+        element = super().to_element(include_namespaces)
+        for resource in element.findall("res"):
+            element.remove(resource)
+        return element
 
 
 # Native extended object types for ordinary music-service containers.
@@ -367,8 +354,8 @@ def is_contextual_show(item):
     )
 
 
-def build_container_playback(browser, item):
-    """Return the URI and DIDL for player-side expansion of a playable collection.
+def container_didl(browser, item):
+    """Build a DIDL object for player-side expansion of a playable collection.
 
     Album and playlist expansion is distinct from single-item AVTransport
     playback. A browsable show with a false play policy can also be expanded
@@ -410,25 +397,82 @@ def build_container_playback(browser, item):
         "x-rincon-cpcontainer:",
         full_id,
         "",
-        browser.service_id,
+        browser.descriptor.service_id,
         flags,
         browser.account.serial_number,
     )
     if item.display_type:
         klass += ".#" + item.display_type
-    properties = "".join(
-        f"<{tag}>{escape(value)}</{tag}>"
-        for tag, value in (
-            ("upnp:album", item.album),
-            ("dc:creator", item.artist),
-            ("upnp:albumArtURI", item.album_art_uri),
-            ("r:albumArtist", item.album_artist),
-            ("r:description", item.summary),
-        )
-        if value
+    result = ServiceContainer(
+        item.title,
+        "",
+        full_id,
+        desc=browser.account.udn or browser.descriptor.desc,
+        resources=[DidlResource(uri, "x-rincon-cpcontainer:*:*:*")],
+        album=item.album or None,
+        creator=item.artist or None,
+        album_art_uri=item.album_art_uri or None,
+        album_artist=item.album_artist or None,
+        description=item.summary or None,
     )
-    # The native container enqueue contract carries the URI separately, without
-    # a <res> element; the player expands and builds the individual resources.
-    desc = browser.account.udn or browser.music_service.desc
-    metadata = _didl_metadata(full_id, "", item.title, klass, desc, properties)
-    return uri, metadata
+    result.item_class = klass
+    return result
+
+
+def resolve_didl(browser, item, purpose, start_index, shuffle):
+    """Apply account and provider policy before materializing a resource."""
+    if browser.descriptor.auth_type == "Anonymous" and not browser.account.udn:
+        raise MusicServiceException(
+            f"{browser.descriptor.service_name} is not added to this household"
+        )
+    if not item.item_id:
+        raise MusicServiceException("Missing provider item ID")
+    favorite = purpose == "favorite"
+    if favorite and item.can_add_to_favorites is False:
+        raise MusicServiceException("Provider does not allow favorites")
+    if favorite and item.item_type == "artist":
+        return DidlMusicArtist(
+            item.title,
+            "",
+            "10052064" + escape_id(item.item_id),
+            desc=browser.account.udn or browser.descriptor.desc,
+            album_art_uri=item.album_art_uri or None,
+        )
+    queued = purpose in ("queue", "play")
+    if item.item_type in ("album", "playlist") or (queued and item.item_type == "show"):
+        if purpose == "direct":
+            raise MusicServiceException("Use the queue for a collection")
+        if item.item_type == "show" and purpose == "play" and start_index is None:
+            raise MusicServiceException("Select an episode position within the show")
+        if shuffle and item.can_shuffle is False:
+            raise MusicServiceException("Provider does not allow shuffle")
+        if item.can_play is None:
+            primary = browser.get_extended_metadata(item)["primary"]
+            if (
+                not primary
+                or primary.item_id != item.item_id
+                or primary.item_type != item.item_type
+            ):
+                raise MusicServiceException(
+                    "Provider returned different container metadata"
+                )
+            item = primary
+        if shuffle and item.can_shuffle is False:
+            raise MusicServiceException("Provider does not allow shuffle")
+        if item.item_type == "show" and not is_contextual_show(item):
+            raise MusicServiceException(
+                "Provider show is not a browsable episode collection"
+            )
+        if item.item_type != "show" and item.can_play is not True:
+            raise MusicServiceException("Provider container is not explicitly playable")
+        return container_didl(browser, item)
+    item_id, kind, mime, title = resolve_item(
+        browser, item, for_playback=queued or purpose == "direct"
+    )
+    if queued and kind not in ("track", "episode"):
+        raise MusicServiceException("Select a track or episode for the queue")
+    uri = build_uri(browser, item_id, kind, mime)
+    result = media_didl(browser, item_id, title, kind, mime, uri)
+    if item.album_art_uri:
+        result.album_art_uri = item.album_art_uri
+    return result

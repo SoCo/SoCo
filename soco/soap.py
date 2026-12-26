@@ -31,7 +31,6 @@ import requests
 
 from . import config
 from .exceptions import SoCoException
-from .utils import prettify
 from .xml import XML
 
 _LOG = logging.getLogger(__name__)
@@ -107,6 +106,7 @@ class SoapMessage:
         soap_action=None,
         soap_header=None,
         namespace=None,
+        encoding_style=True,
         **request_args,
     ):
         """
@@ -126,6 +126,7 @@ class SoapMessage:
                 used for the SOAP Header. Default `None`.
             namespace (str): The namespace URI to use for the method and
                 parameters. `None`, by default.
+            encoding_style (bool): Include the SOAP RPC encoding attribute.
             **request_args: Other keyword parameters will be passed to the
                 Requests request which is used to handle the http
                 communication. For example, a timeout value can be set.
@@ -137,6 +138,7 @@ class SoapMessage:
         self.soap_action = soap_action
         self.soap_header = soap_header
         self.namespace = namespace
+        self.encoding_style = encoding_style
         self.request_args = request_args
 
     # pylint:disable=no-self-use
@@ -236,7 +238,7 @@ class SoapMessage:
         soap_env_template = (
             '<?xml version="1.0"?>'
             '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"'
-            ' s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">'
+            "{encoding}>"
             "{soap_header}"
             "<s:Body>"
             "{soap_body}"
@@ -244,7 +246,13 @@ class SoapMessage:
             "</s:Envelope>"
         )  # noqa PEP8
         return soap_env_template.format(
-            soap_header=prepared_soap_header, soap_body=prepared_soap_body
+            encoding=(
+                ' s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"'
+                if self.encoding_style
+                else ""
+            ),
+            soap_header=prepared_soap_header,
+            soap_body=prepared_soap_body,
         )
 
     def prepare(self):
@@ -255,6 +263,16 @@ class SoapMessage:
         soap_body = self.prepare_soap_body(self.method, self.parameters, self.namespace)
         data = self.prepare_soap_envelope(soap_header, soap_body)
         return (headers, data)
+
+    def send(self, session=requests):
+        """Send once and return the HTTP response for protocol-specific parsing."""
+        headers, data = self.prepare()
+        options = self.request_args.copy()
+        options.setdefault("timeout", config.REQUEST_TIMEOUT)
+        _LOG.debug("Calling SOAP method %s", self.method)
+        return session.post(
+            self.endpoint, headers=headers, data=data.encode("utf-8"), **options
+        )
 
     def call(self):
         """Call the SOAP method on the server.
@@ -270,56 +288,18 @@ class SoapMessage:
 
         """
 
-        headers, data = self.prepare()
-        # Here could potentially go an Accept-Language header. See e.g. here for a
-        # description of how to do that for a music service:
-        # https://developer.sonos.com/build/content-service-get-started/
-        # soap-requests-and-responses/
-
-        # Check log level before logging XML, since prettifying it is
-        # expensive
-        if _LOG.isEnabledFor(logging.DEBUG):
-            _LOG.debug("Sending %s, %s", headers, prettify(data))
-
-        timeout = self.request_args.pop("timeout", config.REQUEST_TIMEOUT)
-
-        response = requests.post(
-            self.endpoint,
-            headers=headers,
-            data=data.encode("utf-8"),
-            timeout=timeout,
-            **self.request_args,
-        )
-        _LOG.debug("Received %s, %s", response.headers, response.text)
+        response = self.send()
         status = response.status_code
-        if status == 200:
-            # The response is good. Extract the Body
-            tree = XML.fromstring(response.content)
-            # Check for faults in the content
-            fault = tree.find(".//{http://schemas.xmlsoap.org/soap/envelope/}Fault")
-            if fault:
-                faultcode = fault.findtext("faultcode")
-                faultstring = fault.findtext("faultstring")
-                faultdetail = fault.find("detail")
-                raise SoapFault(faultcode, faultstring, faultdetail)
-            # Get the first child of the <Body> tag. NB There should only be
-            # one if the RPC standard is followed.
-            body = tree.find("{http://schemas.xmlsoap.org/soap/envelope/}Body")[0]
-            return body
-        elif status == 500:
-            # We probably have a SOAP Fault
+        if status in (200, 500):
             tree = XML.fromstring(response.content)
             fault = tree.find(".//{http://schemas.xmlsoap.org/soap/envelope/}Fault")
-            if fault is None:
-                # Not a SOAP fault. Must be something else.
-                response.raise_for_status()
-            faultcode = fault.findtext("faultcode")
-            faultstring = fault.findtext("faultstring")
-            faultdetail = fault.find("detail")
-            raise SoapFault(faultcode, faultstring, faultdetail)
-        else:
-            # Something else has gone wrong. Probably a network error. Let
-            # Requests handle it
-            response.raise_for_status()
-
+            if fault is not None:
+                raise SoapFault(
+                    fault.findtext("faultcode"),
+                    fault.findtext("faultstring"),
+                    fault.find("detail"),
+                )
+            if status == 200:
+                return tree.find("{http://schemas.xmlsoap.org/soap/envelope/}Body")[0]
+        response.raise_for_status()
         return None

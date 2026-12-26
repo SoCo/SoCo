@@ -1,1140 +1,914 @@
-# pylint: disable=fixme
+"""Account-scoped service discovery, browsing and search.
 
-"""Sonos Music Services interface.
-
-This module provides the MusicService class and related functionality.
-
-Known problems:
-
-1. Not all music services follow the pattern layout for the
-   authentication information completely. This means that it might be
-   necessary to tweak the code for individual services. This is an
-   unfortunate result of Sonos not enforcing data hygiene of its
-   services. The implication for SoCo is that getting all services
-   to work will require more effort and the kind of broader testing we
-   will only get by putting the code out there. Hence, if you are an
-   early adopter of the music service code (added in version 0.26)
-   consider yourselves guinea pigs.
-2. There currently is no way to reset an authentication, at least when
-   authentication has been performed for TIDAL (which uses device link
-   authentication), after it has been done once for a particular
-   household ID, it fails on subsequent attempts. What this might mean
-   is that if you lose the authentication tokens for such a service,
-   it may not be possible to generate new ones. Obviously, some method
-   must exist to reset this, but it is not presently implemented.
-
+Browse results retain the account needed to build DIDL on demand.
+Pass items directly to the coordinator's play_uri, add_to_queue or
+play_now methods. Only the player sends transport commands.
 """
 
-import logging
-from urllib.parse import quote as quote_url
 import json
+import logging
+import re
+from collections.abc import Mapping
+
 import requests
-from xmltodict import parse
 
 from .. import discovery
-from ..exceptions import MusicServiceException, MusicServiceAuthException
-from .data_structures import parse_response, MusicServiceItem
-from .token_store import JsonFileTokenStore
-from ..soap import SoapFault, SoapMessage
-from ..xml import XML
+from ..exceptions import (
+    MusicServiceAuthException,
+    MusicServiceDisabledException,
+    MusicServiceException,
+)
+from .descriptor import ServiceDescriptor
+from .catalog import (
+    search_routes,
+    select_routes,
+    _fetch_presentation_map,
+    _fetch_string_tables,
+    _resolve_presentation_map_uri,
+    _resolve_strings_uri,
+    PresentationMap,
+)
+from .content import (
+    _content_endpoint,
+    _content_headers,
+    _content_item,
+    _service_manifest,
+)
+from .credentials import (
+    _account_content_device_id,
+    _local_time_zone,
+    ConfiguredMusicServiceAccount,
+)
+from .models import (
+    smapi_item,
+    MusicServiceBrowseItem,
+    MusicServiceBrowseResult,
+    MusicServiceBrowseSection,
+)
+from .smapi import _BrowseSoapFault, _ConfiguredSmapiClient, device_identity
+from .util import _artwork_uri, _as_list, _as_mapping, _as_string, _explicit_bool
 
-log = logging.getLogger(__name__)  # pylint: disable=C0103
+_LOG = logging.getLogger(__name__)
+TUNEIN_SERVICE_TYPE = "65031"
 
 
-# pylint: disable=protected-access
-class MusicServiceSoapClient:
-    """A SOAP client for accessing Music Services.
+def is_disabled_service(uri, secure_uri):
+    """Infer retirement only from the exact Reaper URI pair in a local descriptor.
 
-    This class handles all the necessary authentication for accessing
-    third party music services. You are unlikely to need to use it
-    yourself.
+    This is not the Sonos cloud ServiceConfiguration.disabled field. A missing
+    or different endpoint and a provider failure are not retirement evidence.
     """
+    endpoint = r"(?i:https://reaper\.ws\.sonos\.com(?::443)?)/smapi"
+    return all(
+        isinstance(url, str) and re.fullmatch(endpoint, url)
+        for url in (uri, secure_uri)
+    )
 
-    def __init__(self, endpoint, timeout, music_service, token_store, device=None):
-        """
-        Args:
-            endpoint (str): The SOAP endpoint. A url.
-            timeout (int): Timeout the connection after this number of
-                seconds
-            music_service (`MusicService`): The MusicService object to which
-                this client belongs.
-            token_store (`TokenStoreBase`): A token store instance. The token store is
-                an instance of a subclass of `TokenStoreBase`
-            device (SoCo): (Optional) If provided this device will be used for the
-                communication; if not, the device returned by `discovery.any_soco` will
-                be used
-        """
 
-        self.endpoint = endpoint
-        self.timeout = timeout
-        self.music_service = music_service
-        self.token_store = token_store
-        self.namespace = "http://www.sonos.com/Services/1.1"
+def _load_accounts(provider, device=None, timeout=8):
+    """Load account records from a credential provider hook."""
+    if provider is None:
+        return []
+    if hasattr(provider, "get_accounts"):
+        accounts = provider.get_accounts(device=device, timeout=timeout)
+    else:
+        accounts = provider(device=device, timeout=timeout)
+    return list(accounts or [])
 
-        self._cached_soap_header = None
 
-        # Spotify uses gzip. Others may do so as well. Unzipping is handled
-        # for us by the requests library. Google Play seems to be very fussy
-        #  about the user-agent string. The firmware release number (after
-        # 'Sonos/') has to be '26' for some reason to get Google Play to
-        # work. Although we have access to a real SONOS user agent
-        # string (one is returned, eg, in the SERVER header of discovery
-        # packets and looks like this: Linux UPnP/1.0 Sonos/29.5-91030 (
-        # ZPS3)) it is a bit too much trouble here to access it, and Google
-        # Play does not like it anyway.
-
-        self.http_headers = {
-            "Accept-Encoding": "gzip, deflate",
-            "User-Agent": (
-                "Linux UPnP/1.0 Sonos/29.3-87071 (ICRU_iPhone7,1); "
-                "iOS/Version 8.2 (Build 12D508)"
-            ),
-        }
-        self._device = device or discovery.any_soco()
-        self._device_id = self._device.systemProperties.GetString(
-            [("VariableName", "R_TrialZPSerial")]
-        )["StringValue"]
-        self._household_id = self._device.deviceProperties.GetHouseholdID()[
-            "CurrentHouseholdID"
-        ]
-
-    def get_soap_header(self):
-        """Generate the SOAP authentication header for the related service.
-
-        This header contains all the necessary authentication details.
-
-        Returns:
-            str: A string representation of the XML content of the SOAP
-                header.
-        """
-
-        # According to the SONOS SMAPI, this header must be sent with all
-        # SOAP requests. Building this is an expensive operation (though
-        # occasionally necessary), so if we have a cached value, return it.
-        if self._cached_soap_header is not None:
-            return self._cached_soap_header
-        music_service = self.music_service
-        credentials_header = XML.Element("credentials", {"xmlns": self.namespace})
-        device_id = XML.SubElement(credentials_header, "deviceId")
-        device_id.text = self._device_id
-        device_provider = XML.SubElement(credentials_header, "deviceProvider")
-        device_provider.text = "Sonos"
-
-        if music_service.auth_type in ("DeviceLink", "AppLink"):
-            # Add context
-            context = XML.Element("context")
-            credentials_header.append(context)
-
-            # If no existing authentication is known, we do not add 'token' and 'key'
-            # elements and the only operation the service can perform is to authenticate
-            if self.token_store.has_token(
-                self.music_service.service_id, self._device.household_id
-            ):
-                login_token = XML.Element("loginToken")
-
-                # Fill in from saved tokens
-                token_pair = self.token_store.load_token_pair(
-                    self.music_service.service_id, self._device.household_id
-                )
-                token = XML.SubElement(login_token, "token")
-                key = XML.SubElement(login_token, "key")
-                token.text = token_pair[0]
-                key.text = token_pair[1]
-
-                household_id = XML.SubElement(login_token, "householdId")
-                household_id.text = self._household_id
-                credentials_header.append(login_token)
-
-        # TODO Implement UserID with user provided account, since we can't get the
-        # accounts from the device anymore
-
-        # Anonymous auth. No need for anything further.
-        self._cached_soap_header = XML.tostring(
-            credentials_header, encoding="utf-8"
-        ).decode(encoding="utf-8")
-        return self._cached_soap_header
-
-    def call(self, method, args=None):
-        """Call a method on the server.
-
-        Args:
-            method (str): The name of the method to call.
-            args (List[Tuple[str, str]] or None): A list of (parameter,
-                value) pairs representing the parameters of the method.
-                Defaults to `None`.
-
-        Returns:
-            ~collections.OrderedDict: An OrderedDict representing the response.
-
-        Raises:
-            `MusicServiceException`: containing details of the error
-                returned by the music service.
-        """
-        message = SoapMessage(
-            endpoint=self.endpoint,
-            method=method,
-            parameters=[] if args is None else args,
-            http_headers=self.http_headers,
-            soap_action=f"http://www.sonos.com/Services/1.1#{method}",
-            soap_header=self.get_soap_header(),
-            namespace=self.namespace,
-            timeout=self.timeout,
-        )
-
-        try:
-            result_elt = message.call()
-        except requests.exceptions.RequestException as exc:
-            # HTTP/connection failures from the provider are provider errors
-            raise MusicServiceException(
-                f"Error contacting {self.music_service.service_name}: {exc}"
-            ) from exc
-        except SoapFault as exc:
-            # Guard against faults with no code (eg Atmosphere)
-            auth_faults = (
-                "AuthTokenExpired",
-                "LoginInvalid",
-                "LoginDisabled",
-                "LoginUnauthorized",
-                "LoginUnsupported",
-                "DeviceLimit",
-                "UnsupportedTerritory",
-                "SessionIdInvalid",
-                "DeviceCertRequired",
-                "DeviceCertInvalid",
-                "DeviceCertExpired",
-                "DeviceCertRevoked",
-            )
-            if exc.faultcode and any(fault in exc.faultcode for fault in auth_faults):
-                raise MusicServiceAuthException(
-                    f"Authorization for {self.music_service.service_name} "
-                    "expired, is invalid or has not yet been completed: "
-                    f"[{exc.faultcode} / {exc.faultstring} / {exc.detail}]"
-                ) from exc
-
-            if exc.faultcode and "Client.TokenRefreshRequired" in exc.faultcode:
-                log.debug(
-                    "Auth token for %s expired, attempting to refresh",
-                    self.music_service.service_name,
-                )
-                if self.music_service.auth_type not in ("DeviceLink", "AppLink"):
-                    raise MusicServiceAuthException(
-                        "Token-refresh not supported for music service auth type: "
-                        + self.music_service.auth_type
-                    ) from exc
-
-                # Remove any cached value for the SOAP header
-                self._cached_soap_header = None
-
-                # Extract new token and key from the error message
-                # <detail xmlns:ms="http://www.sonos.com/Services/1.1">
-                #   <ms:RefreshAuthTokenResult>
-                #     <ms:authToken>xxxxxxx</ms:authToken>
-                #     <ms:privateKey>yyyyyy</ms:privateKey>
-                #   </ms:RefreshAuthTokenResult>
-                # </detail>
-                auth_token = exc.detail.find(
-                    ".//xmlns:authToken", {"xmlns": self.namespace}
-                )
-                if auth_token is not None:
-                    auth_token = auth_token.text
-                private_key = exc.detail.find(
-                    ".//xmlns:privateKey", {"xmlns": self.namespace}
-                )
-                if private_key is not None:
-                    private_key = private_key.text
-
-                if auth_token is None or private_key is None:
-                    auth_token = exc.detail.findtext(".//authToken")
-                    private_key = exc.detail.findtext(".//privateKey")
-
-                    if auth_token is None or private_key is None:
-                        # If we didn't find the tokens, raise
-                        raise MusicServiceAuthException(
-                            "Got a TokenRefreshRequired but no new token was"
-                            f" found in the reply: {exc.detail}"
-                        ) from exc
-
-                # Create new token pair and save it
-                token_pair = (auth_token, private_key)
-                self.token_store.save_token_pair(
-                    self.music_service.service_id,
-                    self._device.household_id,
-                    token_pair,
-                )
-
-                # With the new token pair in hand, attempt a new call
-                message = SoapMessage(
-                    endpoint=self.endpoint,
-                    method=method,
-                    parameters=[] if args is None else args,
-                    http_headers=self.http_headers,
-                    soap_action=f"http://www.sonos.com/Services/1.1#{method}",
-                    soap_header=self.get_soap_header(),
-                    namespace=self.namespace,
-                    timeout=self.timeout,
-                )
-                try:
-                    result_elt = message.call()
-                except (SoapFault, XML.ParseError) as refresh_exc:
-                    # Refresh failed (eg account needs re-linking); fail cleanly
-                    raise MusicServiceAuthException(
-                        f"Token refresh for {self.music_service.service_name} "
-                        f"failed: [{getattr(refresh_exc, 'faultcode', None)} / "
-                        f"{getattr(refresh_exc, 'faultstring', refresh_exc)}]"
-                    ) from refresh_exc
-                except requests.exceptions.RequestException as refresh_exc:
-                    raise MusicServiceException(
-                        f"Error contacting {self.music_service.service_name} "
-                        f"while refreshing token: {refresh_exc}"
-                    ) from refresh_exc
-            else:
-                log.exception(
-                    "Unhandled SOAP Fault. Code: %s. Detail: %s. String: %s",
-                    exc.faultcode,
-                    exc.detail,
-                    exc.faultstring,
-                )
-                raise MusicServiceException(exc.faultstring, exc.faultcode) from exc
-        except XML.ParseError as parse_exc:
-            raise MusicServiceAuthException(
-                "Got empty response to request, likely because the service is not "
-                "authenticated"
-            ) from parse_exc
-
-        # The top key in the OrderedDict will be the methodResult. Its
-        # value may be None if no results were returned.
-        result = list(
-            parse(
-                XML.tostring(result_elt),
-                process_namespaces=True,
-                namespaces={self.namespace: None},
-            ).values()
-        )[0]
-
-        return result if result is not None else {}
-
-    def begin_authentication(self):
-        """Perform the first part of a Device or App Link authentication session
-
-        See `begin_authentication` for details
-
-        """
-        link_device_id = None
-
-        if self.music_service.auth_type == "DeviceLink":
-            log.debug("Beginning DeviceLink authentication")
-            result = self.call(
-                "getDeviceLinkCode", [("householdId", self._household_id)]
-            )["getDeviceLinkCodeResult"]
-            if "linkDeviceId" in result:
-                link_device_id = result["linkDeviceId"]
-            return result["regUrl"], result["linkCode"], link_device_id
-        elif self.music_service.auth_type == "AppLink":
-            log.debug("Beginning AppLink authentication")
-            result = self.call("getAppLink", [("householdId", self._household_id)])[
-                "getAppLinkResult"
-            ]
-            auth_parts = result["authorizeAccount"]["deviceLink"]
-            if "linkDeviceId" in auth_parts:
-                link_device_id = auth_parts["linkDeviceId"]
-            return auth_parts["regUrl"], auth_parts["linkCode"], link_device_id
-        raise MusicServiceAuthException(
-            "begin_authentication() is not implemented "
-            f"for auth type {self.music_service.auth_type}"
-        )
-
-    def complete_authentication(self, link_code, link_device_id=None):
-        """Completes a previously initiated authentication session
-
-        See `complete_authentication` for details
-
-        """
-        log.debug("Attempting to complete DeviceLink or AppLink authentication")
-        result = self.call(
-            "getDeviceAuthToken",
-            [
-                ("householdId", self._household_id),
-                ("linkCode", link_code),
-                ("linkDeviceId", link_device_id or self._device_id),
-            ],
-        )["getDeviceAuthTokenResult"]
-        token_pair = (result["authToken"], result["privateKey"])
-        self.token_store.save_token_pair(
-            self.music_service.service_id, self._device.household_id, token_pair
-        )
-        # Delete the soap header, which will force it to rebuild
-        self._cached_soap_header = None
+def _page_error(page, expected_index):
+    """Report gaps without changing provider data or guessing its page size."""
+    if page["index"] != expected_index:
+        return "wrong-page"
+    if not page["count"] and page["index"] < page["total"]:
+        return "no-progress"
+    return ""
 
 
 class MusicService:
-    """The MusicService class provides access to third party music services.
+    """Browse one service account and return items usable by the player.
 
-    Example:
-
-        List all the services Sonos knows about:
-
-        >>> from soco.music_services import MusicService
-        >>> print(MusicService.get_all_music_services_names())
-        ['Spotify', 'The Hype Machine', 'Saavn', 'Bandcamp',
-         'Stitcher SmartRadio', 'Concert Vault',
-         ...
-         ]
-
-        Interact with TuneIn:
-
-        >>> tunein = MusicService('TuneIn')
-        >>> print (tunein)
-        <MusicService 'TuneIn' at 0x10ad84e10>
-
-        Browse an item. By default, the root item is used. An
-        :class:`~soco.data_structures.SearchResult` is returned (the output of print is
-        here indented for easier reading):
-
-        >>> print(tunein.get_metadata())
-        SearchResult(
-          items=[
-            <soco.music_services.data_structures.MSContainer object at 0x7f58b038ac10>,
-            <soco.music_services.data_structures.MSContainer object at 0x7f58b038a340>,
-            <soco.music_services.data_structures.MSContainer object at 0x7f58b038a6d0>,
-            <soco.music_services.data_structures.MSContainer object at 0x7f58b038a310>,
-            <soco.music_services.data_structures.MSContainer object at 0x7f58b038a100>,
-            <soco.music_services.data_structures.MSContainer object at 0x7f58b038a910>
-          ],
-          search_type='browse'
-        )
-
-
-        Interact with Spotify (assuming you are subscribed):
-
-        >>> spotify = MusicService('Spotify')
-
-        Get some metadata about a specific track:
-
-        >>> response = spotify.get_media_metadata(
-        ... item_id='spotify:track:6NmXV4o6bmp704aPGyTVVG')
-        >>> print(dumps(response, indent=4))
-        {
-            "mediaMetadata": {
-                "id": "spotify:track:6NmXV4o6bmp704aPGyTVVG",
-                "itemType": "track",
-                "title": "B\u00f8n Fra Helvete (Live)",
-                "mimeType": "audio/x-spotify",
-                "trackMetadata": {
-                    "artistId": "spotify:artist:1s1DnVoBDfp3jxjjew8cBR",
-                    "artist": "Kaizers Orchestra",
-                    "albumId": "spotify:album:6K8NUknbPh5TGaKeZdDwSg",
-                    "album": "Mann Mot Mann (Ep)",
-                    "duration": "317",
-                    "albumArtURI":
-                    "http://o.scdn.co/image/7b76a5074416e83fa3f3cd...9",
-                    "canPlay": "true",
-                    "canSkip": "true",
-                    "canAddToFavorites": "true"
-                }
-            }
-        }
-        or even a playlist:
-
-        >>> response = spotify.get_metadata(
-        ...    item_id='spotify:user:spotify:playlist:0FQk6BADgIIYd3yTLCThjg')
-
-        Find the available search categories, and use them:
-
-        >>> print(spotify.available_search_categories)
-        ['albums', 'tracks', 'artists']
-        >>> result = spotify.search(category='artists', term='miles')
-
-
-    Note:
-        Some of this code is still unstable, and in particular the data
-        structures returned by methods such as `get_metadata` may change in
-        future.
+    Supply an account or a provider accepting device and timeout keywords.
+    Select an explicit account if a provider returns multiple registrations.
+    Use from_token_store for accounts linked using ServiceDescriptor.
     """
 
-    _music_services_data = None
+    @classmethod
+    def from_token_store(cls, descriptor, *, serial_number, udn, **kwargs):
+        """Use a linked account's token pair with its player serial and UDN."""
+        device = descriptor.device or discovery.any_soco()
+        if device is None:
+            raise MusicServiceException("No Sonos player available")
+        token, key = descriptor.token_store.load_token_pair(
+            descriptor.service_id, device.household_id
+        )
+        account = ConfiguredMusicServiceAccount(
+            descriptor.service_id, serial_number, udn, token=token, key=key
+        )
+        return cls(descriptor.service_name, device=device, account=account, **kwargs)
 
     def __init__(
-        self, service_name, token_store=None, device=None, *, account_serial=0
+        self,
+        service_name,
+        account=None,
+        device=None,
+        allow_credential_refresh=True,
+        explicit_content=False,
+        time_zone=None,
+        session=None,
+        credential_provider=None,
+        language="en-US",
     ):
-        """
+        self.device = device or discovery.any_soco()
+        if self.device is None:
+            raise MusicServiceException("No Sonos player available")
+        self.descriptor = ServiceDescriptor(service_name, device=self.device)
+        if is_disabled_service(self.descriptor.uri, self.descriptor.secure_uri):
+            raise MusicServiceDisabledException("This service is no longer available.")
+        self.session = session or requests.Session()
+        self.credential_provider = credential_provider
+        self.account = account or self._single_configured_account()
+        if self.account.service_id != int(self.descriptor.service_id):
+            raise MusicServiceException(
+                f"Account belongs to service {self.account.service_id}, not "
+                f"{self.descriptor.service_id}"
+            )
+
+        self.allow_credential_refresh = allow_credential_refresh
+        self.explicit_content = explicit_content
+        self.time_zone = time_zone or _local_time_zone()
+        self.language = language
+        self.device_id, self.controller_id = device_identity(self.device)
+        household_id = self.device.household_id
+        if self.account.udn:
+            try:
+                household_id = _account_content_device_id(household_id, self.account)
+            except MusicServiceAuthException:
+                pass
+        self._client = self._make_client(household_id)
+        self._versions = {}
+        self._manifest = None
+        self._presentation_map = None
+        self._strings = None
+        self._classic_search_cache = None
+        self._content_endpoint = ""
+
+    @classmethod
+    def get_accounts(cls, device=None, timeout=8, credential_provider=None):
+        """Return accounts supplied by a credential provider.
+
         Args:
-            service_name (str): The name of the music service, as returned by
-                `get_all_music_services_names()`, eg 'Spotify', or 'TuneIn'
-            token_store (`TokenStoreBase`): A token store instance. If none is given,
-                it will default to an instance of the `JsonFileTokenStore` using the
-                'default' token collection. The token store must be an instance of a
-                subclass of `TokenStoreBase`.
-            device (SoCo): (Optional) If provided this device will be used for the
-                communication, if not the device returned by `discovery.any_soco` will
-                be used
-            account_serial (int or str): Sonos account number (the ``sn`` in a
-                playback URI for this service). Defaults to 0. This selects
-                the account number sent to the player independently of the
-                token store used for browsing.
+            device (SoCo, optional): Device passed to the provider.
+            timeout (float): Timeout passed to the provider.
+            credential_provider (callable or object): Provider accepting
+                ``device`` and ``timeout`` keyword arguments and returning
+                :class:`ConfiguredMusicServiceAccount` records, or an object
+                with a ``get_accounts`` method.
+
+        Returns:
+            list: :class:`ConfiguredMusicServiceAccount` instances.
 
         Raises:
-            `MusicServiceException`
+            MusicServiceAuthException: If no ``credential_provider`` is given.
         """
+        if credential_provider is None:
+            raise MusicServiceAuthException(
+                "A credential_provider is required to read configured accounts"
+            )
+        return _load_accounts(credential_provider, device, timeout)
 
-        account_serial = str(account_serial)
-        if not account_serial.isascii() or not account_serial.isdigit():
-            raise ValueError("account_serial must be a non-negative integer")
-        self.account_serial = int(account_serial)
-        self.service_name = service_name
-        if token_store:
-            self.token_store = token_store
-        else:
-            self.token_store = JsonFileTokenStore.from_config_file()
-        # Look up the data for this service
-        data = self.get_data_for_name(service_name)
-        self.uri = data["Uri"]
-        self.secure_uri = data["SecureUri"]
-        self.capabilities = data["Capabilities"]
-        self.version = data["Version"]
-        self.container_type = data["ContainerType"]
-        self.service_id = data["Id"]
-        # Auth_type can be 'Anonymous', 'UserId', 'DeviceLink' and 'AppLink'
-        self.auth_type = data["Auth"]
-        self.presentation_map_uri = data.get("PresentationMapUri")
-        # Certain music services don't have a PresentationMapUri element, but
-        # deliver it instead through a manifest. Get the URI for it to prepare
-        # for parsing.
-        self.manifest_uri = data.get("ManifestUri")
-        self.manifest_data = None
-        self._search_prefix_map = None
-        self.service_type = data["ServiceType"]
-
-        # Cached values used between begin_authentication and complete_authentication
-        self.link_code = None
-        self.link_device_id = None
-
-        self.soap_client = MusicServiceSoapClient(
-            endpoint=self.secure_uri,
-            timeout=9,
-            music_service=self,  # The default is 60
-            token_store=self.token_store,
-            device=device,
+    def _single_configured_account(self):
+        accounts = [
+            account
+            for account in _load_accounts(self.credential_provider, self.device)
+            if account.service_id == int(self.descriptor.service_id)
+        ]
+        if len(accounts) == 1:
+            return accounts[0]
+        if len(accounts) > 1:
+            raise MusicServiceAuthException(
+                f"Multiple {self.descriptor.service_name} accounts are "
+                "configured; pass an account explicitly"
+            )
+        if self.descriptor.auth_type == "Anonymous":
+            # The built-in TuneIn account has serial zero and a service
+            # descriptor even though it is absent from /status/accounts.
+            udn = (
+                self.descriptor.desc
+                if self.descriptor.service_type == TUNEIN_SERVICE_TYPE
+                else ""
+            )
+            return ConfiguredMusicServiceAccount(self.descriptor.service_id, 0, udn)
+        if self.credential_provider is None:
+            raise MusicServiceAuthException(
+                f"No {self.descriptor.service_name} account was supplied; "
+                "pass account=... or credential_provider=..."
+            )
+        raise MusicServiceAuthException(
+            f"No configured {self.descriptor.service_name} account "
+            "was found in this household"
         )
 
-    def __repr__(self):
-        return f"<{self.__class__.__name__} '{self.service_name}' at {hex(id(self))}>"
-
-    def __str__(self):
-        return self.__repr__()
-
-    @staticmethod
-    def _get_music_services_data_xml(soco=None):
-        """Fetch the music services data xml from a Sonos device.
-
-        Args:
-            soco (SoCo): a SoCo instance to query. If none is specified, a
-                random device will be used. Defaults to `None`.
-
-        Returns:
-            str: a string containing the music services data xml
-        """
-        device = soco or discovery.any_soco()
-        log.debug("Fetching music services data from %s", device)
-        available_services = device.musicServices.ListAvailableServices()
-        descriptor_list_xml = available_services["AvailableServiceDescriptorList"]
-        log.debug("Services descriptor list: %s", descriptor_list_xml)
-        return descriptor_list_xml
-
-    @classmethod
-    def _get_music_services_data(cls):
-        """Parse raw account data xml into a useful python datastructure.
-
-        Returns:
-            dict: Each key is a service_type, and each value is a
-            `dict` containing relevant data.
-        """
-        # Return from cache if we have it
-        if cls._music_services_data is not None:
-            return cls._music_services_data
-
-        result = {}
-        root = XML.fromstring(cls._get_music_services_data_xml().encode("utf-8"))
-        # <Services SchemaVersion="1">
-        #     <Service Id="163" Name="Spreaker" Version="1.1"
-        #         Uri="http://sonos.spreaker.com/sonos/service/v1"
-        #         SecureUri="https://sonos.spreaker.com/sonos/service/v1"
-        #         ContainerType="MService"
-        #         Capabilities="513"
-        #         MaxMessagingChars="0">
-        #         <Policy Auth="Anonymous" PollInterval="30" />
-        #         <Presentation>
-        #             <Strings
-        #                 Version="1"
-        #                 Uri="https:...string_table.xml" />
-        #             <PresentationMap Version="2"
-        #                 Uri="https://...presentation_map.xml" />
-        #         </Presentation>
-        #     </Service>
-        # ...
-        # </Services>
-
-        # Service elements are direct children of the root, so a plain
-        # 'Service' search path is sufficient
-        services = root.findall("Service")
-        for service in services:
-            result_value = service.attrib.copy()
-            name = service.get("Name")
-            result_value["Name"] = name
-            auth_element = service.find("Policy")
-            auth = auth_element.attrib
-            result_value.update(auth)
-
-            # Get presentation map and strings document
-            presentation_element = service.find(".//PresentationMap")
-            if presentation_element is not None:
-                result_value["PresentationMapUri"] = presentation_element.get("Uri")
-            strings_element = service.find(".//Strings")
-            if strings_element is not None:
-                result_value["StringsUri"] = strings_element.get("Uri")
-
-            # Get manifest information if available
-            manifest_element = service.find("Manifest")
-            if manifest_element is not None:
-                result_value["ManifestUri"] = manifest_element.get("Uri")
-
-            result_value["ServiceID"] = service.get("Id")
-            # ServiceType is used elsewhere in Sonos, eg to form tokens,
-            # and get_subscribed_music_services() below. It is also the
-            # 'Type' used in account_xml (see above). Its value always
-            # seems to be (ID*256) + 7. Some serviceTypes are also
-            # listed in available_services['AvailableServiceTypeList']
-            # but this does not seem to be comprehensive
-            service_type = str(int(service.get("Id")) * 256 + 7)
-            result_value["ServiceType"] = service_type
-            result[service_type] = result_value
-
-        # Cache this so we don't need to do it again
-        cls._music_services_data = result
-        return result
-
-    @classmethod
-    def get_all_music_services_names(cls):
-        """Get a list of the names of all available music services.
-
-        These services have not necessarily been subscribed to.
-
-        Returns:
-            list: A list of strings.
-        """
-        return [service["Name"] for service in cls._get_music_services_data().values()]
-
-    @classmethod
-    def get_data_for_name(cls, service_name):
-        """Get the data relating to a named music service.
-
-        Args:
-            service_name (str): The name of the music service for which data
-                is required.
-
-        Returns:
-            dict: Data relating to the music service.
-
-        Raises:
-            `MusicServiceException`: if the music service cannot be found.
-        """
-        for service in cls._get_music_services_data().values():
-            if service_name == service["Name"]:
-                return service
-        raise MusicServiceException(f"Unknown music service: '{service_name}'")
-
-    def _get_search_variants(self):
-        """Fetch and parse the service search categories, keeping every variant.
-
-        A presentation map may declare several ``<SearchCategories>`` blocks
-        for the same logical category, each scoping the search differently,
-        for example a whole-catalog search and a saved-library search with
-        distinct mapped ids.
-
-        Returns:
-            dict: Each key is a search category (eg ``'artists'``) and each
-            value is a list of ``(variant, mapped_id)`` pairs, ordered as they
-            appear in the presentation map. Standard Sonos search categories
-            include 'all', 'artists', 'albums', 'tracks', 'playlists',
-            'genres', 'stations', 'tags', but services may add custom ones.
-        """
-        # Is it already cached? If so, return it
-        if self._search_prefix_map is not None:
-            return self._search_prefix_map
-        # TuneIn does not have a pmap. Its search keys are search:station,
-        # search:show, search:host
-        if self.service_name == "TuneIn":
-            self._search_prefix_map = {
-                "stations": [("default", "search:station")],
-                "shows": [("default", "search:show")],
-                "hosts": [("default", "search:host")],
-            }
-            return self._search_prefix_map
-
-        # Certain music services deliver the presentation map not in an
-        # information field of its own, but in a JSON 'manifest'. Get it
-        # and extract the needed values.
-        if (
-            self.presentation_map_uri is None
-            and self.manifest_uri is not None
-            and self.manifest_data is None
-        ):
-            manifest = requests.get(self.manifest_uri, timeout=9)
-            self.manifest_data = json.loads(manifest.content)
-            pmap_element = self.manifest_data.get("presentationMap")
-            if pmap_element:
-                self.presentation_map_uri = pmap_element.get("uri")
-        if self.presentation_map_uri is None:
-            # Assume not searchable?
-            self._search_prefix_map = {}
-            return self._search_prefix_map
-        log.debug("Fetching presentation map from %s", self.presentation_map_uri)
-        pmap = requests.get(self.presentation_map_uri, timeout=9)
-        pmap_root = XML.fromstring(pmap.content)
-        # Presentation maps can also define custom categories. See eg
-        # http://sonos-pmap.ws.sonos.com/hypemachine_pmap.6.xml
-        # <SearchCategories>
-        # ...
-        #     <CustomCategory mappedId="SBLG" stringId="Blogs"/>
-        # </SearchCategories>
-        # Search translations can appear in Category or CustomCategory elements.
-        # Each SearchCategories block is one variant (its stringId names it,
-        # eg 'SearchTitle' for the catalog and 'LibrarySearchTitle' for the
-        # user's library). Entries for the same category across blocks are all
-        # preserved so callers can choose which variant to search.
-        variants = {}
-        # Preserve the legacy order. Custom categories followed standard ones
-        # and each subsequent assignment replaced the previous mapping.
-        blocks = pmap_root.findall(".//SearchCategories")
-        for element, key in (("Category", "id"), ("CustomCategory", "stringId")):
-            for block in blocks:
-                variant = block.get("stringId", "default")
-                for category in block.findall(element):
-                    category_id = category.get(key)
-                    mapped_id = category.get("mappedId") or category_id
-                    variants.setdefault(category_id, []).append((variant, mapped_id))
-        self._search_prefix_map = variants
-        return self._search_prefix_map
-
-    def _get_search_prefix_map(self):
-        """Fetch and parse the service search category mapping.
-
-        Standard Sonos search categories are 'all', 'artists', 'albums',
-        'tracks', 'playlists', 'genres', 'stations', 'tags'. Not all are
-        available for each music service.
-
-        Returns:
-            dict: The last mapping for each category, as in the original API.
-        """
-        return {
-            category: entries[-1][1]
-            for category, entries in self._get_search_variants().items()
-        }
+    def _make_client(self, household_id):
+        return _ConfiguredSmapiClient(
+            self.descriptor,
+            self.account,
+            self.device,
+            household_id,
+            self.device_id,
+            self.controller_id,
+            self.time_zone,
+            self.explicit_content,
+            self.allow_credential_refresh,
+            self.session,
+            language=self.language,
+        )
 
     @property
-    def available_search_variants(self):
-        """dict: Every search variant offered per category.
+    def root_transport(self):
+        """Return 'content' for a manifest home page, otherwise 'smapi'.
 
-        Some services scope a search category in more than one way, for
-        example a whole-catalog search and a saved-library search for the same
-        categories. This maps each category to its list of variant names:
-
-        >>> print(service.available_search_variants)
-        {'artists': ['SearchTitle', 'LibrarySearchTitle'], ...}
-
-        Services with a single search mode map each category to ``['default']``.
-
-        These names are accepted as the ``variant`` argument of
-        :meth:`MusicService.search` and
-        :meth:`MusicServiceBrowser.search` (with ``'all'`` searching every
-        variant at once).
+        Resolve the manifest before choosing the transport. A missing Browse
+        declaration is legacy SMAPI; an unavailable manifest is not evidence
+        that the service has no Browse endpoint.
         """
-        return {
-            category: [variant for variant, _mapped in entries]
-            for category, entries in self._get_search_variants().items()
-        }
+        self.get_manifest()
+        return "content" if self._content_endpoint else "smapi"
+
+    def _classic_search_categories(self):
+        """Return only actual search containers from getMetadata("search")."""
+        if self._classic_search_cache is not None:
+            return self._classic_search_cache
+        categories = []
+        index = 0
+        while True:
+            try:
+                page = self._client.get_metadata("search", index, 100)
+            except MusicServiceException as error:
+                # NTS Radio explicitly reports the optional search root missing.
+                fault = error.__cause__
+                if (
+                    index == 0
+                    and isinstance(fault, _BrowseSoapFault)
+                    and fault.code.rsplit(":", 1)[-1] == "Client.ItemNotFound"
+                ):
+                    break
+                raise
+            records = page.get("items", [])
+            for record in records:
+                if (
+                    record.get("kind") != "mediaCollection"
+                    or record.get("itemType") != "search"
+                ):
+                    continue
+                mapped_id = str(record.get("id", "")).strip()
+                if mapped_id:
+                    categories.append(
+                        {
+                            "id": mapped_id,
+                            "label": record.get("title"),
+                            "mapped_id": mapped_id,
+                            "custom": False,
+                        }
+                    )
+            next_index = page["index"] + page["count"]
+            if page["index"] != index or (next_index <= index < page["total"]):
+                raise MusicServiceException("Invalid classic search pagination")
+            if next_index >= page["total"]:
+                break
+            index = next_index
+        self._classic_search_cache = categories
+        return categories
+
+    def _search_groups(self, resolve_labels=False):
+        """Choose one category source for both discovery and searches."""
+        presentation_map = self.get_presentation_map()
+        if presentation_map is not None and presentation_map.search_variants():
+            strings = self._optional(self.get_strings) if resolve_labels else None
+            return presentation_map.search_categories_resolved(strings, self.language)
+
+        defaults = self.descriptor.search_defaults
+        if defaults:
+            return PresentationMap(
+                search_categories=defaults
+            ).search_categories_resolved()
+
+        classic = self._classic_search_categories()
+        return (
+            [{"id": "classic", "label": None, "categories": classic}] if classic else []
+        )
+
+    def _search_variants(self):
+        """Return category-to-variant mappings from the selected source."""
+        return search_routes(self._search_groups())
+
+    @property
+    def search_categories(self):
+        """list: Search variants/categories with resolved display labels."""
+        return self._search_groups(resolve_labels=True)
 
     @property
     def available_search_categories(self):
-        """list:  The list of search categories (each a string) supported.
-
-        May include ``'artists'``, ``'albums'``, ``'tracks'``, ``'playlists'``,
-        ``'genres'``, ``'stations'``, ``'tags'``, or others depending on the
-        service. Some services, such as Spotify, support ``'all'``, but do not
-        advertise it.
-
-        Any of the categories in this list may be used as a value for
-        ``category`` in :meth:`search`.
-
-        Example:
-
-            >>> print(spotify.available_search_categories)
-            ['albums', 'tracks', 'artists']
-            >>> result = spotify.search(category='artists', term='miles')
-
-
-        """
-        return list(self._get_search_prefix_map().keys())
-
-    def sonos_uri_from_id(self, item_id):
-        """Get a uri which can be sent for playing.
-
-        Args:
-            item_id (str): The unique id of a playable item for this music
-                service, such as that returned in the metadata from
-                `get_metadata`, eg ``spotify:track:2qs5ZcLByNTctJKbhAZ9JE``
-
-        Returns:
-            str: A URI of the form: ``soco://spotify%3Atrack
-            %3A2qs5ZcLByNTctJKbhAZ9JE?sid=9&sn=1`` which encodes the
-            ``item_id``, and relevant data from the account for the music
-            service. This URI can be sent to a Sonos device for playing,
-            and the device itself will retrieve all the necessary metadata
-            such as title, album etc.
-        """
-        # Real Sonos URIs look like this:
-        # x-sonos-http:tr%3a92352286.mp3?sid=2&flags=8224&sn=4 The
-        # extension (.mp3) presumably comes from the mime-type returned in a
-        # MusicService.get_metadata() result (though for Spotify the mime-type
-        # is audio/x-spotify, and there is no extension. See
-        # http://musicpartners.sonos.com/node/464 for supported mime-types and
-        # related extensions). The scheme (x-sonos-http) presumably
-        # indicates how the player is to obtain the stream for playing. It
-        # is not clear what the flags param is used for (perhaps bitrate,
-        # or certain metadata such as canSkip?). Fortunately, none of these
-        # seems to be necessary. We can leave them out (or in the case of
-        # the scheme, use 'soco' as dummy text), and the players still seem
-        # to do the right thing.
-
-        # quote_url will break if given unicode on Py2.6, and early 2.7. So
-        # we need to encode.
-        item_id = quote_url(item_id.encode("utf-8"))
-        return f"soco://{item_id}?sid={self.service_id}&sn={self.account_serial}"
+        """list: Search categories advertised by the service."""
+        return list(self._search_variants())
 
     @property
-    def desc(self):
-        """str: The Sonos descriptor to use for this service.
+    def available_search_variants(self):
+        """dict: Every search variant offered per category."""
+        return {
+            category: [variant for variant, _mapped_id in entries]
+            for category, entries in self._search_variants().items()
+        }
 
-        The Sonos descriptor is used as the content of the <desc> tag in
-        DIDL metadata, to indicate the relevant music service id.
+    @property
+    def presentation_map_uri(self):
+        """str: The presentation-map URI, if advertised."""
+        return (
+            _resolve_presentation_map_uri(self.descriptor, self.get_manifest()) or None
+        )
+
+    @property
+    def strings_uri(self):
+        """str: The strings-document URI, if advertised.
+
+        Prefer the manifest's ``strings.uri`` entry and fall back to the
+        descriptor's ``StringsUri``.
         """
-        if self.auth_type == "DeviceLink":
-            # It used to be that the second part (after the second _) was the username
-            desc = f"SA_RINCON{self.service_type}_X_#Svc{self.service_type}-0-Token"
-        else:
-            # This seems to at least be the case for TuneIn
-            desc = f"SA_RINCON{self.service_type}_"
-        return desc
+        return _resolve_strings_uri(self.descriptor, self.get_manifest())
 
-    def begin_authentication(self):
-        """Perform the first part of a Device or App Link authentication session
+    def get_manifest(self):
+        """Return the service JSON manifest, fetching and caching it in memory.
 
-        The result of this is an authentication URL, which a user needs to visit and
-        complete the necessary authentication on and then proceed to
-        `complete_authentication`
-
-        .. note::
-           The `begin_authentication` and `complete_authentication` methods must be
-           completed **on the same `MusicService` instance** unless the ``link_code``
-           and ``link_device_id`` values are passed to `complete_authentication`. These
-           two values can be found as attributes on the `MusicService` instance after
-           `begin_authentication` has been executed.
+        A manifest is fetched on first use and cached until invalidation.
+        Services without a manifest return an empty dict.
 
         Returns:
-            str: Registration URL used for service linking.
-
+            dict: The parsed manifest document.
         """
-        log.debug(
-            "Begin authentication on music service '%s' with id %i", self, id(self)
-        )
-        (
-            reg_url,
-            self.link_code,
-            self.link_device_id,
-        ) = self.soap_client.begin_authentication()
-        return reg_url
+        if self._manifest is None:
+            manifest = _service_manifest(
+                self.descriptor, self.session, language=self.language
+            )
+            self._content_endpoint = _content_endpoint(
+                self.descriptor, self.session, manifest=manifest
+            )
+            self._manifest = manifest
+        return self._manifest
 
-    def complete_authentication(self, link_code=None, link_device_id=None):
-        """Completes a previously initiated device or app link authentication session
+    def get_presentation_map(self):
+        """Return the service presentation map, fetching and caching it in memory.
 
-        This method is the second part of a two-step authentication process, see
-        `begin_authentication` for details on the first part.
-
-        Args:
-            link_code (str, optional): A link code generated from begin_authentication.
-                If not provided, cached code will be used.
-            link_device_id (str, optional): A link device ID generated from
-                begin_authentication. If not provided, cached device ID will be used.
-
-        """
-        log.debug(
-            "Complete authentication on music service '%s' with id %i", self, id(self)
-        )
-        _link_code = link_code or self.link_code
-        if not _link_code:
-            raise MusicServiceAuthException("link_code not provided or cached")
-        _link_device_id = link_device_id or self.link_device_id
-        self.soap_client.complete_authentication(_link_code, _link_device_id)
-        self.link_code = self.link_device_id = None
-
-    ########################################################################
-    #                                                                      #
-    #                           SOAP METHODS.                              #
-    #                                                                      #
-    ########################################################################
-
-    #  Looking at various services, we see that the following SOAP methods
-    #  are implemented, but not all in each service. Probably, the
-    #  Capabilities property indicates which features are implemented, but
-    #  it is not clear precisely how. Some of the more common/useful
-    #  features have been wrapped into instance methods, below.
-    #  See generally: http://musicpartners.sonos.com/node/81
-
-    #    createItem(xs:string favorite)
-    #    createTrialAccount(xs:string deviceId)
-    #    deleteItem(xs:string favorite)
-    #    getExtendedMetadata(xs:string id)
-    #    getExtendedMetadataText(xs:string id, xs:string Type)
-    #    getLastUpdate()
-    #    getMediaMetadata(xs:string id)
-    #    getMediaURI(xs:string id)
-    #    getMetadata(xs:string id, xs:int index, xs:int count,xs:boolean
-    #                recursive)
-    #    getSessionId(xs:string username, xs:string password)
-    #    getScrollIndices(xs:string id)
-    #    mergeTrialAccount(xs:string deviceId)
-    #    rateItem(id id, xs:integer rating)
-    #    search(xs:string id, xs:string term, xs:string index, xs:int count)
-    #    setPlayedSeconds(xs:string id, xs:int seconds)
-
-    def get_metadata(self, item="root", index=0, count=100, recursive=False):
-        """Get metadata for a container or item.
-
-        Args:
-            item (str or MusicServiceItem): The container or item to browse
-                given either as a MusicServiceItem instance or as a str.
-                Defaults to the root item.
-            index (int): The starting index. Default 0.
-            count (int): The maximum number of items to return. Default 100.
-            recursive (bool): Whether the browse should recurse into sub-items
-                (Does not always work). Defaults to `False`.
+        The presentation map is the XML document which defines search
+        categories and variants, display types, artwork/icon size maps and
+        provider badges.  Its URI is taken from the descriptor's
+        ``PresentationMapUri`` when advertised, and otherwise from the JSON
+        manifest's ``presentationMap`` entry.
 
         Returns:
-            ~collections.OrderedDict: The item or container's metadata,
-            or `None`.
+            :class:`PresentationMap` or ``None``: The parsed presentation
+            map, or ``None`` when the service does not advertise one.
 
-        See also:
-            The Sonos `getMetadata API
-            <http://musicpartners.sonos.com/node/83>`_.
-
+        Raises:
+            MusicServiceException: If the presentation map cannot be fetched
+                or parsed.
         """
-        if isinstance(item, MusicServiceItem):
-            item_id = item.id  # pylint: disable=no-member
-        else:
-            item_id = item
-        response = self.soap_client.call(
-            "getMetadata",
-            [
-                ("id", item_id),
-                ("index", index),
-                ("count", count),
-                ("recursive", 1 if recursive else 0),
-            ],
-        )
-        return parse_response(self, response, "browse")
+        if self._presentation_map is None:
+            self._presentation_map = _fetch_presentation_map(
+                self.descriptor,
+                self.session,
+                self.get_manifest(),
+                language=self.language,
+            )
+        return self._presentation_map
 
-    def search(self, category, term="", index=0, count=100, variant=None):
-        """Search for an item in a category.
+    def get_strings(self):
+        """Return the service's localized string tables, fetching and caching.
+
+        The strings document resolves the ``StringId``/``PromptStringId``/
+        ``OnSuccessStringId``/... references carried by the presentation map
+        (menu-item overrides, ratings, display-type lines) into display text
+        per language.  Returns ``None`` when the service does not advertise a
+        strings document.
+
+        Returns:
+            :class:`StringTables` or ``None``.
+
+        Raises:
+            MusicServiceException: If the strings document cannot be fetched
+                or parsed.
+        """
+        if self._strings is None:
+            self._strings = _fetch_string_tables(
+                self.descriptor,
+                self.session,
+                self.get_manifest(),
+                language=self.language,
+            )
+        return self._strings
+
+    @staticmethod
+    def _optional(fetch):
+        """Allow convenience methods to work when presentation assets fail."""
+        try:
+            return fetch()
+        except MusicServiceException:
+            _LOG.debug("Unavailable presentation asset", exc_info=True)
+            return None
+
+    def localized_strings(self, lang=None):
+        """Return the ``{string_id: text}`` table for a language.
+
+        Convenience over :meth:`get_strings`; returns ``{}`` when the service
+        has no strings document.
+        """
+        tables = self._optional(self.get_strings)
+        if tables is None:
+            return {}
+        return tables.localized(lang or self.language)
+
+    def get_presentation_data(self, lang=None):
+        """Return the resolved presentation map as a JSON-serializable dict.
+
+        The result includes display types with string ids resolved, search
+        variants/categories with labels, page size, artwork/icon size maps,
+        quality badges, menu-item overrides, ratings, quick skips and list
+        overlays. Returns ``None`` when the service has no presentation map.
+        """
+        presentation_map = self._optional(self.get_presentation_map)
+        if presentation_map is None:
+            return None
+        strings = self._optional(self.get_strings)
+        return presentation_map.to_dict(strings, lang or self.language)
+
+    @property
+    def page_size(self):
+        """Return the effective browse page size, defaulting to 100."""
+        presentation_map = self._optional(self.get_presentation_map)
+        return (presentation_map and presentation_map.page_size) or 100
+
+    def layout_for(self, item, lang=None):
+        """Return the resolved presentation-map layout for one item.
+
+        Accepts a :class:`MusicServiceBrowseItem` or a display-type id. The
+        returned dict carries ``display_mode``, ``lines``, ``header``,
+        ``item_thumbnails`` and any theme/colour hints. Returns ``{}`` when
+        the service has no presentation map or the item has no display type.
+        """
+        presentation_map = self._optional(self.get_presentation_map)
+        if presentation_map is None:
+            return {}
+        strings = self._optional(self.get_strings)
+        return presentation_map.layout_for(item, strings, lang or self.language)
+
+    def attach_presentation(self, result, lang=None, parent_item=None):
+        """Attach presentation-map layouts to a browse result and its items."""
+        result.presentation_error = ""
+        try:
+            presentation_map = self.get_presentation_map()
+        except MusicServiceException as error:
+            result.presentation_error = str(error)
+            return result
+        if presentation_map is None:
+            return result
+        try:
+            strings = self.get_strings()
+        except MusicServiceException as error:
+            result.presentation_error = str(error)
+            strings = None
+        language = lang or self.language
+        for item in result:
+            item.layout = presentation_map.layout_for(item, strings, language)
+            if isinstance(item, MusicServiceBrowseSection):
+                for child in item.items:
+                    child.layout = presentation_map.layout_for(child, strings, language)
+        container_type = ""
+        if isinstance(result.raw, Mapping):
+            if "views" in result.raw:
+                # Modern root pages mark displayType as deprecated; each view
+                # owns its own layout. The root display is the map's root node.
+                if "__root__" in presentation_map.display_types:
+                    container_type = "__root__"
+            else:
+                container_type = result.raw.get("displayType", "") or ""
+        if (
+            not container_type
+            and result.requested_id in ("", "root")
+            and "__root__" in presentation_map.display_types
+        ):
+            container_type = "__root__"
+        if container_type:
+            result.layout = presentation_map.layout_for(
+                container_type, strings, language
+            )
+        elif (
+            result.transport == "smapi"
+            and isinstance(parent_item, MusicServiceBrowseItem)
+            and parent_item.source_transport != "content-section"
+        ):
+            result.layout = presentation_map.layout_for(parent_item, strings, language)
+        result.presentation = presentation_map.to_dict(strings, language)
+        return result
+
+    def _content_root(self):
+        content_device_id = self.device_id
+        if self.account.udn:
+            try:
+                content_device_id = _account_content_device_id(
+                    self.device.household_id, self.account
+                )
+            except MusicServiceAuthException:
+                # Anonymous accounts have a bare SA_RINCON..._ UDN with no
+                # account UID; use the household device identity instead.
+                pass
+        headers = _content_headers(
+            self.descriptor,
+            self.account,
+            content_device_id,
+            self.controller_id,
+            self.time_zone,
+            self.explicit_content,
+            language=self.language,
+        )
+
+        for attempt in range(2):
+            try:
+                response = self.session.get(
+                    self._content_endpoint, headers=headers, timeout=20
+                )
+            except requests.RequestException as error:
+                raise MusicServiceException(
+                    f"{self.descriptor.service_name} content browse failed: {error}"
+                ) from error
+            if response.status_code != 401 or attempt == 1:
+                break
+            if not self.allow_credential_refresh:
+                raise MusicServiceAuthException(
+                    f"{self.descriptor.service_name} content browse "
+                    "returned HTTP 401"
+                )
+            try:
+                # Keep the existing plain-household refresh identity. Browsing
+                # uses the account-scoped client and must discard any session
+                # associated with the replaced credentials.
+                self._make_client(self.device.household_id).refresh_auth_token()
+                self._client.session_id = ""
+            except _BrowseSoapFault as fault:
+                # refreshAuthToken can fault (e.g. a transient HTTP 504); the
+                # private fault type must not escape the public boundary.
+                raise fault.as_music_service_exception() from fault
+            headers = _content_headers(
+                self.descriptor,
+                self.account,
+                content_device_id,
+                self.controller_id,
+                self.time_zone,
+                self.explicit_content,
+                language=self.language,
+            )
+
+        if response.status_code != 200:
+            raise MusicServiceException(
+                f"{self.descriptor.service_name} content browse returned "
+                f"HTTP {response.status_code}"
+            )
+        try:
+            page = response.json()
+        except ValueError as error:
+            raise MusicServiceException(
+                f"{self.descriptor.service_name} content browse returned "
+                "invalid JSON"
+            ) from error
+        if not isinstance(page, Mapping):
+            raise MusicServiceException("Content browse root was not an object")
+
+        sections = []
+        for view_value in _as_list(page.get("views")):
+            view = _as_mapping(view_value)
+            identity = _as_mapping(view.get("id"))
+            content = _as_mapping(view.get("content"))
+            container = _as_mapping(content.get("container"))
+            object_id = _as_string(identity.get("objectId"))
+            if not container or not object_id:
+                continue
+            embedded = [
+                normalized
+                for raw_item in _as_list(view.get("items"))
+                for normalized in [
+                    _content_item(raw_item, section=object_id, browser=self)
+                ]
+                if normalized is not None
+            ]
+            title = _as_string(container.get("name"))
+            policies = _as_mapping(view.get("browsePolicies"))
+            can_enumerate = _explicit_bool(policies.get("canEnumerate"))
+            can_play = _explicit_bool(policies.get("canPlay"))
+            can_add_to_favorites = _explicit_bool(policies.get("canAddToFavorites"))
+            is_ephemeral = _explicit_bool(policies.get("isEphemeral"))
+            is_favorite = _explicit_bool(policies.get("isFavorite"))
+            total = (
+                int(view["total"]) if view.get("total") is not None else len(embedded)
+            )
+            sections.append(
+                MusicServiceBrowseSection(
+                    item_id=object_id,
+                    album_art_uri=_artwork_uri(view) or _artwork_uri(container),
+                    title=title,
+                    display_type=view.get("displayType", ""),
+                    items=embedded,
+                    total=total,
+                    can_enumerate=can_enumerate,
+                    can_play=can_play,
+                    can_add_to_favorites=can_add_to_favorites,
+                    is_ephemeral=is_ephemeral,
+                    is_favorite=is_favorite,
+                    raw=dict(view),
+                )
+            )
+
+        return MusicServiceBrowseResult(
+            sections,
+            transport="content",
+            requested_id="root",
+            endpoint=self._content_endpoint,
+            raw=page,
+        )
+
+    def get_metadata(
+        self,
+        item="root",
+        index=0,
+        count=100,
+        recursive=False,
+        include_presentation=False,
+        lang=None,
+    ):
+        """Browse a root/container using the configured service transport.
+
+        Pass a browse item, a typed home section or a provider ID.
+
+        When ``include_presentation`` is true, each item receives a resolved
+        ``layout`` from the service presentation map and the result carries
+        the container layout and full presentation data.
+        """
+        object_id = item.item_id if isinstance(item, MusicServiceBrowseItem) else item
+
+        # Even an explicit section called "root" is an enumeration request.
+        if (
+            isinstance(item, str)
+            and object_id in ("", "root")
+            and not recursive
+            and self.root_transport == "content"
+        ):
+            result = self._content_root()
+            return (
+                self.attach_presentation(result, lang=lang)
+                if include_presentation
+                else result
+            )
+
+        page = self._client.get_metadata(object_id, index, count, recursive)
+
+        items = [smapi_item(record, self) for record in page["items"]]
+        result = MusicServiceBrowseResult(
+            items,
+            index=page["index"],
+            total=page["total"],
+            transport="smapi",
+            requested_id=object_id,
+            raw=page,
+            provider_count=page["count"],
+        )
+        result.pagination_error = _page_error(page, index)
+        return (
+            self.attach_presentation(result, lang=lang, parent_item=item)
+            if include_presentation
+            else result
+        )
+
+    def search(
+        self,
+        category,
+        term="",
+        index=0,
+        count=100,
+        variant="all",
+        include_presentation=False,
+        variant_indices=None,
+        mapped_id=None,
+    ):
+        """Search one provider category or combine explicitly selected routes.
 
         Args:
-            category (str): The search category to use. Standard Sonos search
-                categories are 'artists', 'albums', 'tracks', 'playlists',
-                'genres', 'stations', 'tags'. Not all are available for each
-                music service. Call available_search_categories for a list for
-                this service.
+            category (str): The search category (eg ``'artists'``). See
+                :attr:`MusicService.available_search_categories`.
             term (str): The term to search for.
             index (int): The starting index. Default 0.
             count (int): The maximum number of items to return. Default 100.
-            variant (str): Which search variant to use, or ``'all'`` to search
-                every variant the service offers and merge the results. When
-                omitted, the last mapping for the category is searched,
-                matching the pre-variant behavior. See
-                :attr:`available_search_variants` for the variant names a
-                service supports.
-
-        Returns:
-            SearchResult: The search results.
-
-        See also:
-            The Sonos `search API <http://musicpartners.sonos.com/node/86>`_
+            variant (str): Choose one variant. By default, search
+                every variant and merge the results.
+                Available variants are listed per category by
+                :attr:`MusicService.available_search_variants`.
+            mapped_id (str, optional): Restrict the search to a provider ID
+                advertised for this category.
+            variant_indices (dict, optional): Per-route starting indexes
+                for merged pagination, keyed by the returned route_key.
+                Routes not present use ``index``. Set a route's offset to None to
+                skip it, or reuse the previous result's next_variant_indices.
         """
-        search_variants = self._get_search_variants().get(category, None)
-        if search_variants is None:
-            raise MusicServiceException(
-                f"{self.service_name} does not support the '{category}' search category"
+        variants = select_routes(self._search_variants(), category, variant, mapped_id)
+
+        client = self._client
+        merged_items = []
+        total = 0
+        raw = []
+        variant_pages = []
+        next_indices = {}
+        pagination_error = ""
+        offsets = variant_indices or {}
+        for variant_name, route_id in variants:
+            # A group can advertise multiple service IDs for one category.
+            # Its label alone is not a unique pagination route.
+            route_key = json.dumps([variant_name, route_id], separators=(",", ":"))
+            offset = offsets.get(route_key, index)
+            next_indices[route_key] = None
+            if offset is None:
+                continue
+            start_index = int(offset)
+            page = client.search(route_id, term, start_index, count)
+            issue = _page_error(page, start_index)
+            next_index = page["index"] + page["count"]
+            if issue:
+                if not pagination_error or issue == "wrong-page":
+                    pagination_error = issue
+            elif next_index < page["total"]:
+                next_indices[route_key] = next_index
+            page_items = []
+            for record in page["items"]:
+                item = smapi_item(record, self)
+                item.variant = variant_name
+                page_items.append(item)
+                merged_items.append(item)
+            total += page["total"]
+            raw.append(page)
+            variant_pages.append(
+                {
+                    "variant": variant_name,
+                    "mapped_id": route_id,
+                    "route_key": route_key,
+                    "reported": page.get("reported", {}),
+                    "index": page["index"],
+                    "count": page["count"],
+                    "total": page["total"],
+                    "items": page_items,
+                }
             )
-
-        if variant is None:
-            search_variants = search_variants[-1:]
-
-        if variant not in (None, "all"):
-            search_variants = [
-                entry for entry in search_variants if entry[0] == variant
-            ]
-            if not search_variants:
-                raise MusicServiceException(
-                    "%s does not offer the '%s' search variant for '%s'; "
-                    "available variants: %s"
-                    % (
-                        self.service_name,
-                        variant,
-                        category,
-                        ", ".join(
-                            entry[0] for entry in self._get_search_variants()[category]
-                        ),
-                    )
-                )
-
-        results = []
-        total_matches = 0
-        for _variant, search_category in search_variants:
-            response = self.soap_client.call(
-                "search",
-                [
-                    ("id", search_category),
-                    ("term", term),
-                    ("index", index),
-                    ("count", count),
-                ],
-            )
-            result = parse_response(self, response, category)
-            results.append(result)
-            if result.total_matches is not None:
-                total_matches += result.total_matches
-
-        if len(results) == 1:
-            return results[0]
-
-        merged = results[0].__class__(
-            [item for result in results for item in result],
-            category,
-            sum(result.number_returned for result in results),
-            total_matches or None,
-            results[0].update_id,
+        result = MusicServiceBrowseResult(
+            merged_items,
+            index=variant_pages[0]["index"] if len(variant_pages) == 1 else index,
+            total=total,
+            transport="smapi",
+            requested_id=category,
+            search_type=category,
+            variant_pages=variant_pages,
+            raw=raw,
+            provider_count=(
+                variant_pages[0]["count"] if len(variant_pages) == 1 else None
+            ),
         )
-        return merged
+        result.next_variant_indices = next_indices
+        result.pagination_error = pagination_error
+        return self.attach_presentation(result) if include_presentation else result
 
-    def get_media_metadata(self, item_id):
-        """Get metadata for a media item.
+    def artwork_sizes(self, *, browse_icon=False):
+        """Return the declared pixel sizes in the selected ratio map."""
+        mapping = self._optional(self.get_presentation_map)
+        if mapping is None:
+            return ()
+        return tuple(
+            sorted(
+                mapping.browse_icon_size_map
+                if browse_icon
+                else mapping.artwork_size_map
+            )
+        )
 
-        Args:
-            item_id (str): The item for which metadata is required.
+    def artwork_uri(self, item, size, *, browse_icon=False):
+        """Resolve the exact size or return an empty URI for an unknown ratio."""
+        uri = item if isinstance(item, str) else item.album_art_uri
+        mapping = (
+            self._optional(self.get_presentation_map)
+            if uri and "{ratio}" in uri
+            else None
+        )
+        mapping = mapping or PresentationMap()
+        resolved = mapping.artwork_uri(uri, size, browse_icon=browse_icon)
+        return "" if "{ratio}" in resolved else resolved
 
-        Returns:
-            ~collections.OrderedDict: The item's metadata, or `None`
-
-        See also:
-            The Sonos `getMediaMetadata API
-            <http://musicpartners.sonos.com/node/83>`_
-        """
-        response = self.soap_client.call("getMediaMetadata", [("id", item_id)])
-        return response.get("getMediaMetadataResult", None)
+    def get_media_metadata(self, item):
+        """Return provider metadata for one item without changing playback."""
+        object_id = item.item_id if isinstance(item, MusicServiceBrowseItem) else item
+        record = self._client.get_media_metadata(object_id)
+        if record.get("id") and record["id"] != object_id:
+            raise MusicServiceException("Provider returned different item metadata")
+        return smapi_item({**record, "id": object_id, "kind": "mediaMetadata"}, self)
 
     def get_media_uri(self, item_id):
-        """Get a streaming URI for an item.
+        """Read the provider streaming URI for one ID."""
+        return self._client.get_media_uri(item_id)
 
-        Note:
-           You should not need to use this directly. It is used by the Sonos
-           players (not the controllers) to obtain the uri of the media
-           stream. If you want to have a player play a media item,
-           you should add it to the queue using its id and let the
-           player work out where to get the stream from (see `On Demand
-           Playback <http://musicpartners.sonos.com/node/421>`_ and
-           `Programmed Radio <http://musicpartners.sonos.com/node/422>`_)
+    @staticmethod
+    def _related_actions(relations):
+        """Summarize individual actions, leaving request details in relations."""
+        for wrapper in relations.get("actions", []):
+            entries = wrapper.get("action", [])
+            if isinstance(entries, Mapping):
+                entries = [entries]
+            for entry in _as_list(entries):
+                if isinstance(entry, Mapping):
+                    action_type = _as_string(entry.get("actionType"))
+                    details = _as_mapping(entry.get(action_type + "Action"))
+                    yield {
+                        "id": _as_string(entry.get("id")),
+                        "title": _as_string(entry.get("title")),
+                        "action_type": action_type,
+                        "refresh_on_success": _explicit_bool(
+                            details.get("refreshOnSuccess")
+                        ),
+                        "success_message_id": _as_string(
+                            entry.get("successMessageStringId")
+                        ),
+                        "failure_message_id": _as_string(
+                            entry.get("failureMessageStringId")
+                        ),
+                        "show_in_browse": _explicit_bool(entry.get("showInBrowse")),
+                    }
 
-        Args:
-            item_id (str): The item for which the URI is required
+    def get_extended_metadata(self, item):
+        """Return the primary resource, typed relations and text descriptors."""
+        object_id = item.item_id if isinstance(item, MusicServiceBrowseItem) else item
+        data = self._client.get_extended_metadata(object_id)
+        primary = data.get("primary")
+        return {
+            "primary": smapi_item(primary, self) if primary else None,
+            "items": [smapi_item(record, self) for record in data["items"]],
+            "relations": data["relations"],
+            "actions": list(self._related_actions(data["relations"])),
+            "text": data["text"],
+            "raw": data["raw"],
+        }
 
-        Returns:
-            str: The item's streaming URI.
-        """
-        response = self.soap_client.call("getMediaURI", [("id", item_id)])
-        return response.get("getMediaURIResult", None)
+    def get_extended_metadata_text(self, item, metadata_type):
+        """Return the provider text body for one declared relatedText entry."""
+        object_id = item.item_id if isinstance(item, MusicServiceBrowseItem) else item
+        return self._client.get_extended_metadata_text(object_id, metadata_type)
 
     def get_last_update(self):
-        """Get last_update details for this music service.
+        """Return the provider's opaque catalog and favorites version strings."""
+        return self._client.get_last_update()
 
-        Returns:
-            ~collections.OrderedDict: A dict with keys 'catalog',
-            and 'favorites'. The value of each is a string which changes
-            each time the catalog or favorites change. You can use this to
-            detect when any caches need to be updated.
+    def refresh_if_changed(self):
+        """Check the active account once and invalidate stale browse configuration.
+
+        The first observation of each version establishes its baseline.
+        Return True when a known version changes and automatic refresh is
+        enabled. The caller can then reload its visible page. No background
+        requests are scheduled. Disabled refresh leaves the baseline intact.
         """
-        # TODO: Maybe create a favorites/catalog cache which is invalidated
-        # TODO: when these values change?
-        response = self.soap_client.call("getLastUpdate")
-        return response.get("getLastUpdateResult", None)
-
-    def get_extended_metadata(self, item_id):
-        """Get extended metadata for a media item, such as related items.
-
-        Args:
-            item_id (str): The item for which metadata is required.
-
-        Returns:
-            ~collections.OrderedDict: The item's extended metadata or None.
-
-        See also:
-            The Sonos `getExtendedMetadata API
-            <http://musicpartners.sonos.com/node/128>`_
-        """
-        response = self.soap_client.call("getExtendedMetadata", [("id", item_id)])
-        return response.get("getExtendedMetadataResult", None)
-
-    def get_extended_metadata_text(self, item_id, metadata_type):
-        """Get extended metadata text for a media item.
-
-        Args:
-            item_id (str): The item for which metadata is required
-            metadata_type (str): The type of text to return, eg
-                ``'ARTIST_BIO'``, or ``'ALBUM_NOTES'``. Calling
-                `get_extended_metadata` for the item will show which extended
-                metadata_types are available (under relatedBrowse and
-                relatedText).
-
-        Returns:
-            str: The item's extended metadata text or None
-
-        See also:
-            The Sonos `getExtendedMetadataText API
-            <http://musicpartners.sonos.com/node/127>`_
-        """
-        response = self.soap_client.call(
-            "getExtendedMetadataText", [("id", item_id), ("type", metadata_type)]
+        update = self.get_last_update()
+        if _explicit_bool(update.get("autoRefreshEnabled")) is False:
+            return False
+        versions = {
+            key: update[key]
+            for key in ("catalog", "favorites")
+            if isinstance(update.get(key), str) and update[key]
+        }
+        changed = any(
+            key in self._versions and self._versions[key] != value
+            for key, value in versions.items()
         )
-        return response.get("getExtendedMetadataTextResult", None)
+        if changed:
+            self.invalidate_caches()
+        self._versions.update(versions)
+        return changed
 
-    def get_scroll_indices(self, item_id):
-        """Get the scroll indices for a container.
+    def get_scroll_indices(self, item):
+        """Return the scroll index entries for one container (jump bars)."""
+        if isinstance(item, MusicServiceBrowseItem) and item.can_scroll is False:
+            raise MusicServiceException(
+                f"{item.title or item.item_id} does not support scroll indices"
+            )
+        object_id = item.item_id if isinstance(item, MusicServiceBrowseItem) else item
+        return self._client.get_scroll_indices(object_id)
 
-        The provider returns the position and identity of jump-point items in
-        the container's sorted order, used for alphabetical navigation.
+    def invalidate_caches(self):
+        """Drop the manifest, presentation map, strings and search categories."""
+        self._manifest = None
+        self._presentation_map = None
+        self._strings = None
+        self._classic_search_cache = None
+        self._content_endpoint = ""
 
-        Args:
-            item_id (str): The id of a browsable container.
-
-        Returns:
-            ~collections.OrderedDict: The provider's scroll index entries.
-        """
-        response = self.soap_client.call("getScrollIndices", [("id", item_id)])
-        return response.get("getScrollIndicesResult", None)
-
-    def set_played_seconds(self, item_id, seconds):
-        """Report listening progress for an item to the provider.
-
-        Args:
-            item_id (str): The id of a playable item.
-            seconds (int): The number of seconds played so far.
-        """
-        self.soap_client.call(
-            "setPlayedSeconds", [("id", item_id), ("seconds", int(seconds))]
-        )
+    def set_played_seconds(self, item, seconds):
+        """Report listening progress for one item back to the provider."""
+        object_id = item.item_id if isinstance(item, MusicServiceBrowseItem) else item
+        self._client.set_played_seconds(object_id, seconds)

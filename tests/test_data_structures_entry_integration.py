@@ -2,7 +2,7 @@
 
 import pytest
 
-from soco.data_structures_entry import from_didl_string
+from soco.data_structures import from_didl_string
 from soco.data_structures import (
     to_didl_string,
     DidlMusicTrack,

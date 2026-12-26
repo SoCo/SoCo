@@ -615,23 +615,12 @@ def test_list_of_music_info_items_indexing(list_class, extra_args):
         result[4]  # pylint: disable=pointless-statement
 
 
-def test_list_of_music_info_items_legacy_metadata_access():
-    """Test that the deprecated dict-style metadata access still works"""
+def test_search_metadata_uses_attributes_only():
     result = data_structures.SearchResult(["a", "b"], "tracks", 2, 5, 1)
-    with pytest.warns(UserWarning):
-        assert result["total_matches"] == 5
-    with pytest.warns(UserWarning):
-        assert result["search_type"] == "tracks"
-    with pytest.warns(UserWarning):
-        assert result["item_list"] == ["a", "b"]
-
-
-def test_from_didl_string_import_locations():
-    """from_didl_string lives in data_structures, and the old
-    data_structures_entry import still gives the same function."""
-    from soco import data_structures_entry
-
-    assert data_structures_entry.from_didl_string is data_structures.from_didl_string
+    assert (result.total_matches, result.search_type) == (5, "tracks")
+    assert list(result) == ["a", "b"]
+    with pytest.raises(TypeError):
+        _ = result["item_list"]
 
 
 def test_parsed_didl_objects_are_independent():

@@ -2,22 +2,18 @@
 
 This module deliberately contains no credential decryption or envelope code.
 Callers supply :class:`ConfiguredMusicServiceAccount` records through a
-credential provider (see :class:`soco.music_services.browser.MusicServiceBrowser`)
+credential provider (see :class:`soco.music_services.music_service.MusicService`)
 or pass an account explicitly.
 """
 
 import re
 from datetime import datetime
 
-from ...exceptions import MusicServiceAuthException
+from ..exceptions import MusicServiceAuthException
 
 
 class ConfiguredMusicServiceAccount:
-    """Credentials for one music-service account supplied by the caller.
-
-    Intentionally separate from :class:`soco.music_services.accounts.Account`
-    (the legacy ``/status/accounts`` model).
-    """
+    """Credentials for one music-service account supplied by the caller."""
 
     def __init__(
         self,
@@ -35,6 +31,8 @@ class ConfiguredMusicServiceAccount:
         ms_sig="",
     ):
         self.service_id = int(service_id)
+        if not str(serial_number).isascii() or not str(serial_number).isdigit():
+            raise ValueError("serial_number must be a nonnegative integer")
         self.serial_number = int(serial_number)
         self.udn = udn
         self.username = username

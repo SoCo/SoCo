@@ -16,6 +16,7 @@ from .data_structures import (
     DidlObject,
     DidlFavorite,
     DidlPerson,
+    as_didl,
     from_didl_string,
     to_didl_string,
 )
@@ -90,6 +91,7 @@ class Favorites:
 
         See :ref:`examples_favorites` for usage examples.
         """
+        item = as_didl(item, purpose="favorite")
         if not isinstance(item, DidlObject):
             raise TypeError(f"item must be a DidlObject, got {type(item)!r}")
         if (title if title is not None else item.title) == "":

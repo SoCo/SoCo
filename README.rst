@@ -25,12 +25,9 @@ Support for these services is an ongoing effort. See the project's `GitHub Issue
 Music Services
 --------------
 
-A music-service browsing API is available alongside the legacy
-``MusicService`` API. It supports services which use the newer
-manifest/content-home-page transport as well as legacy SMAPI, and exposes
-catalogue, presentation-map, strings, search and playback-resource helpers.
-It does not modify household account state; optional in-memory token refresh
-is available.
+Use ``MusicService`` to browse or search one account. It reads provider
+home pages and SMAPI records. Results are lists with pagination metadata.
+Select an account explicitly when several are available.
 
 Credentials are supplied by the caller. SoCo does not decrypt or read the
 credentials stored by Sonos; pass an explicit
@@ -38,7 +35,7 @@ credentials stored by Sonos; pass an explicit
 
 .. code:: python
 
-    from soco.music_services import ConfiguredMusicServiceAccount, MusicServiceBrowser
+    from soco.music_services import ConfiguredMusicServiceAccount, MusicService
 
     # Replace the example identity and credentials with your own.
     account = ConfiguredMusicServiceAccount(
@@ -48,16 +45,16 @@ credentials stored by Sonos; pass an explicit
         token="...",
         key="...",
     )
-    browser = MusicServiceBrowser("Spotify", account=account)
+    service = MusicService("Spotify", account=account)
 
-    root = browser.get_metadata()       # the root container
-    for item in root.items:             # MusicServiceBrowseItem objects
+    root = service.get_metadata()       # the root container
+    for item in root:             # MusicServiceBrowseItem objects
         print(item.title, item.item_id)
 
-    if root.items and root.items[0].can_browse:
-        child = browser.get_metadata(root.items[0])
-    tracks = browser.search("tracks", "miles davis")
-    for track in tracks.items:
+    if root and root[0].can_browse:
+        child = service.get_metadata(root[0])
+    tracks = service.search("tracks", "miles davis")
+    for track in tracks:
         print(track.title, track.artist)
 
 Credential provider hook
@@ -73,7 +70,7 @@ callable (or an object with a ``get_accounts`` method) accepting ``device`` and
     def credential_provider(device=None, timeout=8):
         return [account]
 
-    browser = MusicServiceBrowser("Spotify", credential_provider=credential_provider)
+    service = MusicService("Spotify", credential_provider=credential_provider)
 
 A separate package can implement this hook to supply decrypted credentials
 and account management without putting credential decryption in SoCo itself.
@@ -81,66 +78,35 @@ and account management without putting credential decryption in SoCo itself.
 Playback
 ^^^^^^^^
 
-``MusicServiceBrowser.play`` plays the *player-resolved* way for most services:
-streams are resolved by the player itself from the item's type and MIME, so
-the player does not receive provider credentials (``x-sonosapi-stream:``,
-``x-sonos-http:``, ``x-sonosapi-hls:``, ...). The browser still authenticates
-its own provider requests.
-
-Pass a provider ID to ``sonos_uri_from_id()`` or ``play()`` to look up its
-metadata. Passing a browse item with a known type and MIME avoids that extra
-request. Provider IDs are opaque. Supply the original ID without adding a
-Sonos DIDL prefix.
-
-Spotify tracks are resolved MIME-aware to ``x-sonos-spotify:`` resources with
-the Spotify protocol information and selected account UDN in DIDL metadata.
-This is the same ordinary resource path whether ``play`` receives a browsed
-item or its raw item id, so equivalent calls do not silently choose different
-transport mechanisms::
-
-    if tracks.items:
-        track = tracks.items[0]
-        browser.play(track)  # Alternatively, browser.play(track.item_id)
-
-This helper does **not** implement Spotify Connect/DirectControl virtual-line-in
-(``x-sonos-vli:``) playback. DirectControl has its own session lifecycle and
-protocol handling beyond ordinary music-service URI playback, so it is kept
-separate from this high-level playback path for now.
-
-For a physical queue, choose one operation. These calls use the group
-coordinator and the account associated with the browser. A linked service
-may require its account-specific UDN even when the track URI includes the
-account serial number.
+Pass a result directly to the group coordinator. It resolves the item
+using the selected account and sends the same SOAP transport commands
+used for local music. Queue positions start at one and playback indices
+start at zero.
 
 .. code:: python
 
-    browser.add_to_queue(track)                # Append without starting
-    browser.add_to_queue(album, as_next=True)  # Play Next, including in shuffle
-    browser.play_now(track)                    # Insert and start
-    browser.play_now(playlist, device=other_room.group.coordinator)
+    player = service.device.group.coordinator
+    if tracks:
+        first = player.add_to_queue(tracks[0])
+        player.play_from_queue(first - 1)
 
-``add_to_queue()`` returns the one-based first position and track count.
-``play_now()`` returns the count. Both support tracks, episodes, albums and
-playlists. Use ``play()`` for direct streams and stations.
+Use ``player.add_to_queue(album, as_next=True)`` to play an album next,
+or ``player.play_now(album, start_index=2)`` to start its third track.
+A selected episode in a browsable show also requires a starting index.
+Use ``player.play_uri(station)`` for direct playback.
 
-Use ``play_container()`` to append a collection and start it, or
-``add_container_to_queue()`` to enqueue it without starting playback.
-Queue replacement and shuffle changes require explicit arguments.
-
-.. code:: python
-
-    browser.play_container(album)
-    browser.play_container(show, start_index=2)  # Third episode
+For device linking, use ``ServiceDescriptor.begin_authentication()`` and
+``complete_authentication()`` on the same descriptor. Open the linked
+account with ``MusicService.from_token_store(descriptor, serial_number=sn,
+udn=udn)``. The service exposes its provider details as ``service.descriptor``.
 
 ``item.can_browse`` handles collections with an omitted enumeration flag.
 ``item.can_enumerate`` and ``item.can_play`` retain the provider's original
-flags, including ``None``. The browser searches all variants of a category
+flags, including ``None``. The service searches all variants of a category
 by default. Use ``variant`` or ``mapped_id`` to narrow the search.
-Classic categories also accept plural aliases such as ``tracks`` for
-``track``. An exact category ID always takes precedence.
 
 Use ``item.resource_type`` for browsing and pass the original item to
-``play()``. For example, a provider can send a ``track`` with
+``player.play_now()``. For example, a provider can send a ``track`` with
 ``semantic_type="episode.podcast"``. Its resource type is ``episode``
 and its ``item_type`` stays ``track``. Where supplied, ``podcast_id``,
 ``podcast``, ``position_ms`` and ``is_completed`` describe the episode.
@@ -148,7 +114,7 @@ and its ``item_type`` stays ``track``. Where supplied, ``podcast_id``,
 ``durationMillis`` value. Playlist flags such as ``read_only`` and
 ``renameable`` are independent of playback and shuffle permissions.
 
-``browser.get_extended_metadata(item)["actions"]`` lists individual
+``service.get_extended_metadata(item)["actions"]`` lists individual
 provider actions with their IDs, titles, action types and optional
 ``show_in_browse`` flags. Each summary also carries ``refresh_on_success``,
 ``success_message_id`` and ``failure_message_id``. Callers can resolve these
@@ -159,24 +125,24 @@ TuneIn's built-in account works without a credential provider:
 
 .. code:: python
 
-    radio = MusicServiceBrowser("TuneIn", device=speaker)
+    radio = MusicService("TuneIn", device=speaker)
     stations = radio.search("stations", "KEXP")
-    if stations.items:
-        station = stations.items[0]
+    if stations:
+        station = stations[0]
         print(radio.artwork_uri(station, size=200))
-        radio.play(station)
+        speaker.group.coordinator.play_uri(station)
 
 ``album_art_uri`` retains the original URL or template. ``artwork_uri()``
 uses the requested dimensions and the exact advertised substitution.
-Use ``browser.artwork_sizes()`` to discover sizes for a ratio template.
+Use ``service.artwork_sizes()`` to discover sizes for a ratio template.
 Pass ``browse_icon=True`` to either helper for the icon map. If the requested
-ratio is unavailable, the browser returns an empty URI. The lower-level
+ratio is unavailable, the service returns an empty URI. The lower-level
 ``PresentationMap.artwork_uri()`` leaves unmatched tokens intact.
 
 Item layouts resolve localized templates while the original string tables
 remain available. ``localized_strings()`` tries the requested locale, then
 the same language, then English. Use ``strings.localized(tag, fallback=False)``
-for an exact match. ``browser.page_size`` defaults to 100. The presentation
+for an exact match. ``service.page_size`` defaults to 100. The presentation
 map retains the original advertised value. When optional presentation
 assets fail, the browse result exposes ``presentation_error`` alongside
 the items.
@@ -191,34 +157,16 @@ Both are parsed and exposed read-only:
 
 .. code:: python
 
-    pmap = browser.get_presentation_map()     # None if not advertised
+    pmap = service.get_presentation_map()     # None if not advertised
     print(pmap.search_variants())             # {category: [(variant, id)]}
     print(pmap.artwork_size_map, pmap.display_types)
 
-    strings = browser.get_strings()           # localized string tables
+    strings = service.get_strings()           # localized string tables
     print(strings.localized("en-US")["StartStation"])
     # "Start Station"
 
     resolved = pmap.resolve_strings(strings)  # StringIds -> display text
     print(resolved["menu_item_overrides"])
-
-Not a drop-in replacement
-^^^^^^^^^^^^^^^^^^^^^^^^^
-
-The new API intentionally does not mirror every legacy ``MusicService`` call:
-
-- Browsing returns the new ``MusicServiceBrowseItem`` / result models rather
-  than the legacy ``MusicService`` data structures.
-- When a service has several configured accounts you must pick one explicitly
-  (``MusicServiceBrowser(service, account=...)``); the browser no longer
-  guesses which account to use.
-- Playback of individual items goes through ``play()``, which builds a
-  player-resolved URI and DIDL metadata. Albums, playlists and browsable
-  podcast shows use the separate container queue methods described above.
-
-The legacy ``MusicService`` API remains available for code that depends on it;
-the legacy API also gains search-variant support and clearer provider error
-handling.
 
 Installation
 ------------

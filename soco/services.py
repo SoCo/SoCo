@@ -91,7 +91,7 @@ class Vartype(namedtuple("VartypeBase", "datatype, default, list, range")):
 
 def _is_read_only_action(action):
     """Return whether a UPnP action only reads state, so may be cached."""
-    return action.startswith("Get") or action == "Browse"
+    return action.startswith("Get") or action in ("Browse", "ListAvailableServices")
 
 
 class Service:

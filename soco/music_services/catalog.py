@@ -5,7 +5,7 @@ through their descriptor or manifest. The presentation map references
 localized strings by id; the manifest advertises the ``strings`` document
 which resolves them. This module parses these documents into usable
 structures. The browser keeps the parsed results cached in memory, so the
-documents are only fetched once per :class:`MusicServiceBrowser` instance.
+documents are only fetched once per :class:`MusicService` instance.
 """
 
 import re
@@ -13,9 +13,47 @@ from collections.abc import Mapping
 
 import requests
 
-from ...exceptions import MusicServiceException
-from ...xml import XML
+from ..exceptions import MusicServiceException
+from ..xml import XML
 from .util import _as_mapping, _as_string, _explicit_bool, _local_name
+
+
+def search_routes(groups):
+    """Index ordered presentation groups by category and unique provider route."""
+    variants = {}
+    for group in groups:
+        for category in group["categories"]:
+            routes = variants.setdefault(category["id"], [])
+            route = (group["id"], category["mapped_id"])
+            if route not in routes:
+                routes.append(route)
+    return variants
+
+
+def select_routes(all_variants, category, variant, mapped_id=None):
+    """Resolve a category using only advertised provider routes."""
+    variants = all_variants.get(category)
+    if not variants:
+        categories = ", ".join(sorted(all_variants))
+        raise MusicServiceException(
+            f"Unknown search category {category!r}; available "
+            f"categories: {categories}"
+        )
+    if mapped_id is not None:
+        variants = [entry for entry in variants if entry[1] == mapped_id]
+        if not variants:
+            raise MusicServiceException(
+                f"Unknown search ID {mapped_id!r} for {category!r}"
+            )
+    if variant not in (None, "all"):
+        available = [entry[0] for entry in variants]
+        variants = [entry for entry in variants if entry[0] == variant]
+        if not variants:
+            raise MusicServiceException(
+                f"Unknown search variant {variant!r} for {category!r}; "
+                f"available variants: {', '.join(sorted(available))}"
+            )
+    return variants
 
 
 class StringTables:
@@ -159,21 +197,8 @@ class PresentationMap:
         )
 
     def search_variants(self):
-        """dict: The legacy ``{category: [(variant, mapped_id)]}`` mapping.
-
-        This is the same structure used by
-        :meth:`MusicService._get_search_variants`, so parsed presentation-map
-        data can feed search directly.  Categories which appear in several
-        ``<SearchCategories>`` blocks keep every ``(variant, mapped_id)``
-        pair, in document order.
-        """
-        variants = {}
-        for variant, entries in self.search_categories.items():
-            for entry in entries:
-                variants.setdefault(entry["id"], []).append(
-                    (variant, entry["mapped_id"])
-                )
-        return variants
+        """Return the ordered provider routes per category."""
+        return search_routes(self.search_categories_resolved())
 
     def display_type_id(self, item_or_id):
         """Return the presentation-map display-type id for an item or id."""
@@ -532,7 +557,8 @@ def parse_presentation_map(payload, uri="", version=None):
         elif block_type == "DisplayType":
             display_types = _parse_display_types(block)
         elif block_type == "Search":
-            search_categories = _parse_search_categories(block)
+            for variant, entries in _parse_search_categories(block).items():
+                search_categories.setdefault(variant, []).extend(entries)
         elif block_type == "InfoView":
             menu_item_overrides = _parse_menu_item_overrides(block)
         elif block_type == "StreamQualityBadgeDictionary":

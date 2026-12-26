@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 
-SOAP_ENV = "http://schemas.xmlsoap.org/soap/envelope/"
 SMAPI_NS = "http://www.sonos.com/Services/1.1"
 
 # User agent used for Sonos controller-style requests. Keep it explicit

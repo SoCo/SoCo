@@ -55,6 +55,10 @@ class DIDLMetadataError(CannotCreateDIDLMetadata):
     """
 
 
+class QueueError(SoCoException):
+    """An invalid queue response or a conflicting change during an edit."""
+
+
 class MusicServiceException(SoCoException):
     """An error relating to a third party music service.
 

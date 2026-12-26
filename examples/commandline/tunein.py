@@ -9,27 +9,10 @@ clip from each preset will be played.
 
 """
 
-
 import sys
 import time
 
 from soco import SoCo
-
-meta_template = """
-<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/"
-    xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"
-    xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/"
-    xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">
-    <item id="R:0/0/0" parentID="R:0/0" restricted="true">
-        <dc:title>{title}</dc:title>
-        <upnp:class>object.item.audioItem.audioBroadcast</upnp:class>
-        <desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">
-            {service}
-        </desc>
-    </item>
-</DIDL-Lite>"""
-
-tunein_service = "SA_RINCON65031_"
 
 if __name__ == "__main__":
 
@@ -45,24 +28,11 @@ if __name__ == "__main__":
         preset = int(sys.argv[2]) - 1
         limit = 1
 
-    mySonos = SoCo(speaker_ip)
-
-    if mySonos:
-        stations = mySonos.get_favorite_radio_stations(preset, limit)
-        print(
-            "returned %s of a possible %s radio stations:"
-            % (stations["returned"], stations["total"])
-        )
-    for station in stations["favorites"]:
-        print(station["title"])
-        uri = station["uri"]
-        # TODO seems at least & needs to be escaped - should move this to
-        # play_uri and maybe escape other chars.
-        uri = uri.replace("&", "&amp;")
-
-        metadata = meta_template.format(title=station["title"], service=tunein_service)
-
-        print(mySonos.play_uri(uri, metadata))
-
+    player = SoCo(speaker_ip).group.coordinator
+    stations = player.music_library.get_favorite_radio_stations(preset, limit)
+    print(f"Returned {len(stations)} of {stations.total_matches} radio stations")
+    for station in stations:
+        print(station.title)
+        player.play_uri(station)
         if len(sys.argv) == 2:
             time.sleep(10)

@@ -10,12 +10,12 @@ from collections import Counter
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from soco.music_services.browser import (
+from soco.music_services import (
     ConfiguredMusicServiceAccount,
-    MusicServiceBrowser,
+    MusicService,
 )
-from soco.music_services.browser.catalog import parse_presentation_map
-from soco.music_services.browser.models import _legacy_item
+from soco.music_services.catalog import parse_presentation_map
+from soco.music_services.models import smapi_item
 
 
 def read(directory, name):
@@ -37,15 +37,18 @@ def replay_home(page, presentation):
     session = Mock()
     manifest = Mock(status_code=200)
     manifest.json.return_value = {
-        "endpoints": [{"type": "browse", "uri": "https://fixture.invalid/home"}]
+        "schemaVersion": "1.0",
+        "endpoints": [{"type": "browse", "uri": "https://fixture.invalid/home"}],
     }
     home = Mock(status_code=200)
     home.json.return_value = page
     session.get.side_effect = [manifest, home]
     device = Mock(household_id="fixture")
     device.systemProperties.GetString.return_value = {"StringValue": "device"}
-    with patch("soco.music_services.browser.MusicService", return_value=service):
-        browser = MusicServiceBrowser(
+    with patch(
+        "soco.music_services.music_service.ServiceDescriptor", return_value=service
+    ):
+        browser = MusicService(
             "Fixture",
             ConfiguredMusicServiceAccount(204, 0, ""),
             device=device,
@@ -55,15 +58,15 @@ def replay_home(page, presentation):
     browser.get_strings = Mock(return_value=None)
     result = browser.get_metadata(include_presentation=True)
     assert result.transport == "content"
-    assert len(result.sections) == len(page["views"])
-    for section, source in zip(result.sections, page["views"]):
-        assert section.section_id == source["id"]["objectId"]
+    assert len(result) == len(page["views"])
+    for section, source in zip(result, page["views"]):
+        assert section.item_id == source["id"]["objectId"]
         assert len(section.items) == len(source["items"])
         for item, raw in zip(section.items, source["items"]):
             assert item.item_id == raw["id"]["objectId"]
-            assert item.section == section.section_id
+            assert item.section == section.item_id
             assert item.can_play is raw.get("browsePolicies", {}).get("canPlay")
-    return result.sections
+    return result
 
 
 def main():
@@ -90,7 +93,7 @@ def main():
     for name, total in (("apple-music-s104-songs", 596), ("sonos-radio", 5505)):
         page = read(args.directory, name + "-offset100")
         assert (page["index"], page["count"], page["total"]) == (100, 100, total)
-        rows = [_legacy_item(record) for record in page["items"]]
+        rows = [smapi_item(record) for record in page["items"]]
         assert len(rows) == 100
         assert all(item.item_id == raw["id"] for item, raw in zip(rows, page["items"]))
         if name == "sonos-radio":

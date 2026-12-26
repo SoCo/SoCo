@@ -18,7 +18,7 @@ import weakref
 from queue import Queue
 
 from . import config
-from .data_structures_entry import from_didl_string
+from .data_structures import from_didl_string
 from .exceptions import DIDLMetadataError, SoCoException, SoCoFault, EventParseException
 from .utils import camel_to_underscore
 from .xml import XML

@@ -6,12 +6,12 @@ from collections.abc import Mapping
 
 import requests
 
-from ...exceptions import MusicServiceAuthException, MusicServiceException
-from ...xml import XML
+from ..exceptions import MusicServiceAuthException, MusicServiceException
+from ..xml import XML
+from ..soap import SoapMessage
 from .util import (
     DESKTOP_USER_AGENT,
     SMAPI_NS,
-    SOAP_ENV,
     _artwork_uri,
     _as_mapping,
     _child_text,
@@ -33,7 +33,7 @@ def _normalize_media_record(node, provider_kind=None):
     return record
 
 
-def _media_page(root, operation, requested_index):
+def media_page(root, operation, requested_index):
     """Keep consumed rows separate from the number of usable media records."""
     results = _children(root, operation + "Result")
     if not results:
@@ -96,6 +96,20 @@ def _text_descriptor(node):
     if descriptor.get("attributes"):
         entry["attributes"] = descriptor["attributes"]
     return entry
+
+
+def device_identity(device):
+    """Return the SMAPI device and controller IDs for a speaker."""
+    device_id = device.systemProperties.GetString(
+        [("VariableName", "R_TrialZPSerial")]
+    )["StringValue"]
+    controller_id = str(
+        uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            f"soco-music-service-browser:" f"{device.household_id}:{device_id}",
+        )
+    )
+    return device_id, controller_id
 
 
 class _ConfiguredSmapiClient:
@@ -198,12 +212,9 @@ class _ConfiguredSmapiClient:
                     XML.SubElement(login_token, "key").text = self.account.key
             XML.SubElement(login_token, "householdId").text = self.household_id
 
-    def _envelope(self, action, fields, credential_mode="normal"):
-        # Some services (including SoundNode) reject prefixed SMAPI fields.
-        # Scope the default namespace to each header block and operation,
-        # without changing ElementTree's process-wide prefix registry.
-        envelope = XML.Element("s:Envelope", {"xmlns:s": SOAP_ENV})
-        header = XML.SubElement(envelope, "s:Header")
+    def _soap_header(self, credential_mode):
+        """Build only the SMAPI-specific header blocks."""
+        header = XML.Element("header")
         self._credentials(header, mode=credential_mode)
 
         # SMAPI context is included when capability bit 16 is set and a
@@ -215,11 +226,7 @@ class _ConfiguredSmapiClient:
                 filtering = XML.SubElement(context, "contentFiltering")
                 XML.SubElement(filtering, "explicit").text = "true"
 
-        body = XML.SubElement(envelope, "s:Body")
-        operation = XML.SubElement(body, action, {"xmlns": SMAPI_NS})
-        for name, value in fields.items():
-            XML.SubElement(operation, name).text = str(value)
-        return XML.tostring(envelope, encoding="utf-8")
+        return "".join(XML.tostring(block, encoding="unicode") for block in header)
 
     def _request(
         self, action, fields, credential_mode="normal", bearer_token=None, timeout=20
@@ -232,8 +239,6 @@ class _ConfiguredSmapiClient:
         headers = {
             "Connection": "close",
             "Accept-Encoding": "gzip",
-            "Content-Type": 'text/xml; charset="utf-8"',
-            "SOAPACTION": f'"{SMAPI_NS}#{action}"',
             "Accept-Language": self.language,
             "X-Sonos-Corr-Id": str(uuid.uuid4()),
             "X-Sonos-Controller-ID": self.controller_id,
@@ -247,13 +252,19 @@ class _ConfiguredSmapiClient:
             if getattr(self.account, "device_cert", ""):
                 headers["X-Sonos-DeviceCert"] = self.account.device_cert
 
+        message = SoapMessage(
+            endpoint,
+            action,
+            fields.items(),
+            http_headers=headers,
+            soap_action=f"{SMAPI_NS}#{action}",
+            namespace=SMAPI_NS,
+            soap_header=self._soap_header(credential_mode),
+            encoding_style=False,
+            timeout=timeout,
+        )
         try:
-            response = self.session.post(
-                endpoint,
-                data=self._envelope(action, fields, credential_mode),
-                headers=headers,
-                timeout=timeout,
-            )
+            response = message.send(self.session)
         except requests.RequestException as error:
             raise MusicServiceException(
                 f"{self.music_service.service_name} request failed: {error}"
@@ -362,7 +373,7 @@ class _ConfiguredSmapiClient:
         """Refresh browse credentials in memory without writing to the player.
 
         Credential refresh is enabled by default on
-        :class:`MusicServiceBrowser`; pass ``allow_credential_refresh=False``
+        :class:`MusicService`; pass ``allow_credential_refresh=False``
         to opt out. It is not a pure metadata read from the provider.
         """
         if self.account.token == "needs_reauth":
@@ -465,6 +476,36 @@ class _ConfiguredSmapiClient:
             )
         )
 
+    def _call(self, action, fields):
+        """Translate provider faults once at the public read/write boundary."""
+        try:
+            return self._request_with_refresh(action, fields)
+        except _BrowseSoapFault as fault:
+            raise fault.as_music_service_exception() from fault
+
+    def link(self, action, fields):
+        """Link an account using device identification alone."""
+        try:
+            root = self._request(
+                action,
+                {"householdId": self.household_id, **fields},
+                credential_mode="base",
+                bearer_token="",
+            )
+        except _BrowseSoapFault as fault:
+            raise fault.as_music_service_exception() from fault
+        return _as_mapping(_element_value(self._result_node(root, action)))
+
+    def _result(self, action, fields):
+        return self._result_node(self._call(action, fields), action)
+
+    @staticmethod
+    def _result_node(root, action):
+        results = _children(root, action + "Result")
+        if not results:
+            raise MusicServiceException(f"{action} response did not contain a result")
+        return results[0]
+
     def get_metadata(
         self,
         object_id="root",
@@ -502,7 +543,7 @@ class _ConfiguredSmapiClient:
                     or (
                         len(body) == 1
                         and _local_name(body[0].tag) == "getMetadataResponse"
-                        and not len(body[0])
+                        and len(body[0]) == 0
                         and not (body[0].text or "").strip()
                     )
                 ):
@@ -513,36 +554,24 @@ class _ConfiguredSmapiClient:
                         "items": [],
                         "reported": {},
                     }
-        return _media_page(root, "getMetadata", index)
+        return media_page(root, "getMetadata", index)
 
     def search(self, category_id, term, index=0, count=100):
         """Search a provider category and return normalized records."""
-        try:
-            root = self._request_with_refresh(
-                "search",
-                {
-                    "id": category_id,
-                    "term": term,
-                    "index": str(index),
-                    "count": str(count),
-                },
-            )
-        except _BrowseSoapFault as fault:
-            raise fault.as_music_service_exception() from fault
-        return _media_page(root, "search", index)
+        root = self._call(
+            "search",
+            {"id": category_id, "term": term, "index": str(index), "count": str(count)},
+        )
+        return media_page(root, "search", index)
+
+    def get_media_uri(self, object_id):
+        """Return the provider's getMediaURI result."""
+        return _element_value(self._result("getMediaURI", {"id": object_id}))
 
     def get_media_metadata(self, object_id):
         """Return provider metadata for one item id."""
-        try:
-            root = self._request_with_refresh("getMediaMetadata", {"id": object_id})
-        except _BrowseSoapFault as fault:
-            raise fault.as_music_service_exception() from fault
-        results = _children(root, "getMediaMetadataResult")
-        if not results:
-            raise MusicServiceException(
-                "getMediaMetadata response did not contain a result"
-            )
-        value = _element_value(results[0])
+        result = self._result("getMediaMetadata", {"id": object_id})
+        value = _element_value(result)
         mapping = _as_mapping(value)
         if mapping:
             result = dict(mapping)
@@ -552,16 +581,7 @@ class _ConfiguredSmapiClient:
 
     def get_extended_metadata(self, object_id):
         """Return the primary resource, typed relations and text descriptors."""
-        try:
-            root = self._request_with_refresh("getExtendedMetadata", {"id": object_id})
-        except _BrowseSoapFault as fault:
-            raise fault.as_music_service_exception() from fault
-        results = _children(root, "getExtendedMetadataResult")
-        if not results:
-            raise MusicServiceException(
-                "getExtendedMetadata response did not contain a result"
-            )
-        result = results[0]
+        result = self._result("getExtendedMetadata", {"id": object_id})
         primary = None
         records = []
         text_entries = []
@@ -615,35 +635,18 @@ class _ConfiguredSmapiClient:
         """Return the provider text body for one declared relatedText entry."""
         if not metadata_type:
             raise MusicServiceException("metadata_type is required")
-        try:
-            root = self._request_with_refresh(
-                "getExtendedMetadataText",
-                {"id": object_id, "type": metadata_type},
-            )
-        except _BrowseSoapFault as fault:
-            raise fault.as_music_service_exception() from fault
-        results = _children(root, "getExtendedMetadataTextResult")
-        if not results:
-            raise MusicServiceException(
-                "getExtendedMetadataText response did not contain a result"
-            )
-        value = _element_value(results[0])
+        result = self._result(
+            "getExtendedMetadataText", {"id": object_id, "type": metadata_type}
+        )
+        value = _element_value(result)
         if isinstance(value, Mapping):
             return dict(value)
         return value.strip() if isinstance(value, str) else value
 
     def get_last_update(self):
         """Return opaque catalog and favorites versions from the provider."""
-        try:
-            root = self._request_with_refresh("getLastUpdate", {})
-        except _BrowseSoapFault as fault:
-            raise fault.as_music_service_exception() from fault
-        results = _children(root, "getLastUpdateResult")
-        if not results:
-            raise MusicServiceException(
-                "getLastUpdate response did not contain a result"
-            )
-        value = _as_mapping(_element_value(results[0]))
+        result = self._result("getLastUpdate", {})
+        value = _as_mapping(_element_value(result))
         return dict(value) if value else {"value": value}
 
     def get_scroll_indices(self, object_id):
@@ -653,16 +656,7 @@ class _ConfiguredSmapiClient:
         the position and identity of the jump-point items in the container's
         sorted order. Entries are kept in the provider's own shape.
         """
-        try:
-            root = self._request_with_refresh("getScrollIndices", {"id": object_id})
-        except _BrowseSoapFault as fault:
-            raise fault.as_music_service_exception() from fault
-        results = _children(root, "getScrollIndicesResult")
-        if not results:
-            raise MusicServiceException(
-                "getScrollIndices response did not contain a result"
-            )
-        result = results[0]
+        result = self._result("getScrollIndices", {"id": object_id})
         entries = []
         total = None
         for child in result:
@@ -699,12 +693,7 @@ class _ConfiguredSmapiClient:
         ``seconds`` is the number of seconds played so far; services that
         track progress (podcasts, audiobooks) use it to resume playback.
         """
-        try:
-            self._request_with_refresh(
-                "setPlayedSeconds", {"id": object_id, "seconds": str(int(seconds))}
-            )
-        except _BrowseSoapFault as fault:
-            raise fault.as_music_service_exception() from fault
+        self._call("setPlayedSeconds", {"id": object_id, "seconds": str(int(seconds))})
 
 
 class _BrowseSoapFault(Exception):

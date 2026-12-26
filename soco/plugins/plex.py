@@ -27,12 +27,11 @@ Requires:
         >>> plugin.play_now(artist)     # Play all tracks from an artist
         >>> plugin.add_to_queue(track)  # Add track to the end of queue
         >>> pos = plugin.add_to_queue([album, playlist])  # Enqueue multiple
-        >>> s.play_from_queue(pos)      # Play items just enqueued
+        >>> s.play_from_queue(pos - 1)      # Play items just enqueued
 """
 
 from urllib.parse import quote
 
-from ..core import to_didl_string
 from ..data_structures import (
     DidlMusicAlbum,
     DidlMusicArtist,
@@ -40,7 +39,7 @@ from ..data_structures import (
     DidlPlaylistContainer,
 )
 from ..exceptions import SoCoException
-from ..music_services import MusicService
+from ..music_services import ServiceDescriptor
 from ..plugins import SoCoPlugin
 
 PREFIX_LOOKUP = {
@@ -90,13 +89,15 @@ class PlexPlugin(SoCoPlugin):
     def service_info(self):
         """Cache and return the service info of the Plex music service."""
         if not self._service_info:
-            self._service_info = MusicService.get_data_for_name(self.service_name)
+            self._service_info = ServiceDescriptor.get_data_for_name(
+                self.service_name, self.soco
+            )
         return self._service_info
 
     @property
     def service_id(self):
         """Return the service ID of the Plex music service."""
-        return self.service_info["ServiceID"]
+        return self.service_info["Id"]
 
     @property
     def service_type(self):
@@ -118,8 +119,8 @@ class PlexPlugin(SoCoPlugin):
                 plexapi.playlist.Playlist. Can also be a list of the above items.
             position (int): The index (1-based) at which the media should be
                 added. Default is 0 (append to the end of the queue).
-            as_next (bool): Whether this media should be played as the next
-                track in shuffle mode. This only works if "play_mode=SHUFFLE".
+            as_next (bool): Insert after the current queue track and request
+                shuffle priority. Leave position at zero when enabled.
 
                 Note: Enqueuing multi-track items like albums or playlists will
                 select one track randomly as the next item and shuffle the
@@ -130,27 +131,16 @@ class PlexPlugin(SoCoPlugin):
         """
         # Handle a list of Plex media items
         if isinstance(plex_media, list):
-            position_result = first_added_position = None
-
-            # If inserting into the queue, repeatedly insert the items in reverse order
-            media_items = reversed(plex_media) if (as_next or position) else plex_media
-
+            if not plex_media:
+                raise ValueError("Select at least one Plex item")
+            inserting = as_next or position
+            media_items = reversed(plex_media) if inserting else plex_media
+            first = None
             for media_item in media_items:
-                if as_next or position:
-                    # Insert each item at the initial queue position in reverse order
-                    position_result = self.add_to_queue(
-                        media_item,
-                        as_next=as_next,
-                        position=(first_added_position or position),
-                    )
-                else:
-                    # Append each item to the end of the queue in order
-                    position_result = self.add_to_queue(media_item)
-                first_added_position = first_added_position or position_result
-
-            if not as_next:
-                return first_added_position
-            return position_result
+                added = self.add_to_queue(media_item, position, as_next, **kwargs)
+                if first is None or inserting:
+                    first = added
+            return first
 
         plex_server = plex_media._server  # pylint: disable=protected-access
         try:
@@ -191,19 +181,9 @@ class PlexPlugin(SoCoPlugin):
             desc=desc,
         )
 
-        metadata = to_didl_string(item_didl)
         enqueued_uri = "x-rincon-cpcontainer:{}?sid={}&flags=8300&sn=9".format(
             item_didl.item_id, self.service_id
         )
-        response = self.soco.avTransport.AddURIToQueue(
-            [
-                ("InstanceID", 0),
-                ("EnqueuedURI", enqueued_uri),
-                ("EnqueuedURIMetaData", metadata),
-                ("DesiredFirstTrackNumberEnqueued", position),
-                ("EnqueueAsNext", int(as_next)),
-            ],
-            **kwargs,
+        return self.soco.add_uri_to_queue(
+            enqueued_uri, position, as_next, metadata=item_didl, **kwargs
         )
-        qnumber = response["FirstTrackNumberEnqueued"]
-        return int(qnumber)

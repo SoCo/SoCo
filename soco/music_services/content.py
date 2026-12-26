@@ -6,7 +6,7 @@ from collections.abc import Mapping
 
 import requests
 
-from ...exceptions import MusicServiceException
+from ..exceptions import MusicServiceException
 from .models import MusicServiceBrowseItem, _resource_fields
 from .util import (
     DESKTOP_USER_AGENT,
@@ -20,14 +20,8 @@ from .util import (
 
 
 def _validate_manifest_schema(manifest, service_name):
-    """Accept schema versions through 1.0, matching native compatibility.
-
-    Older descriptors can omit the version; retain that backward-compatible
-    exception rather than accepting unsupported future schema versions.
-    """
-    if "schemaVersion" not in manifest:
-        return
-    version = manifest["schemaVersion"]
+    """An advertised manifest must declare a supported schema through 1.0."""
+    version = manifest.get("schemaVersion")
     if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+", version):
         raise MusicServiceException(
             f"{service_name} manifest has invalid schemaVersion {version!r}"
@@ -123,7 +117,7 @@ def _content_headers(
     return headers
 
 
-def _content_item(item, section=""):
+def _content_item(item, section="", browser=None):
     """Normalize a modern content JSON item for the public browse model."""
     item = _as_mapping(item)
     identity = _as_mapping(item.get("id"))
@@ -169,6 +163,7 @@ def _content_item(item, section=""):
     artist_id = _as_string(_as_mapping(artist.get("id")).get("objectId"))
     album_id = _as_string(_as_mapping(album.get("id")).get("objectId"))
     return MusicServiceBrowseItem(
+        browser=browser,
         item_id=object_id,
         title=record.get("name") or "",
         kind=kind,

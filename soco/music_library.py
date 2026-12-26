@@ -12,7 +12,7 @@ import xmltodict
 
 from . import discovery
 from .data_structures import SearchResult, DidlResource, DidlObject, DidlMusicAlbum
-from .data_structures_entry import from_didl_string
+from .data_structures import from_didl_string
 from .exceptions import SoCoException, SoCoUPnPException
 from .utils import url_escape_path, really_unicode, camel_to_underscore
 
@@ -592,7 +592,7 @@ class MusicLibrary:
             search_term=track,
             complete_result=True,
         )
-        result._metadata["search_type"] = "search_track"
+        result.search_type = "search_track"
         return result
 
     def get_albums_for_artist(self, artist, full_album_art_uri=False):
@@ -614,18 +614,9 @@ class MusicLibrary:
         )
 
         reduced = [item for item in result if isinstance(item, DidlMusicAlbum)]
-        # It is necessary to update the list of items in two places, due to
-        # a bug in SearchResult
-        result[:] = reduced
-        result._metadata.update(
-            {
-                "item_list": reduced,
-                "search_type": "albums_for_artist",
-                "number_returned": len(reduced),
-                "total_matches": len(reduced),
-            }
+        return SearchResult(
+            reduced, "albums_for_artist", len(reduced), len(reduced), result.update_id
         )
-        return result
 
     def get_tracks_for_album(self, artist, album, full_album_art_uri=False):
         """Get the tracks of an artist's album.
@@ -645,7 +636,7 @@ class MusicLibrary:
             subcategories=subcategories,
             complete_result=True,
         )
-        result._metadata["search_type"] = "tracks_for_album"
+        result.search_type = "tracks_for_album"
         return result
 
     @property

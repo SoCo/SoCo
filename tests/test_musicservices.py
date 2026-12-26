@@ -1,60 +1,12 @@
 """Tests for the music_service module."""
 
-import logging
 from unittest import mock
-from xml.etree import ElementTree
 import pytest
 
-import soco.music_services.music_service
-import soco.soap
 from soco.exceptions import MusicServiceAuthException, MusicServiceException
-from soco.music_services.accounts import Account
-from soco.music_services.data_structures import form_uri, get_class
-from soco.music_services.music_service import MusicService, MusicServiceSoapClient
-
-# Typical account data from http://{Sonos-ip}:1400/status/accounts
+from soco.music_services.descriptor import ServiceDescriptor
 from soco.music_services.token_store import JsonFileTokenStore
 
-# Keep a reference to the real method, which the autouse fixture patches out
-_REAL_GET_ACCOUNT_XML = Account._get_account_xml
-
-ACCOUNT_DATA = """<?xml version="1.0" ?>
-<ZPSupportInfo type="User">
-    <Accounts
-    LastUpdateDevice="RINCON_000XXXXXXXX400" Version="8" NextSerialNum="5">
-    <Account Type="2311" SerialNum="1">
-        <UN>12345678</UN>
-        <MD>1</MD>
-        <NN>mysonos</NN>
-        <OADevID>12345</OADevID>
-        <Key></Key>
-    </Account>
-    <Account Type="41735" SerialNum="3">
-        <UN></UN>
-        <MD>1</MD>
-        <NN></NN>
-        <OADevID></OADevID>
-        <Key></Key>
-    </Account>
-    <Account Type="519" SerialNum="4" Deleted="1">
-        <UN>email@example.com</UN>
-        <MD>1</MD>
-        <NN>myservice</NN>
-        <OADevID></OADevID>
-        <Key></Key>
-    </Account>
-    <Account Type="41479" SerialNum="2">
-    <UN></UN>
-    <MD>1</MD>
-    <NN></NN>
-    <OADevID></OADevID>
-    <Key></Key></Account></Accounts>
-</ZPSupportInfo>"""
-
-# Typical service descriptor list
-# available_services = device.musicServices.ListAvailableServices()
-# descriptor_list_xml = available_services['AvailableServiceDescriptorList']
-# The list has been edited to include services represented in ACCOUNT_DATA
 SERVICES_DESCRIPTOR_LIST = (
     """<?xml version="1.0"?>
 <Services
@@ -183,48 +135,16 @@ SERVICES_DESCRIPTOR_LIST = (
 
 @pytest.fixture(autouse=True)
 def patch_music_services(monkeypatch):
-    """Patch MusicService, Account and SoapMessage to avoid network requests
-    and use dummy data."""
+    """Load provider descriptors without network discovery."""
     monkeypatch.setattr(
-        MusicService,
+        ServiceDescriptor,
         "_get_music_services_data_xml",
         mock.Mock(return_value=SERVICES_DESCRIPTOR_LIST),
     )
-    monkeypatch.setattr(soco.soap, "SoapMessage", mock.Mock())
-    monkeypatch.setattr(
-        soco.music_services.music_service, "MusicServiceSoapClient", mock.Mock()
-    )
-    monkeypatch.setattr(
-        Account, "_get_account_xml", mock.Mock(return_value=ACCOUNT_DATA)
-    )
-
-
-def test_initialise_account():
-    assert len(Account._all_accounts) == 0
-    accounts = Account.get_accounts()
-    assert len(accounts) == 4  # TuneIn account is added automatically
-    assert accounts["0"].service_type == "65031"  # TuneIn
-    assert accounts["1"].username == "12345678"
-    assert accounts["1"].service_type == "2311"
-    assert accounts["1"].deleted is False
-    assert accounts["1"].nickname == "mysonos"
-    assert accounts.get("4") is None
-
-
-def test_get_all_accounts():
-    a = Account.get_accounts()
-    assert len(a) == 4  # Including TuneIn
-
-
-def test_get_accounts_for_service():
-    a = Account.get_accounts_for_service("2311")
-    assert len(a) == 1
-    assert a[0].username == "12345678"
 
 
 def test_initialise_services():
-    assert MusicService._music_services_data is None
-    data = MusicService._get_music_services_data()
+    data = ServiceDescriptor.services()
     assert len(data) == 6
     deezer = data["519"]
     assert deezer["Name"] == "Deezer"
@@ -242,13 +162,13 @@ def test_initialise_services():
 
 
 def test_get_data_for_name():
-    s = MusicService.get_data_for_name("Spotify")
+    s = ServiceDescriptor.get_data_for_name("Spotify")
     assert s["Name"] == "Spotify"
     assert s["Capabilities"] == "2563"
 
 
 def test_get_names():
-    names = MusicService.get_all_music_services_names()
+    names = ServiceDescriptor.get_all_music_services_names()
     assert len(names) == 6
     assert "Spotify" in names
     assert "Deezer" in names
@@ -256,397 +176,103 @@ def test_get_names():
 
 def test_create_music_service():
     # Normal instantiation, default token store
-    ms = MusicService("Spotify")
+    ms = ServiceDescriptor("Spotify")
     assert ms.service_name == "Spotify"
     assert isinstance(ms.token_store, JsonFileTokenStore)
     # Custom token store
     obj = object()
-    ms = MusicService("Spotify", token_store=obj)
+    ms = ServiceDescriptor("Spotify", token_store=obj)
     assert ms.token_store is obj
 
 
 def test_tunein():
     """TuneIn is handled specially by MusicServices."""
-    tunein = MusicService("TuneIn")
+    tunein = ServiceDescriptor("TuneIn")
     assert tunein
     assert tunein.service_id == "254"
     assert tunein.service_type == "65031"
 
 
-PMAP_WITH_VARIANTS = """<?xml version="1.0" ?>
-<Presentation>
-  <PresentationMap type="Search">
-    <Match>
-      <SearchCategories stringId="SearchTitle">
-        <Category id="artists" mappedId="artist"/>
-        <Category id="albums" mappedId="album"/>
-      </SearchCategories>
-      <SearchCategories stringId="LibrarySearchTitle">
-        <Category id="artists" mappedId="libraryartist"/>
-        <Category id="albums" mappedId="libraryalbum"/>
-      </SearchCategories>
-    </Match>
-  </PresentationMap>
-</Presentation>
-"""
-
-MANIFEST_WITH_PMAP = (
-    """{"presentationMap": {"uri": "https://cf.ws.sonos.com/p/p/mock"}}"""
-)
-
-
-def _apple_music_service(monkeypatch):
-    """Build a MusicService backed by Apple-style manifest+pmap data."""
-    # The class-level services cache may have been populated by other tests
-    MusicService._music_services_data = None
-    monkeypatch.setattr(
-        MusicService,
-        "_get_music_services_data",
-        classmethod(
-            lambda cls: {
-                "52231": {
-                    "Name": "Apple Music",
-                    "Id": "204",
-                    "ServiceType": "52231",
-                    "Uri": "https://apple.invalid/smapi",
-                    "SecureUri": "https://apple.invalid/smapi",
-                    "Capabilities": "0",
-                    "Version": "1.1",
-                    "ContainerType": "MService",
-                    "Auth": "AppLink",
-                    "PresentationMapUri": None,
-                    "ManifestUri": "https://cf.ws.sonos.com/p/m/mock",
-                }
-            }
-        ),
-    )
-
-    def fake_get(url, timeout=9):
-        if url == "https://cf.ws.sonos.com/p/m/mock":
-            return mock.Mock(content=MANIFEST_WITH_PMAP.encode("utf-8"))
-        if url == "https://cf.ws.sonos.com/p/p/mock":
-            return mock.Mock(content=PMAP_WITH_VARIANTS.encode("utf-8"))
-        raise AssertionError("unexpected request to {}".format(url))
-
-    monkeypatch.setattr(soco.music_services.music_service.requests, "get", fake_get)
-    return MusicService("Apple Music")
-
-
-def test_search_variants_keep_every_pmap_block(monkeypatch):
-    apple = _apple_music_service(monkeypatch)
-
-    variants = apple._get_search_variants()
-
-    assert variants == {
-        "artists": [
-            ("SearchTitle", "artist"),
-            ("LibrarySearchTitle", "libraryartist"),
-        ],
-        "albums": [
-            ("SearchTitle", "album"),
-            ("LibrarySearchTitle", "libraryalbum"),
-        ],
-    }
-    assert apple.available_search_variants == {
-        "artists": ["SearchTitle", "LibrarySearchTitle"],
-        "albums": ["SearchTitle", "LibrarySearchTitle"],
-    }
-    assert apple._get_search_prefix_map() == {
-        "artists": "libraryartist",
-        "albums": "libraryalbum",
-    }
-
-
-def test_search_variants_retry_after_transient_map_failure(monkeypatch):
-    apple = _apple_music_service(monkeypatch)
-    original_get = soco.music_services.music_service.requests.get
-    calls = {"pmap": 0}
-
-    def flaky_get(url, timeout=9):
-        if url == "https://cf.ws.sonos.com/p/p/mock":
-            calls["pmap"] += 1
-            if calls["pmap"] == 1:
-                raise RuntimeError("temporary map failure")
-        return original_get(url, timeout=timeout)
-
-    monkeypatch.setattr(soco.music_services.music_service.requests, "get", flaky_get)
-
-    with pytest.raises(RuntimeError, match="temporary map failure"):
-        apple._get_search_variants()
-    assert apple._search_prefix_map is None
-
-    variants = apple._get_search_variants()
-
-    assert variants["artists"] == [
-        ("SearchTitle", "artist"),
-        ("LibrarySearchTitle", "libraryartist"),
-    ]
-    assert calls["pmap"] == 2
-
-
-def test_search_combines_all_variants(monkeypatch):
-    apple = _apple_music_service(monkeypatch)
-
-    def fake_call(method, parameters=None):
-        parameters = parameters or []
-        search_id = dict(parameters)["id"]
-        item_id = "artist:1" if search_id == "artist" else "artist:9"
-        return {
-            "searchResult": {
-                "count": 1,
-                "mediaCollection": [
-                    {"id": item_id, "itemType": "artist", "title": "Artist"}
-                ],
-            }
-        }
-
-    apple.soap_client.call = fake_call
-
-    result = apple.search("artists", "miles", variant="all")
-
-    assert len(result) == 2
-    assert result[0].item_id.endswith("artist%3A1")
-    assert result[1].item_id.endswith("artist%3A9")
-    assert result.number_returned == 2
-
-
-def test_search_preserves_legacy_last_mapping(monkeypatch):
-    apple = _apple_music_service(monkeypatch)
-
-    def fake_call(method, parameters=None):
-        search_id = dict(parameters or [])["id"]
-        assert search_id == "libraryartist"
-        return {
-            "searchResult": {
-                "count": 1,
-                "mediaCollection": [
-                    {"id": "artist:1", "itemType": "artist", "title": "Artist"}
-                ],
-            }
-        }
-
-    apple.soap_client.call = fake_call
-
-    result = apple.search("artists", "miles")
-
-    assert len(result) == 1
-    assert result[0].item_id.endswith("artist%3A1")
-
-
-def test_search_single_variant(monkeypatch):
-    apple = _apple_music_service(monkeypatch)
-
-    def fake_call(method, parameters=None):
-        search_id = dict(parameters or [])["id"]
-        assert search_id == "libraryartist"
-        return {
-            "searchResult": {
-                "count": 1,
-                "mediaCollection": [
-                    {"id": "artist:9", "itemType": "artist", "title": "Artist"}
-                ],
-            }
-        }
-
-    apple.soap_client.call = fake_call
-
-    result = apple.search("artists", "miles", variant="LibrarySearchTitle")
-
-    assert len(result) == 1
-    assert result[0].item_id.endswith("artist%3A9")
-
-
-def test_search():
-    spotify = MusicService("Spotify")
-    # Set up dummy search categories
-    spotify._get_search_prefix_map = lambda: {
-        "stations": "search:station",
-        "shows": "search:show",
-        "hosts": "search:host",
-    }
-    categories = spotify.available_search_categories
-    assert len(categories) == 3
-    assert set(categories) == {"stations", "shows", "hosts"}
-    with pytest.raises(MusicServiceException) as excinfo:
-        spotify.search("badcategory")
-    assert "support the 'badcategory' search category" in str(excinfo.value)
-
-
-def test_call_with_none_faultcode_raises_clean_error(monkeypatch):
-    """A provider returning a fault with no code at all (eg Atmosphere)
-    must raise a MusicServiceException, not crash on the faultcode check."""
-    client = MusicServiceSoapClient.__new__(MusicServiceSoapClient)
-    client.endpoint = "https://invalid/smapi"
-    client.timeout = 1
-    client.http_headers = {}
-    client.namespace = "http://www.sonos.com/Services/1.1"
-    client.get_soap_header = mock.Mock(return_value="<credentials/>")
-    client.music_service = mock.Mock(service_name="Atmosphere by Kollekt.fm")
-    client.token_store = mock.Mock()
-
-    message = mock.Mock()
-    message.call.side_effect = soco.soap.SoapFault(None, None, None)
-    monkeypatch.setattr(
-        soco.music_services.music_service,
-        "SoapMessage",
-        mock.Mock(return_value=message),
-    )
-
-    with pytest.raises(MusicServiceException):
-        client.call("getMetadata")
-
-
-def _soap_client_for(name):
-    """A bare MusicServiceSoapClient with only the attributes call() needs."""
-    client = MusicServiceSoapClient.__new__(MusicServiceSoapClient)
-    client.endpoint = "https://invalid/smapi"
-    client.timeout = 1
-    client.http_headers = {}
-    client.namespace = "http://www.sonos.com/Services/1.1"
-    client.get_soap_header = mock.Mock(return_value="<credentials/>")
-    client.music_service = mock.Mock(
-        service_name=name, service_id=0, auth_type="DeviceLink"
-    )
-    client.token_store = mock.Mock()
-    client._device = mock.Mock(household_id="household")
-    return client
-
-
-def test_call_wraps_http_errors_as_provider_errors(monkeypatch):
-    """HTTP 4xx/5xx from a provider (eg YouTube Music 403, Spectre 401) must
-    surface as a MusicServiceException, not a raw HTTPError."""
-    import requests
-
-    client = _soap_client_for("YouTube Music")
-    message = mock.Mock()
-    message.call.side_effect = requests.exceptions.HTTPError(
-        "403 Client Error: Forbidden"
-    )
-    monkeypatch.setattr(
-        soco.music_services.music_service,
-        "SoapMessage",
-        mock.Mock(return_value=message),
-    )
-
-    with pytest.raises(MusicServiceException) as excinfo:
-        client.call("getMetadata")
-    assert "403" in str(excinfo.value)
-
-
-def test_call_refresh_failure_raises_auth_error(monkeypatch):
-    """When the token-refresh re-call itself faults (eg Pandora's token can
-    only be fixed by re-linking in the Sonos app), surface a clean auth
-    error instead of a raw SoapFault escaping call()."""
-    from soco.xml import XML
-
-    client = _soap_client_for("Pandora")
-    detail = XML.Element("detail")
-    auth_token = XML.SubElement(detail, "{%s}authToken" % client.namespace)
-    auth_token.text = "new-token"
-    private_key = XML.SubElement(detail, "{%s}privateKey" % client.namespace)
-    private_key.text = "new-key"
-    refresh_fault = soco.soap.SoapFault(
-        "Client.TokenRefreshRequired", "TokenRefreshRequired", detail
-    )
-
-    message = mock.Mock()
-    message.call.side_effect = [refresh_fault, refresh_fault]
-    monkeypatch.setattr(
-        soco.music_services.music_service,
-        "SoapMessage",
-        mock.Mock(return_value=message),
-    )
-
-    with pytest.raises(MusicServiceAuthException) as excinfo:
-        client.call("search", [("id", "artists"), ("term", "a")])
-    assert "Token refresh for Pandora failed" in str(excinfo.value)
-    # The token pair from the first fault should have been saved
-    client.token_store.save_token_pair.assert_called_once()
-
-
-def test_sonos_uri_from_id():
-    spotify = MusicService("Spotify")
-    track = "spotify:track:2qs5ZcLByNTctJKbhAZ9JE"
-    assert (
-        spotify.sonos_uri_from_id(track)
-        == "soco://spotify%3Atrack%3A2qs5ZcLByNTctJKbhAZ9JE?sid=9&sn=0"
-    )
-    # Check for escaping with a few difficult characters
-    track = "spotify: track\2qc%ünicøde?"
-    assert (
-        spotify.sonos_uri_from_id(track)
-        == "soco://spotify%3A%20track%02qc%25%C3%BCnic%C3%B8de%3F?sid=9&sn=0"
-    )
-    # and a different service
-    spreaker = MusicService("Spreaker")
-    track = "spreaker12345678"
-    assert spreaker.sonos_uri_from_id(track) == "soco://spreaker12345678?sid=163&sn=0"
-
-
-@pytest.mark.parametrize("serial", [3, "3"])
-def test_playback_account(serial):
-    spotify = MusicService("Spotify", account_serial=serial)
-    assert form_uri("track", spotify, True) == "soco://track?sid=9&sn=3"
-    assert form_uri("album", spotify, False) == "x-rincon-cpcontainer:album?sid=9&sn=3"
-    default = MusicService("Spotify")
-    assert form_uri("album", default, False) == "x-rincon-cpcontainer:album"
-    assert form_uri("track", default, True) == "soco://track?sid=9&sn=0"
+def test_descriptor_does_not_open_linking_client_during_browse():
+    descriptor = ServiceDescriptor("Spotify")
+    assert descriptor._link_client is None
+    assert descriptor._token_store is None
 
 
 @pytest.mark.parametrize("serial", [-1, "3&sn=4", None, True, 1.5])
 def test_invalid_account_serial(serial):
-    with pytest.raises(ValueError, match="account_serial"):
-        MusicService("Spotify", account_serial=serial)
+    from soco.music_services import ConfiguredMusicServiceAccount
 
-
-@pytest.mark.parametrize("kind", ["MediaCollectionAlbum", "MediaMetadataTrack"])
-def test_queue_playback_account(moco, kind):
-    """The request URI and its DIDL resource must agree on the account."""
-    service = MusicService("Spotify", account_serial=3)
-    item = get_class(kind).from_music_service(service, {"id": "abc", "title": "Test"})
-    enqueue = moco.avTransport.AddURIToQueue
-    enqueue.return_value = {"FirstTrackNumberEnqueued": "1"}
-    moco.add_to_queue(item)
-    args = dict(enqueue.call_args[0][0])
-    assert args["EnqueuedURI"].endswith("?sid=9&sn=3")
-    metadata = ElementTree.fromstring(args["EnqueuedURIMetaData"])
-    resource = metadata.findtext(".//{urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/}res")
-    assert resource == args["EnqueuedURI"]
+    with pytest.raises(ValueError, match="serial_number"):
+        ConfiguredMusicServiceAccount(9, serial, "account")
 
 
 def test_desc():
-    spotify = MusicService("Spotify")
+    spotify = ServiceDescriptor("Spotify")
     assert spotify.desc == "SA_RINCON2311_X_#Svc2311-0-Token"
-    spreaker = MusicService("Spreaker")
+    spreaker = ServiceDescriptor("Spreaker")
     assert spreaker.desc == "SA_RINCON41735_"
 
 
-# def test_desc_from_uri():
-#     URI = "x-sonos-http:track%3a3402413.mp3?sid=2&amp;flags=32&amp;sn=1"
-#     assert desc_from_uri(URI) == "SA_RINCON2311_12345678"
-#     SID_ONLY = "x-sonos-http:track%3a3402413.mp3?sid=9&amp;flags=32"
-#     assert desc_from_uri(SID_ONLY) == "SA_RINCON2311_12345678"
-#     TUNEIN_URI = "x-sonosapi-stream:s49815?sid=254&amp;flags=8224&amp;sn=0"
-#     assert desc_from_uri(TUNEIN_URI) == "SA_RINCON65031_"
-#     UNKNOWN_AC_WITH_SID = (
-#         "x-sonos-http:track%3a3402413.mp3?sid=9&amp;flags=32&amp;sn=400"
-#     )
-#     assert desc_from_uri(UNKNOWN_AC_WITH_SID) == "SA_RINCON2311_12345678"
-#     NO_DATA = "x-sonos-http:track%3a3402413.mp3?flags=32"
-#     assert desc_from_uri(NO_DATA) == "RINCON_AssociatedZPUDN"
-#     HTTP = "http://archive.org/download/TenD/TenD2005-07-16t10Wonderboy_64kb.mp3"
-#     assert desc_from_uri(HTTP) == "RINCON_AssociatedZPUDN"
+@pytest.mark.parametrize("auth", ["AppLink", "DeviceLink"])
+def test_link_with_shared_smapi_transport(auth, monkeypatch):
+    device = mock.Mock(household_id="household")
+    device.systemProperties.GetString.return_value = {"StringValue": "speaker"}
+    store = mock.Mock()
+    provider = ServiceDescriptor("Spotify", device=device, token_store=store)
+    provider.auth_type = auth
+    code = "<regUrl>https://example.org</regUrl><linkCode>code</linkCode>"
+    action = "getDeviceLinkCode"
+    if auth == "AppLink":
+        action = "getAppLink"
+        code = (
+            f"<authorizeAccount><deviceLink>{code}"
+            "<linkDeviceId>id</linkDeviceId></deviceLink></authorizeAccount>"
+        )
+
+    def reply(name, body):
+        content = (
+            f"<Envelope><Body><{name}Result>{body}</{name}Result></Body></Envelope>"
+        )
+        return mock.Mock(status_code=200, content=content.encode())
+
+    post = mock.Mock(
+        side_effect=[
+            reply(action, code),
+            reply(
+                "getDeviceAuthToken",
+                "<authToken>token</authToken><privateKey>key</privateKey>",
+            ),
+        ]
+    )
+    monkeypatch.setattr("requests.Session.post", post)
+    assert provider.begin_authentication() == "https://example.org"
+    provider.complete_authentication()
+    store.save_token_pair.assert_called_once_with(
+        provider.service_id, "household", ("token", "key")
+    )
+    request = post.call_args.kwargs["data"]
+    assert b"<linkCode>code</linkCode>" in request
+    expected = b"id" if auth == "AppLink" else b"speaker"
+    assert b"<linkDeviceId>" + expected + b"</linkDeviceId>" in request
+    with pytest.raises(MusicServiceAuthException):
+        provider.complete_authentication()
 
 
-def test_get_account_xml_does_not_log_content(caplog):
-    """The account data may contain credentials, so it must not be logged."""
-    device = mock.Mock()
-    device.base_url = "http://192.168.1.100:1400"
-    response = mock.Mock()
-    response.content = b"<Accounts><Key>secret-key-value</Key></Accounts>"
-    with mock.patch(
-        "soco.music_services.accounts.requests.get", return_value=response
-    ), caplog.at_level(logging.DEBUG, logger="soco.music_services.accounts"):
-        assert _REAL_GET_ACCOUNT_XML(device) == response.content
-    assert "Account data:" in caplog.text
-    assert "secret-key-value" not in caplog.text
+@pytest.mark.parametrize("status", [200, 500])
+def test_link_failure_never_saves_tokens(monkeypatch, status):
+    device = mock.Mock(household_id="household")
+    device.systemProperties.GetString.return_value = {"StringValue": "speaker"}
+    store = mock.Mock()
+    provider = ServiceDescriptor("Spotify", device=device, token_store=store)
+    response = mock.Mock(
+        status_code=status,
+        content=(
+            b"<Envelope><Body><Fault><faultstring>Denied</faultstring>"
+            b"</Fault></Body></Envelope>"
+        ),
+    )
+    monkeypatch.setattr("requests.Session.post", mock.Mock(return_value=response))
+    with pytest.raises(MusicServiceException, match="Denied"):
+        provider.begin_authentication()
+    store.save_token_pair.assert_not_called()

@@ -30,9 +30,7 @@ helpful.
 from copy import copy, deepcopy
 from functools import lru_cache
 import logging
-import textwrap
 from urllib.parse import quote
-import warnings
 
 import lxml.etree as ET
 
@@ -48,6 +46,21 @@ _LOG.addHandler(logging.NullHandler())
 ###############################################################################
 # MISC HELPER FUNCTIONS                                                       #
 ###############################################################################
+
+
+class DidlConvertible:
+    """A source item that can resolve its provider metadata to a DIDL object."""
+
+    def to_didl(self, *, purpose="metadata", start_index=None, shuffle=None):
+        """Resolve this item for serialization or queue insertion."""
+        raise NotImplementedError
+
+
+def as_didl(item, *, purpose="metadata", **options):
+    """Resolve a provider item once, keeping native DIDL objects unchanged."""
+    if isinstance(item, DidlConvertible):
+        return item.to_didl(purpose=purpose, **options)
+    return item
 
 
 def to_didl_string(*args):
@@ -71,7 +84,7 @@ def to_didl_string(*args):
         },
     )
     for arg in args:
-        didl.append(arg.to_element())
+        didl.append(as_didl(arg).to_element())
     return XML.tostring(didl, encoding="unicode")
 
 
@@ -1417,68 +1430,9 @@ class ListOfMusicInfoItems(list):
 
     def __init__(self, items, number_returned, total_matches, update_id):
         super().__init__(items)
-        self._metadata = {
-            "item_list": list(items),
-            "number_returned": number_returned,
-            "total_matches": total_matches,
-            "update_id": update_id,
-        }
-
-    def __getitem__(self, key):
-        """Legacy get metadata by string key or list item(s) by index.
-
-        .. deprecated:: 0.8
-
-            This overriding form of __getitem__ will be removed in the 3rd
-            release after 0.8. The metadata can be fetched via the named
-            attributes.
-        """
-        # Only a string can be a metadata key. Checking other keys against
-        # the dict would fail for slices, which are unhashable before
-        # Python 3.12.
-        if isinstance(key, str) and key in self._metadata:
-            if key == "item_list":
-                message = """
-                Calling [\'item_list\'] on search results to obtain the objects
-                is no longer necessary, since the object returned from searches
-                now is a list. This deprecated way of getting the items will
-                be removed from the third release after 0.8."""
-            else:
-                message = """
-                Getting metadata items by indexing the search result like a
-                dictionary [\'{0}\'] is deprecated. Please use the named
-                attribute {1}.{0} instead. The deprecated way of retrieving the
-                metadata will be removed from the third release after
-                0.8""".format(key, self.__class__.__name__)
-            message = textwrap.dedent(message).replace("\n", " ").lstrip()
-            warnings.warn(message, stacklevel=2)
-            return self._metadata[key]
-        else:
-            return super().__getitem__(key)
-
-    @property
-    def number_returned(self):
-        """int: the number of returned matches.
-
-        A `str` for music service results.
-        """
-        return self._metadata["number_returned"]
-
-    @property
-    def total_matches(self):
-        """int: the number of total matches.
-
-        `None` for music service results.
-        """
-        return self._metadata["total_matches"]
-
-    @property
-    def update_id(self):
-        """int: the update ID.
-
-        `None` for music service results.
-        """
-        return self._metadata["update_id"]
+        self.number_returned = number_returned
+        self.total_matches = total_matches
+        self.update_id = update_id
 
 
 class SearchResult(ListOfMusicInfoItems):
@@ -1489,7 +1443,7 @@ class SearchResult(ListOfMusicInfoItems):
 
     def __init__(self, items, search_type, number_returned, total_matches, update_id):
         super().__init__(items, number_returned, total_matches, update_id)
-        self._metadata["search_type"] = search_type
+        self.search_type = search_type
 
     def __repr__(self):
         return "{}(items={}, search_type='{}')".format(
@@ -1497,11 +1451,6 @@ class SearchResult(ListOfMusicInfoItems):
             super().__repr__(),
             self.search_type,
         )
-
-    @property
-    def search_type(self):
-        """str: the search type."""
-        return self._metadata["search_type"]
 
 
 class Queue(ListOfMusicInfoItems):

@@ -1,5 +1,8 @@
 """Normalized browse models for configured music-service browsing."""
 
+from ..data_structures import DidlConvertible, SearchResult
+from ..exceptions import MusicServiceException
+from .resources import resolve_didl
 from .util import (
     _artwork_uri,
     _as_mapping,
@@ -9,7 +12,7 @@ from .util import (
 )
 
 
-class MusicServiceBrowseItem:
+class MusicServiceBrowseItem(DidlConvertible):
     """One normalized read-only item returned by a configured service."""
 
     def __init__(
@@ -58,7 +61,9 @@ class MusicServiceBrowseItem:
         is_user_content=None,
         can_shuffle=None,
         dynamic=None,
+        browser=None,
     ):
+        self._browser = browser
         self.item_id = item_id
         self.title = title
         self.kind = kind
@@ -106,6 +111,16 @@ class MusicServiceBrowseItem:
         self.layout = layout or {}
         self.raw = raw or {}
 
+    def to_didl(self, *, purpose="metadata", start_index=None, shuffle=None):
+        """Resolve through the account that supplied this item, only on demand."""
+        if self._browser is None:
+            raise MusicServiceException("This item has no configured music service")
+        return resolve_didl(self._browser, self, purpose, start_index, shuffle)
+
+    def __getstate__(self):
+        """Never serialize the originating session with an item."""
+        return {**vars(self), "_browser": None}
+
     @property
     def resource_type(self):
         """Describe the browsed resource without changing its playback type."""
@@ -146,67 +161,26 @@ class MusicServiceBrowseItem:
         return self.kind == "mediaCollection"
 
 
-class MusicServiceBrowseSection:
-    """One ordered modern-root view with its embedded child items."""
+class MusicServiceBrowseSection(MusicServiceBrowseItem):
+    """A home view with an ordered preview and a separate provider total."""
 
-    def __init__(
-        self,
-        section_id,
-        title,
-        display_type="",
-        items=None,
-        total=None,
-        can_enumerate=None,
-        can_play=None,
-        can_add_to_favorites=None,
-        is_ephemeral=None,
-        is_favorite=None,
-        layout=None,
-        raw=None,
-    ):
-        self.section_id = section_id
-        self.title = title
-        self.display_type = display_type
-        self.items = list(items or [])
-        self.total = len(self.items) if total is None else int(total)
-        self.can_enumerate = can_enumerate
-        self.can_play = can_play
-        self.can_add_to_favorites = can_add_to_favorites
-        self.is_ephemeral = is_ephemeral
-        self.is_favorite = is_favorite
-        self.layout = layout or {}
-        self.raw = raw or {}
-
-    def as_item(self):
-        """Project a preview as a navigable item for the flat result list."""
-        return MusicServiceBrowseItem(
-            item_id=self.section_id,
-            title=self.title,
-            kind="mediaCollection",
-            item_type="section",
-            album_art_uri=_artwork_uri(self.raw)
-            or _artwork_uri(self.raw.get("content")),
+    def __init__(self, item_id, title, items, total, **kwargs):
+        super().__init__(
+            item_id,
+            title,
+            "mediaCollection",
+            "section",
             source_transport="content-section",
-            display_type=self.display_type,
-            can_play=self.can_play,
-            can_enumerate=self.can_enumerate,
-            can_add_to_favorites=self.can_add_to_favorites,
-            is_ephemeral=self.is_ephemeral,
-            is_favorite=self.is_favorite,
-            raw=dict(self.raw),
+            **kwargs,
         )
-
-    def __repr__(self):
-        return (
-            f"<{self.__class__.__name__} {self.title!r} "
-            f"({self.section_id}) items={len(self.items)} at {hex(id(self))}>"
-        )
+        self.items = items
+        self.total = total
 
 
-class MusicServiceBrowseResult:
-    """A page of items returned by :class:`MusicServiceBrowser`.
+class MusicServiceBrowseResult(SearchResult):
+    """A page of items returned by :class:`MusicService`.
 
-    ``count`` is the number of normalized items. ``provider_count`` is the
+    ``number_returned`` counts normalized items. ``provider_count`` is the
     consumed SOAP page size for advancing the provider index, or ``None``
     for a modern root preview or a merged multi-route search. Merged searches
     carry individual offsets/counts in ``variant_pages``.
@@ -228,17 +202,20 @@ class MusicServiceBrowseResult:
         layout=None,
         presentation=None,
         presentation_error="",
-        sections=None,
+        search_type="browse",
         variant_pages=None,
         raw=None,
         provider_count=None,
     ):
-        self.items = list(items)
-        self.sections = list(sections or [])
+        super().__init__(
+            items,
+            search_type,
+            len(items),
+            len(items) if total is None else int(total),
+            None,
+        )
         self.index = int(index)
-        self.count = len(self.items)
         self.provider_count = provider_count
-        self.total = self.count if total is None else int(total)
         self.transport = transport
         self.requested_id = requested_id
         self.endpoint = endpoint
@@ -249,13 +226,6 @@ class MusicServiceBrowseResult:
         self.next_variant_indices = {}
         self.pagination_error = ""
         self.raw = raw
-
-    def __repr__(self):
-        return (
-            f"<{self.__class__.__name__} count={self.count} "
-            f"total={self.total} transport={self.transport!r} "
-            f"at {hex(id(self))}>"
-        )
 
 
 def _milliseconds(value):
@@ -288,7 +258,7 @@ def _resource_fields(field, policy):
     }
 
 
-def _legacy_item(record):
+def smapi_item(record, browser=None, *, item_class=MusicServiceBrowseItem):
     """Normalize one legacy SMAPI record."""
     stream_metadata = _as_mapping(record.get("streamMetadata"))
     metadata = _as_mapping(record.get("trackMetadata") or stream_metadata)
@@ -318,7 +288,8 @@ def _legacy_item(record):
     explicit = _explicit_bool(field("isExplicit"))
     if explicit is None:
         explicit = _explicit_from_tags(record.get("tags"))
-    return MusicServiceBrowseItem(
+    return item_class(
+        browser=browser,
         item_id=str(record.get("id", "")),
         title=title,
         kind=record.get("kind", ""),
