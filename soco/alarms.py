@@ -608,7 +608,7 @@ class Alarm:
 
         # Begin search from next day if it would have already triggered today
         offset = 0
-        if self.start_time <= from_datetime.time():
+        if self.start_time < from_datetime.time():
             offset += 1
 
         # Find first day
