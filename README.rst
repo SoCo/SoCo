@@ -40,10 +40,11 @@ credentials stored by Sonos; pass an explicit
 
     from soco.music_services import ConfiguredMusicServiceAccount, MusicServiceBrowser
 
+    # Replace the example identity and credentials with your own.
     account = ConfiguredMusicServiceAccount(
-        service_id=9,
+        service_id=12,
         serial_number=1,
-        udn="SA_RINCON2311_X_#Svc2311-00abcdef-Token",
+        udn="SA_RINCON3079_X_#Svc3079-00abcdef-Token",
         token="...",
         key="...",
     )
@@ -53,12 +54,11 @@ credentials stored by Sonos; pass an explicit
     for item in root.items:             # MusicServiceBrowseItem objects
         print(item.title, item.item_id)
 
-    child = browser.get_metadata(root.items[0])   # browse into an item
+    if root.items and root.items[0].can_browse:
+        child = browser.get_metadata(root.items[0])
     tracks = browser.search("tracks", "miles davis")
     for track in tracks.items:
         print(track.title, track.artist)
-
-    browser.play(track)                # play a browsed item
 
 Credential provider hook
 ^^^^^^^^^^^^^^^^^^^^^^^^
@@ -93,8 +93,9 @@ This is the same ordinary resource path whether ``play`` receives a browsed
 item or its raw item id, so equivalent calls do not silently choose different
 transport mechanisms::
 
-    browser.play(track)
-    browser.play(track.item_id)
+    if tracks.items:
+        track = tracks.items[0]
+        browser.play(track)  # Alternatively, browser.play(track.item_id)
 
 This helper does **not** implement Spotify Connect/DirectControl virtual-line-in
 (``x-sonos-vli:``) playback. DirectControl has its own session lifecycle and
@@ -111,7 +112,7 @@ explicit episode index. Other containers must be browsed into first.
 
 .. code:: python
 
-    browser.play_container(album, replace_queue=True, start_index=2)
+    browser.play_container(album, start_index=2)
 
 Presentation map and strings
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

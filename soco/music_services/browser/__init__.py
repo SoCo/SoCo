@@ -1103,6 +1103,9 @@ class MusicServiceBrowser:
         (not the existing queue), defaulting to its first track. A show requires
         an explicit episode position because its parent does not support Play All.
         Use shuffle=False to play from that position in the provider's order.
+        The player reports the track count after enqueueing. If the index
+        exceeds the collection, the added tracks remain queued and playback
+        does not start.
         Returns the number of tracks added.
         """
         if start_index is None:
@@ -1111,7 +1114,11 @@ class MusicServiceBrowser:
                     "Select an episode position within the show"
                 )
             start_index = 0
-        if type(start_index) is not int or start_index < 0:
+        if (
+            not isinstance(start_index, int)
+            or isinstance(start_index, bool)
+            or start_index < 0
+        ):
             raise ValueError("start_index must be a nonnegative integer")
         player = device or self.device
         old_count = player.queue_size if replace_queue else 0
