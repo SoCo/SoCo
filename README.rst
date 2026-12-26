@@ -87,6 +87,11 @@ the player does not receive provider credentials (``x-sonosapi-stream:``,
 ``x-sonos-http:``, ``x-sonosapi-hls:``, ...). The browser still authenticates
 its own provider requests.
 
+Pass a provider ID to ``sonos_uri_from_id()`` or ``play()`` to look up its
+metadata. Passing a browse item with a known type and MIME avoids that extra
+request. Provider IDs are opaque. Supply the original ID without adding a
+Sonos DIDL prefix.
+
 Spotify tracks are resolved MIME-aware to ``x-sonos-spotify:`` resources with
 the Spotify protocol information and selected account UDN in DIDL metadata.
 This is the same ordinary resource path whether ``play`` receives a browsed
@@ -102,17 +107,63 @@ This helper does **not** implement Spotify Connect/DirectControl virtual-line-in
 protocol handling beyond ordinary music-service URI playback, so it is kept
 separate from this high-level playback path for now.
 
-Use ``add_container_to_queue()`` to expand a playable album or playlist into
-the player's queue without starting playback, or ``play_container()`` to
-start it. Both use the player's native container expansion. Existing queue
-items are retained unless ``replace_queue=True`` is explicitly passed to
-``play_container()``. An optional zero-based ``start_index`` selects a track
-within the newly expanded collection; browsable podcast shows require an
-explicit episode index. Other containers must be browsed into first.
+Use ``play_container()`` to append a collection and start it, or
+``add_container_to_queue()`` to enqueue it without starting playback.
+Queue replacement and shuffle changes require explicit arguments.
 
 .. code:: python
 
-    browser.play_container(album, start_index=2)
+    browser.play_container(album)
+    browser.play_container(show, start_index=2)  # Third episode
+
+``item.can_browse`` handles collections with an omitted enumeration flag.
+``item.can_enumerate`` and ``item.can_play`` retain the provider's original
+flags, including ``None``. The browser searches all variants of a category
+by default. Use ``variant`` or ``mapped_id`` to narrow the search.
+Classic categories also accept plural aliases such as ``tracks`` for
+``track``. An exact category ID always takes precedence.
+
+Use ``item.resource_type`` for browsing and pass the original item to
+``play()``. For example, a provider can send a ``track`` with
+``semantic_type="episode.podcast"``. Its resource type is ``episode``
+and its ``item_type`` stays ``track``. Where supplied, ``podcast_id``,
+``podcast``, ``position_ms`` and ``is_completed`` describe the episode.
+``duration`` is in seconds. ``duration_ms`` retains a provider's
+``durationMillis`` value. Playlist flags such as ``read_only`` and
+``renameable`` are independent of playback and shuffle permissions.
+
+``browser.get_extended_metadata(item)["actions"]`` lists individual
+provider actions with their IDs, titles, action types and optional
+``show_in_browse`` flags. Each summary also carries ``refresh_on_success``,
+``success_message_id`` and ``failure_message_id``. Callers can resolve these
+IDs using the service's string tables. The original descriptors remain under
+``["relations"]["actions"]``. SoCo does not execute these actions.
+
+TuneIn's built-in account works without a credential provider:
+
+.. code:: python
+
+    radio = MusicServiceBrowser("TuneIn", device=speaker)
+    stations = radio.search("stations", "KEXP")
+    if stations.items:
+        station = stations.items[0]
+        print(radio.artwork_uri(station, size=200))
+        radio.play(station)
+
+``album_art_uri`` retains the original URL or template. ``artwork_uri()``
+uses the requested dimensions and the exact advertised substitution.
+Use ``browser.artwork_sizes()`` to discover sizes for a ratio template.
+Pass ``browse_icon=True`` to either helper for the icon map. If the requested
+ratio is unavailable, the browser returns an empty URI. The lower-level
+``PresentationMap.artwork_uri()`` leaves unmatched tokens intact.
+
+Item layouts resolve localized templates while the original string tables
+remain available. ``localized_strings()`` tries the requested locale, then
+the same language, then English. Use ``strings.localized(tag, fallback=False)``
+for an exact match. ``browser.page_size`` defaults to 100. The presentation
+map retains the original advertised value. When optional presentation
+assets fail, the browse result exposes ``presentation_error`` alongside
+the items.
 
 Presentation map and strings
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

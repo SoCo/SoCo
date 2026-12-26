@@ -6,7 +6,7 @@ from collections.abc import Mapping
 import requests
 
 from ...exceptions import MusicServiceException
-from .models import MusicServiceBrowseItem
+from .models import MusicServiceBrowseItem, _resource_fields
 from .util import (
     DESKTOP_USER_AGENT,
     _artwork_uri,
@@ -170,7 +170,7 @@ def _content_item(item, section=""):
     album_id = _as_string(_as_mapping(album.get("id")).get("objectId"))
     return MusicServiceBrowseItem(
         item_id=object_id,
-        title=record.get("name", object_id),
+        title=record.get("name") or "",
         kind=kind,
         item_type=item_type,
         artist=artist_name,
@@ -181,7 +181,6 @@ def _content_item(item, section=""):
         track_number=record.get("trackNumber"),
         summary=record.get("summary", ""),
         album_art_uri=_artwork_uri(record),
-        album_art_uri_template=_artwork_uri(record, template=True),
         source_transport="content",
         section=section,
         display_type=item.get("displayType", ""),
@@ -191,6 +190,7 @@ def _content_item(item, section=""):
         can_add_to_favorites=policy("canAddToFavorites"),
         is_ephemeral=policy("isEphemeral"),
         duration=record.get("duration"),
+        **_resource_fields(record.get, policy),
         is_favorite=policy("isFavorite"),
         is_explicit=explicit,
         can_seek=policy("canSeek"),

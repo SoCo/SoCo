@@ -75,9 +75,9 @@ def _explicit_bool(value):
         return value
     if isinstance(value, str):
         normalized = value.lower()
-        if normalized == "true":
+        if normalized in ("true", "1"):
             return True
-        if normalized == "false":
+        if normalized in ("false", "0"):
             return False
     return None
 
@@ -101,25 +101,15 @@ def _explicit_from_tags(tags):
     return None
 
 
-def _artwork_uri(record, *, template=False):
-    """Resolve legacy/modern artwork shapes, optionally preserving URI tokens."""
+def _artwork_uri(record):
+    """Return the provider URI, preserving any template tokens."""
     record = _as_mapping(record)
     if not record:
         return ""
-
-    keys = ("albumArtURI", "albumArtUri", "imageUrl", "logo")
-    if not template:
-        keys = ("album_art_uri",) + keys
-    for key in keys:
+    for key in ("albumArtURI", "albumArtUri", "imageUrl", "logo", "album_art_uri"):
         value = _as_string(record.get(key))
         if value:
-            return (
-                value
-                if template
-                else value.replace("${width}", "400")
-                .replace("${height}", "400")
-                .replace("${ratio}", "1x1")
-            )
+            return value
 
     for key in (
         "streamMetadata",
@@ -129,28 +119,7 @@ def _artwork_uri(record, *, template=False):
         "track",
         "album",
     ):
-        value = _artwork_uri(record.get(key), template=template)
+        value = _artwork_uri(record.get(key))
         if value:
             return value
-    return _as_string(record.get("album_art_uri")) if template else ""
-
-
-def _legacy_item_kind(provider_kind, record):
-    """Normalize SMAPI mediaCollection items into containers or playable items.
-
-    A provider ``mediaCollection`` element is a container unless it declares
-    ``canEnumerate=false`` (a playable item wrapped in a collection element).
-    ``itemType`` is not a reliable signal either way.
-    """
-    if provider_kind != "mediaCollection":
-        return provider_kind
-
-    object_id = str(record.get("id", "")).lower()
-    # Upsell banners are controller actions, not browse containers.
-    if object_id.startswith("upsell-banner/"):
-        return "mediaMetadata"
-
-    can_enumerate = _explicit_bool(record.get("canEnumerate"))
-    if can_enumerate is False:
-        return "mediaMetadata"
-    return provider_kind
+    return ""

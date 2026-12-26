@@ -13,7 +13,7 @@ their own together with :meth:`SoCo.play_uri` /
 
 from xml.sax.saxutils import escape, quoteattr
 
-from ...exceptions import MusicServiceException
+from ...exceptions import MusicServiceAuthException, MusicServiceException
 from .models import MusicServiceBrowseItem
 from .util import _explicit_bool
 
@@ -111,35 +111,20 @@ def normalize_item_type(item_type):
     """
     if not item_type:
         return ""
+    if str(item_type).lower() in ("episode.podcast", "episode.show"):
+        return "episode"
     return str(item_type).rsplit(".", 1)[-1].lower()
 
 
-def _split_prefixed_id(item_id):
-    """Return ``(prefix, provider_id)`` for an item id.
-
-    A provider id that already starts with eight hexadecimal characters is
-    treated as prefixed; otherwise the prefix is chosen from the item type.
-    """
-    value = str(item_id)
-    if len(value) >= 8:
-        prefix = value[:8]
-        if all(character in "0123456789abcdefABCDEF" for character in prefix):
-            return prefix, value[8:]
-    return None, value
-
-
-def _prefix_for(browser, item_id, item_type):
-    """Return the 8-hex prefix and provider id for one item."""
-    prefix, provider_id = _split_prefixed_id(item_id)
-    if prefix is not None:
-        return prefix, provider_id
+def _prefix_for(browser, item_type):
+    """Choose the Sonos prefix separately from the opaque provider ID."""
+    if item_type not in _ITEM_ID_PREFIXES:
+        raise MusicServiceException(f"Unsupported playback type {item_type!r}")
     if item_type == "track":
-        prefix = _TRACK_PREFIX_OVERRIDES.get(
+        return _TRACK_PREFIX_OVERRIDES.get(
             int(browser.service_id), _ITEM_ID_PREFIXES["track"]
         )
-    else:
-        prefix = _ITEM_ID_PREFIXES.get(item_type, _ITEM_ID_PREFIXES["track"])
-    return prefix, provider_id
+    return _ITEM_ID_PREFIXES[item_type]
 
 
 def _flags_from_prefix(prefix):
@@ -179,7 +164,12 @@ def resolve_item(browser, item):
     if item_type not in _ITEM_CLASSES or not mime:
         try:
             metadata = browser.get_media_metadata(item_id)
+        except MusicServiceAuthException:
+            raise
         except MusicServiceException:
+            # These schemes depend only on the browse type and provider ID.
+            if item_type not in ("program", "audiobook"):
+                raise
             metadata = None
         if metadata:
             metadata_type = normalize_item_type(metadata.get("itemType"))
@@ -226,17 +216,17 @@ def build_uri(browser, item_id, item_type, mime=""):
 
     service_id = int(browser.service_id)
     serial = browser.account.serial_number
-    prefix, provider_id = _prefix_for(browser, item_id, item_type)
+    prefix = _prefix_for(browser, item_type)
     flags = _flags_from_prefix(prefix)
     mime = (mime or "").lower()
 
     if item_type == "program":
-        return _uri("x-sonosapi-radio:", provider_id, "", service_id, flags, serial)
+        return _uri("x-sonosapi-radio:", item_id, "", service_id, flags, serial)
 
     if item_type == "audiobook":
         return _uri(
             "x-rincon-cpcontainer:",
-            prefix + provider_id,
+            prefix + item_id,
             "",
             service_id,
             flags,
@@ -245,21 +235,19 @@ def build_uri(browser, item_id, item_type, mime=""):
 
     if item_type == "stream":
         scheme = "x-sonosapi-hls:" if mime in _HLS_MIME_TYPES else "x-sonosapi-stream:"
-        return _uri(scheme, provider_id, "", service_id, flags, serial)
+        return _uri(scheme, item_id, "", service_id, flags, serial)
 
     if mime == "audio/x-ms-wma":
-        return _uri("x-sonos-mms:", provider_id, "", service_id, flags, serial)
+        return _uri("x-sonos-mms:", item_id, "", service_id, flags, serial)
 
     if mime == "audio/x-spotify":
-        return _uri("x-sonos-spotify:", provider_id, "", service_id, flags, serial)
+        return _uri("x-sonos-spotify:", item_id, "", service_id, flags, serial)
 
     if mime == "audio/vnd.radiotime":
-        return _uri("x-sonosapi-rtrecent:", provider_id, "", service_id, flags, serial)
+        return _uri("x-sonosapi-rtrecent:", item_id, "", service_id, flags, serial)
 
     if mime in _HLS_MIME_TYPES:
-        return _uri(
-            "x-sonosapi-hls-static:", provider_id, "", service_id, flags, serial
-        )
+        return _uri("x-sonosapi-hls-static:", item_id, "", service_id, flags, serial)
 
     extension = _MIME_TO_EXT.get(mime)
     if extension is None:
@@ -269,7 +257,7 @@ def build_uri(browser, item_id, item_type, mime=""):
         )
     return _uri(
         "x-sonos-http:",
-        escape_id(provider_id),
+        escape_id(item_id),
         f".{extension}",
         service_id,
         flags,
@@ -303,17 +291,17 @@ def build_metadata(browser, item_id, title, item_type, mime="", uri=""):
     matching protocolInfo.
     """
     item_type = normalize_item_type(item_type)
-    klass = _ITEM_CLASSES.get(item_type, _ITEM_CLASSES["track"])
-    prefix, provider_id = _prefix_for(browser, item_id, item_type)
+    prefix = _prefix_for(browser, item_type)
+    klass = _ITEM_CLASSES[item_type]
     if uri.startswith("x-sonos-http:"):
-        provider_id = escape_id(provider_id)
-    full_id = prefix + provider_id
+        item_id = escape_id(item_id)
+    full_id = prefix + item_id
     desc = browser.account.udn or browser.music_service.desc
     protocol_info = _protocol_info(item_type, mime)
     res = ""
     if uri and protocol_info:
         res = f'<res protocolInfo="{protocol_info}">' f"{escape(uri)}</res>"
-    return _didl_metadata(full_id, "1004006c" + provider_id, title, klass, desc, res)
+    return _didl_metadata(full_id, "1004006c" + item_id, title, klass, desc, res)
 
 
 def _didl_metadata(item_id, parent_id, title, klass, desc, properties=""):
@@ -346,7 +334,7 @@ def is_contextual_show(item):
     return (
         item.item_type == "show"
         and item.kind == "mediaCollection"
-        and item.can_browse
+        and item.can_enumerate is not False
         and item.can_play is False
     )
 

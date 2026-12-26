@@ -351,10 +351,9 @@ def test_search_variants_keep_every_pmap_block(monkeypatch):
         "artists": ["SearchTitle", "LibrarySearchTitle"],
         "albums": ["SearchTitle", "LibrarySearchTitle"],
     }
-    # The default prefix map uses the first (catalog) variant, not the last
     assert apple._get_search_prefix_map() == {
-        "artists": "artist",
-        "albums": "album",
+        "artists": "libraryartist",
+        "albums": "libraryalbum",
     }
 
 
@@ -411,13 +410,12 @@ def test_search_combines_all_variants(monkeypatch):
     assert result.number_returned == 2
 
 
-def test_search_defaults_to_first_variant(monkeypatch):
+def test_search_preserves_legacy_last_mapping(monkeypatch):
     apple = _apple_music_service(monkeypatch)
 
     def fake_call(method, parameters=None):
         search_id = dict(parameters or [])["id"]
-        # The default search must use the first (catalog) variant only
-        assert search_id == "artist"
+        assert search_id == "libraryartist"
         return {
             "searchResult": {
                 "count": 1,

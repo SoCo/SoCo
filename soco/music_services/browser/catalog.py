@@ -44,27 +44,21 @@ class StringTables:
         """tuple: The language tags with a table, in document order."""
         return tuple(self.tables)
 
-    def localized(self, lang="en-US"):
-        """Return the ``{string_id: text}`` table for a language.
-
-        Falls back to a table with the same base language, then ``en-US``,
-        then any available table when the requested language is not present.
-        """
-        if lang in self.tables:
-            return self.tables[lang]
-        if not self.tables:
-            return {}
-        if lang:
-            base = lang.split("-", 1)[0].lower()
-            for tag, table in self.tables.items():
-                if tag.split("-", 1)[0].lower() == base:
+    def localized(self, lang="en-US", *, fallback=True):
+        """Prefer the requested locale, then its language, then English."""
+        if not fallback:
+            return self.tables.get(lang, {})
+        tags = {tag.lower(): table for tag, table in self.tables.items()}
+        requested = lang.lower()
+        if requested in tags:
+            return tags[requested]
+        for base in (requested.split("-")[0], "en"):
+            if base in tags:
+                return tags[base]
+            for tag, table in tags.items():
+                if tag.startswith(base + "-"):
                     return table
-        if "en-US" in self.tables:
-            return self.tables["en-US"]
-        for tag, table in self.tables.items():
-            if tag.split("-", 1)[0].lower() == "en":
-                return table
-        return next(iter(self.tables.values()))
+        return {}
 
     def resolve(self, string_id, lang="en-US", default=None):
         """Return the display text for a string id in a language.
@@ -105,7 +99,6 @@ class StringTables:
             return str(value)
 
         result = re.sub(r"\{([A-Za-z0-9_]+)\}", replace, str(text))
-        result = re.sub(r"\s+", " ", result).strip()
         if missing:
             result = result.strip(" -–—/|,;:")
         return result
@@ -252,42 +245,23 @@ class PresentationMap:
         item: the display mode (``GRID``, ``LIST``, ``HERO``, ``EDITORIAL``,
         ``TABLE``, ``TEXT``, ...), the lines/header to show, whether to show
         thumbnails, and any theme/colour hints. String-id lines are resolved
-        through ``string_tables`` and interpolated with the item's fields.
+        through the supplied string tables. Item fields fill template tokens.
+        The source table stays unchanged.
         """
         display_type_id = self.display_type_id(item_or_id)
         values = _presentation_values(item_or_id)
         return self.resolve_display_type(display_type_id, string_tables, lang, values)
 
     def search_categories_resolved(self, string_tables=None, lang="en-US"):
-        """Return search variants and categories with display labels.
-
-        Each variant carries its resolved label (for example ``SearchTitle``
-        becomes ``Apple Music`` and ``LibrarySearchTitle`` becomes ``My
-        Library``) and its categories with resolved labels. Custom categories
-        use their localized string id; standard categories fall back to a
-        title-cased id.
-        """
+        """Return provider labels, leaving untranslated entries unlabeled."""
+        table = string_tables.localized(lang) if string_tables else {}
         variants = []
         for variant, entries in self.search_categories.items():
-            if variant == "default":
-                variant_label = "Search"
-            elif string_tables:
-                variant_label = string_tables.resolve(
-                    variant, lang, default=variant.replace("_", " ")
-                )
-            else:
-                variant_label = variant
+            variant_label = table.get(variant)
             categories = []
             for entry in entries:
                 category_id = entry["id"]
-                if string_tables:
-                    category_label = string_tables.resolve(
-                        category_id,
-                        lang,
-                        default=category_id.replace("_", " ").title(),
-                    )
-                else:
-                    category_label = category_id.replace("_", " ").title()
+                category_label = table.get(category_id)
                 categories.append(
                     {
                         "id": category_id,
@@ -305,26 +279,27 @@ class PresentationMap:
             )
         return variants
 
-    def artwork_uri(self, uri, size=400):
-        """Resolve an artwork URI template or browse item for the requested size."""
-        if not isinstance(uri, str):
-            uri = getattr(uri, "album_art_uri_template", "")
+    def artwork_uri(self, item, size, *, browse_icon=False):
+        """Resolve provider artwork for the exact pixel size requested.
+
+        Accept an item or its URI. Use browse_icon for the separate icon map.
+        An unmapped ratio stays unresolved. Static URLs pass through unchanged.
+        """
+        if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
+            raise ValueError("size must be a positive integer")
+        uri = item if isinstance(item, str) else item.album_art_uri
         if not uri:
             return ""
-        substitution = self.artwork_size_map.get(size)
-        if substitution is None and self.artwork_size_map:
-            nearest = min(self.artwork_size_map, key=lambda value: abs(value - size))
-            substitution = self.artwork_size_map[nearest]
-        uri = (
-            uri.replace("$" + "{width}", str(size))
-            .replace("$" + "{height}", str(size))
-            .replace("{width}", str(size))
-            .replace("{height}", str(size))
-        )
-        if substitution:
-            uri = uri.replace("$" + "{ratio}", substitution).replace(
-                "{ratio}", substitution
-            )
+        mapping = self.browse_icon_size_map if browse_icon else self.artwork_size_map
+        substitution = mapping.get(size)
+        for key, value in (
+            ("width", str(size)),
+            ("height", str(size)),
+            ("ratio", substitution),
+        ):
+            if value:
+                token = "{" + key + "}"
+                uri = uri.replace("$" + token, value).replace(token, value)
         return uri
 
     def to_dict(self, string_tables=None, lang="en-US"):
@@ -823,7 +798,19 @@ def parse_string_tables(payload, uri="", version=None):
     Returns:
         :class:`StringTables`: The parsed model.
     """
-    root = XML.fromstring(payload)
+    try:
+        root = XML.fromstring(payload)
+    except XML.ParseError:
+        # Some labels contain literal " & " (for example, "Music & Video").
+        # Only repair plain string text. Preserve entities and the source XML.
+        repaired = re.sub(
+            rb"(<string\b[^>]*>)([^<]*)(</string>)",
+            lambda m: m[1] + m[2].replace(b" & ", b" &amp; ") + m[3],
+            payload,
+        )
+        if repaired == payload:
+            raise
+        root = XML.fromstring(repaired)
     tables = {}
     # ``xml:lang`` is a namespaced attribute: ElementTree exposes it under the
     # XML namespace URI, so both spellings are handled here.

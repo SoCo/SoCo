@@ -13,6 +13,10 @@ from ..xml import XML
 log = logging.getLogger(__name__)  # pylint: disable=C0103
 
 
+# Sonos includes this service without a /status/accounts entry.
+TUNEIN_SERVICE_TYPE = "65031"
+
+
 class Account:
     """An account for a Music Service.
 
@@ -168,7 +172,7 @@ class Account:
         #  by Sonos, and does not appear in the xml account data. We
         # need to add it ourselves.
         tunein = Account()
-        tunein.service_type = "65031"  # Is this always the case?
+        tunein.service_type = TUNEIN_SERVICE_TYPE
         tunein.deleted = False
         tunein.username = ""
         tunein.metadata = ""

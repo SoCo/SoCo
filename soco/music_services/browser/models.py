@@ -45,9 +45,18 @@ class MusicServiceBrowseItem:
         mime_type="",
         layout=None,
         raw=None,
-        album_art_uri_template="",
         current_show="",
         description="",
+        semantic_type="",
+        podcast_id="",
+        podcast="",
+        duration_ms=None,
+        position_ms=None,
+        is_completed=None,
+        read_only=None,
+        renameable=None,
+        is_user_content=None,
+        can_shuffle=None,
     ):
         self.item_id = item_id
         self.title = title
@@ -63,7 +72,6 @@ class MusicServiceBrowseItem:
         self.current_show = current_show
         self.description = description
         self.album_art_uri = album_art_uri
-        self.album_art_uri_template = album_art_uri_template or album_art_uri
         self.source_transport = source_transport
         self.section = section
         self.display_type = display_type
@@ -73,7 +81,19 @@ class MusicServiceBrowseItem:
         self.can_resume = can_resume
         self.can_add_to_favorites = can_add_to_favorites
         self.is_ephemeral = is_ephemeral
+        self.semantic_type = semantic_type
+        self.podcast_id = podcast_id
+        self.podcast = podcast
+        self.duration_ms = duration_ms
         self.duration = duration
+        if duration is None and duration_ms is not None:
+            self.duration = duration_ms / 1000
+        self.position_ms = position_ms
+        self.is_completed = is_completed
+        self.read_only = read_only
+        self.renameable = renameable
+        self.is_user_content = is_user_content
+        self.can_shuffle = can_shuffle
         self.is_favorite = is_favorite
         self.is_explicit = is_explicit
         self.can_seek = can_seek
@@ -84,6 +104,22 @@ class MusicServiceBrowseItem:
         self.layout = layout or {}
         self.raw = raw or {}
 
+    @property
+    def resource_type(self):
+        """Describe the browsed resource without changing its playback type."""
+        for value in (self.item_type, self.semantic_type):
+            label = value.lower()
+            if label in ("episode.podcast", "episode.show", "episode"):
+                return "episode"
+            if label == "podcast":
+                return "podcast"
+        label = self.item_type.lower()
+        if label.startswith("station."):
+            return "stream"
+        return {"tracklist.program": "program", "collection": "container"}.get(
+            label, label
+        )
+
     def __repr__(self):
         return (
             f"<{self.__class__.__name__} {self.title!r} "
@@ -92,16 +128,16 @@ class MusicServiceBrowseItem:
 
     @property
     def can_browse(self):
-        """bool: Whether selecting this item should request child metadata."""
+        """Whether this item supports browsing, including implicit collections.
+
+        The original provider flag remains available as can_enumerate.
+        """
         if self.can_enumerate is not None:
             return self.can_enumerate
         if self.source_transport == "content":
-            # Modern station cards wrap stream resources in a container,
-            # but without an explicit enumeration policy they are leaf details.
             if self.item_type == "station":
                 return False
-            # An unnamed placeholder has no known resource type or action.
-            if self.item_type == "unknown" and self.title == self.item_id:
+            if self.item_type == "unknown" and not self.title:
                 return False
         return self.kind == "mediaCollection"
 
@@ -192,7 +228,36 @@ class MusicServiceBrowseResult:
         )
 
 
-def _legacy_item(record, source_transport="smapi"):
+def _milliseconds(value):
+    """Keep zero distinct from absent or malformed timestamps."""
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    if isinstance(value, str) and value.isdecimal() and len(value) <= 19:
+        return int(value)
+    return None
+
+
+def _resource_fields(field, policy):
+    """Read shared provider metadata without inferring permissions."""
+    position = _as_mapping(field("positionInformation"))
+    podcast = field("podcast")
+    return {
+        "semantic_type": _as_string(field("semanticType")),
+        "podcast_id": _as_string(field("podcastId")),
+        "podcast": _as_string(podcast) or _as_string(_as_mapping(podcast).get("name")),
+        "duration_ms": _milliseconds(field("durationMillis")),
+        "position_ms": _milliseconds(position.get("offsetMillis")),
+        "is_completed": _explicit_bool(
+            position.get("isCompleted", field("isCompleted"))
+        ),
+        "read_only": policy("readOnly"),
+        "renameable": policy("renameable"),
+        "is_user_content": policy("userContent"),
+        "can_shuffle": policy("canShuffle"),
+    }
+
+
+def _legacy_item(record):
     """Normalize one legacy SMAPI record."""
     stream_metadata = _as_mapping(record.get("streamMetadata"))
     metadata = _as_mapping(record.get("trackMetadata") or stream_metadata)
@@ -207,7 +272,7 @@ def _legacy_item(record, source_transport="smapi"):
         # declare their own flags directly, even if nested metadata is present.
         outer = _explicit_bool(record.get(key))
         inner = _explicit_bool(metadata.get(key))
-        if record.get("provider_kind", record.get("kind")) == "mediaCollection":
+        if record.get("kind") == "mediaCollection":
             return outer
         return inner if inner is not None else outer
 
@@ -218,14 +283,14 @@ def _legacy_item(record, source_transport="smapi"):
     artist_id = _as_string(field("artistId", ""))
     album_id = _as_string(field("albumId", ""))
     track_number = field("trackNumber")
-    title = record.get("title") or record.get("name") or record.get("id", "")
+    title = record.get("title") or record.get("name") or ""
     explicit = _explicit_bool(field("isExplicit"))
     if explicit is None:
         explicit = _explicit_from_tags(record.get("tags"))
     return MusicServiceBrowseItem(
         item_id=str(record.get("id", "")),
         title=title,
-        kind=record.get("kind", record.get("provider_kind", "mediaMetadata")),
+        kind=record.get("kind", ""),
         item_type=str(record.get("itemType", "")),
         artist=artist,
         album=album,
@@ -237,8 +302,6 @@ def _legacy_item(record, source_transport="smapi"):
         current_show=_as_string(stream_metadata.get("currentShow")),
         description=_as_string(stream_metadata.get("description")),
         album_art_uri=_artwork_uri(record),
-        album_art_uri_template=_artwork_uri(record, template=True),
-        source_transport=source_transport,
         display_type=str(record.get("displayType", "")),
         can_play=track_policy("canPlay"),
         can_enumerate=_explicit_bool(record.get("canEnumerate")),
@@ -246,6 +309,7 @@ def _legacy_item(record, source_transport="smapi"):
         can_add_to_favorites=track_policy("canAddToFavorites"),
         is_ephemeral=_explicit_bool(record.get("isEphemeral")),
         duration=field("duration"),
+        **_resource_fields(field, track_policy),
         is_favorite=track_policy("isFavorite"),
         is_explicit=explicit,
         can_seek=track_policy("canSeek"),

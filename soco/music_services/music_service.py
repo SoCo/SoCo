@@ -702,20 +702,16 @@ class MusicService:
         # user's library). Entries for the same category across blocks are all
         # preserved so callers can choose which variant to search.
         variants = {}
-        for block in pmap_root.findall(".//SearchCategories"):
-            variant = block.get("stringId", "default")
-            for category in block.findall(".//Category"):
-                # The latter part `or cat.get("id")` is added as a workaround
-                # for a Navidrome + bonob setup, where the category ids are
-                # delivered on this key instead of `mappedId` like for most
-                # other services. Reference:
-                # https://github.com/SoCo/SoCo/pull/869#issuecomment-991353397
-                mapped_id = category.get("mappedId") or category.get("id")
-                variants.setdefault(category.get("id"), []).append((variant, mapped_id))
-            for category in block.findall(".//CustomCategory"):
-                variants.setdefault(category.get("stringId"), []).append(
-                    (variant, category.get("mappedId"))
-                )
+        # Preserve the legacy order. Custom categories followed standard ones
+        # and each subsequent assignment replaced the previous mapping.
+        blocks = pmap_root.findall(".//SearchCategories")
+        for element, key in (("Category", "id"), ("CustomCategory", "stringId")):
+            for block in blocks:
+                variant = block.get("stringId", "default")
+                for category in block.findall(element):
+                    category_id = category.get(key)
+                    mapped_id = category.get("mappedId") or category_id
+                    variants.setdefault(category_id, []).append((variant, mapped_id))
         self._search_prefix_map = variants
         return self._search_prefix_map
 
@@ -727,16 +723,11 @@ class MusicService:
         available for each music service.
 
         Returns:
-            dict: The category-to-prefix mapping, using the first (default)
-            variant of each category. Use :meth:`_get_search_variants` for all
-            variants, or :meth:`available_search_variants` for their names.
+            dict: The last mapping for each category, as in the original API.
         """
-        # Fetch and parse the variants, then pick the default one per category
-        variants = self._get_search_variants()
         return {
-            category: mapped_id
-            for category, entries in variants.items()
-            for _variant, mapped_id in (entries or [("", "")])[:1]
+            category: entries[-1][1]
+            for category, entries in self._get_search_variants().items()
         }
 
     @property
@@ -965,7 +956,7 @@ class MusicService:
             count (int): The maximum number of items to return. Default 100.
             variant (str): Which search variant to use, or ``'all'`` to search
                 every variant the service offers and merge the results. When
-                omitted, the service's default (first) variant is searched,
+                omitted, the last mapping for the category is searched,
                 matching the pre-variant behavior. See
                 :attr:`available_search_variants` for the variant names a
                 service supports.
@@ -983,9 +974,7 @@ class MusicService:
             )
 
         if variant is None:
-            # Backwards-compatible default: search only the first (default)
-            # variant, exactly as before variants existed.
-            search_variants = search_variants[:1]
+            search_variants = search_variants[-1:]
 
         if variant not in (None, "all"):
             search_variants = [

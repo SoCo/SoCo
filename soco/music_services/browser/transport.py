@@ -1,6 +1,5 @@
 """SMAPI transport for configured household accounts."""
 
-import json
 import re
 import uuid
 from collections.abc import Mapping
@@ -18,7 +17,6 @@ from .util import (
     _child_text,
     _children,
     _element_value,
-    _legacy_item_kind,
     _local_name,
 )
 
@@ -30,8 +28,7 @@ def _normalize_media_record(node, provider_kind=None):
     if not record:
         return None
     record = dict(record)
-    record["provider_kind"] = provider_kind
-    record["kind"] = _legacy_item_kind(provider_kind, record)
+    record["kind"] = provider_kind
     record["album_art_uri"] = _artwork_uri(record)
     return record
 
@@ -74,6 +71,7 @@ class _ConfiguredSmapiClient:
         explicit_content=False,
         allow_credential_refresh=True,
         session=None,
+        language="en-US",
     ):
         self.music_service = music_service
         self.account = account
@@ -81,6 +79,7 @@ class _ConfiguredSmapiClient:
         self.household_id = household_id
         self.device_id = device_id
         self.controller_id = controller_id
+        self.language = language
         self.time_zone = time_zone
         self.explicit_content = explicit_content
         self.allow_credential_refresh = allow_credential_refresh
@@ -94,21 +93,17 @@ class _ConfiguredSmapiClient:
 
     def _credentials(self, parent, mode="normal"):
         """Append credentials for the selected authentication mode."""
-        credentials = XML.SubElement(parent, "{%s}credentials" % SMAPI_NS)
+        credentials = XML.SubElement(parent, "credentials", {"xmlns": SMAPI_NS})
         if mode == "normal" and self.capabilities & (1 << 18) and self.device.uid:
-            XML.SubElement(credentials, "{%s}zonePlayerId" % SMAPI_NS).text = (
-                self.device.uid
-            )
-        XML.SubElement(credentials, "{%s}deviceId" % SMAPI_NS).text = self.device_id
-        XML.SubElement(credentials, "{%s}deviceProvider" % SMAPI_NS).text = "Sonos"
+            XML.SubElement(credentials, "zonePlayerId").text = self.device.uid
+        XML.SubElement(credentials, "deviceId").text = self.device_id
+        XML.SubElement(credentials, "deviceProvider").text = "Sonos"
         if (
             mode == "normal"
             and self.capabilities & (1 << 17)
             and getattr(self.account, "device_cert", "")
         ):
-            XML.SubElement(credentials, "{%s}deviceCert" % SMAPI_NS).text = (
-                self.account.device_cert
-            )
+            XML.SubElement(credentials, "deviceCert").text = self.account.device_cert
         if (
             mode == "normal"
             and self.session_id
@@ -120,9 +115,7 @@ class _ConfiguredSmapiClient:
                 )
             )
         ):
-            XML.SubElement(credentials, "{%s}sessionId" % SMAPI_NS).text = (
-                self.session_id
-            )
+            XML.SubElement(credentials, "sessionId").text = self.session_id
 
         if mode == "base" or self.music_service.auth_type == "Anonymous":
             return
@@ -131,72 +124,59 @@ class _ConfiguredSmapiClient:
             "UserId",
             "UserIdPassword",
         ):
-            login = XML.SubElement(credentials, "{%s}login" % SMAPI_NS)
-            XML.SubElement(login, "{%s}username" % SMAPI_NS).text = (
-                self.account.username
-            )
-            XML.SubElement(login, "{%s}password" % SMAPI_NS).text = (
-                self.account.password
-            )
+            login = XML.SubElement(credentials, "login")
+            XML.SubElement(login, "username").text = self.account.username
+            XML.SubElement(login, "password").text = self.account.password
             return
 
         # Auth=DeviceLink describes how an account is provisioned. When a
         # token/key pair is stored, browse with that pair; getSessionId is the
         # no-token fallback.
         if mode == "normal" and self.account.token:
-            login_token = XML.SubElement(credentials, "{%s}loginToken" % SMAPI_NS)
+            login_token = XML.SubElement(credentials, "loginToken")
             if not (self.capabilities & 8):
-                XML.SubElement(login_token, "{%s}token" % SMAPI_NS).text = (
-                    self.account.token
-                )
+                XML.SubElement(login_token, "token").text = self.account.token
                 if self.account.key:
-                    XML.SubElement(login_token, "{%s}key" % SMAPI_NS).text = (
-                        self.account.key
-                    )
-            XML.SubElement(login_token, "{%s}householdId" % SMAPI_NS).text = (
-                self.household_id
-            )
+                    XML.SubElement(login_token, "key").text = self.account.key
+            XML.SubElement(login_token, "householdId").text = self.household_id
             return
 
         if mode == "normal" and self.music_service.auth_type == "DeviceLink":
             return
 
         if self.account.token or self.household_id:
-            login_token = XML.SubElement(credentials, "{%s}loginToken" % SMAPI_NS)
+            login_token = XML.SubElement(credentials, "loginToken")
             # Capability bit 3 moves the normal token into an HTTP Bearer
             # header. refreshAuthToken is the exception: the old token/key go
             # back into SOAP even when that capability is present.
             if not (self.capabilities & 8) or mode == "refresh":
                 if self.account.token:
-                    XML.SubElement(login_token, "{%s}token" % SMAPI_NS).text = (
-                        self.account.token
-                    )
+                    XML.SubElement(login_token, "token").text = self.account.token
                 if self.account.key:
-                    XML.SubElement(login_token, "{%s}key" % SMAPI_NS).text = (
-                        self.account.key
-                    )
-            XML.SubElement(login_token, "{%s}householdId" % SMAPI_NS).text = (
-                self.household_id
-            )
+                    XML.SubElement(login_token, "key").text = self.account.key
+            XML.SubElement(login_token, "householdId").text = self.household_id
 
     def _envelope(self, action, fields, credential_mode="normal"):
-        envelope = XML.Element("{%s}Envelope" % SOAP_ENV)
-        header = XML.SubElement(envelope, "{%s}Header" % SOAP_ENV)
+        # Some services (including SoundNode) reject prefixed SMAPI fields.
+        # Scope the default namespace to each header block and operation,
+        # without changing ElementTree's process-wide prefix registry.
+        envelope = XML.Element("s:Envelope", {"xmlns:s": SOAP_ENV})
+        header = XML.SubElement(envelope, "s:Header")
         self._credentials(header, mode=credential_mode)
 
         # SMAPI context is included when capability bit 16 is set and a
         # time zone is available.
         if self.capabilities & (1 << 16) and self.time_zone:
-            context = XML.SubElement(header, "{%s}context" % SMAPI_NS)
-            XML.SubElement(context, "{%s}timeZone" % SMAPI_NS).text = self.time_zone
+            context = XML.SubElement(header, "context", {"xmlns": SMAPI_NS})
+            XML.SubElement(context, "timeZone").text = self.time_zone
             if self.capabilities & (1 << 21) and self.explicit_content:
-                filtering = XML.SubElement(context, "{%s}contentFiltering" % SMAPI_NS)
-                XML.SubElement(filtering, "{%s}explicit" % SMAPI_NS).text = "true"
+                filtering = XML.SubElement(context, "contentFiltering")
+                XML.SubElement(filtering, "explicit").text = "true"
 
-        body = XML.SubElement(envelope, "{%s}Body" % SOAP_ENV)
-        operation = XML.SubElement(body, "{%s}%s" % (SMAPI_NS, action))
+        body = XML.SubElement(envelope, "s:Body")
+        operation = XML.SubElement(body, action, {"xmlns": SMAPI_NS})
         for name, value in fields.items():
-            XML.SubElement(operation, "{%s}%s" % (SMAPI_NS, name)).text = str(value)
+            XML.SubElement(operation, name).text = str(value)
         return XML.tostring(envelope, encoding="utf-8")
 
     def _request(
@@ -212,7 +192,7 @@ class _ConfiguredSmapiClient:
             "Accept-Encoding": "gzip",
             "Content-Type": 'text/xml; charset="utf-8"',
             "SOAPACTION": f'"{SMAPI_NS}#{action}"',
-            "Accept-Language": "en-US",
+            "Accept-Language": self.language,
             "X-Sonos-Corr-Id": str(uuid.uuid4()),
             "X-Sonos-Controller-ID": self.controller_id,
             "User-Agent": DESKTOP_USER_AGENT,
@@ -238,6 +218,14 @@ class _ConfiguredSmapiClient:
             ) from error
 
         payload = response.content
+        if not payload.strip():
+            if response.status_code != 200:
+                raise _BrowseSoapFault(
+                    "HTTP", f"Empty {action} response", response.status_code
+                )
+            raise MusicServiceException(
+                f"{self.music_service.service_name} returned an empty {action} response"
+            )
         try:
             root = XML.fromstring(payload)
         except XML.ParseError as error:
@@ -292,7 +280,6 @@ class _ConfiguredSmapiClient:
             or "unauthorized" in combined
             or "logindisabled" in combined
             or "logininvalid" in combined
-            or "loginunsupported" in combined
             or fault.http_status == 401
         )
 
@@ -318,31 +305,6 @@ class _ConfiguredSmapiClient:
             "sessionidinvalid" in combined
             or "invalidsession" in combined
             or "invalid session" in combined
-        )
-
-    @staticmethod
-    def _is_transient_fault(fault):
-        combined = f"{fault.code} {fault.message}".lower()
-        provider_detail = (
-            json.dumps(fault.detail, sort_keys=True).lower()
-            if fault.detail is not None
-            else ""
-        )
-        # Some providers return a generic SonosError 999 for a valid request
-        # and succeed on an immediate retry.
-        provider_retry = '"sonoserror": "999"' in provider_detail
-        return (
-            provider_retry
-            or fault.http_status in {408, 429, 502, 503, 504}
-            or any(
-                marker in combined
-                for marker in (
-                    "read timed out",
-                    "timed out reading",
-                    "temporarily unavailable",
-                    "try again",
-                )
-            )
         )
 
     @staticmethod
@@ -460,6 +422,24 @@ class _ConfiguredSmapiClient:
             self._ensure_session()
             return self._request(action, fields)
 
+    @staticmethod
+    def _is_transient_fault(fault):
+        """Identify retryable read failures without retrying login or writes."""
+        detail = _as_mapping(fault.detail)
+        return (
+            str(detail.get("SonosError")) == "999"
+            or fault.http_status in {408, 502, 503, 504}
+            or any(
+                marker in fault.message.lower()
+                for marker in (
+                    "read timed out",
+                    "timed out reading",
+                    "temporarily unavailable",
+                    "try again",
+                )
+            )
+        )
+
     def get_metadata(
         self,
         object_id="root",
@@ -477,12 +457,16 @@ class _ConfiguredSmapiClient:
                 root = self._request_with_refresh("getMetadata", fields)
                 break
             except _BrowseSoapFault as fault:
-                if attempt == 2 or not self._is_transient_fault(fault):
-                    if self._is_expired_fault(fault):
-                        raise MusicServiceAuthException(str(fault)) from fault
-                    raise fault.as_music_service_exception() from fault
-        else:  # pragma: no cover - both retry exits are explicit
-            raise MusicServiceException("getMetadata retry exhausted")
+                if self._is_expired_fault(fault):
+                    raise MusicServiceAuthException(str(fault)) from fault
+                error = fault.as_music_service_exception()
+                if (
+                    attempt == 2
+                    or isinstance(error, MusicServiceAuthException)
+                    or fault.http_status == 429
+                    or not self._is_transient_fault(fault)
+                ):
+                    raise error from fault
 
         results = _children(root, "getMetadataResult")
         result = results[0] if results else root
@@ -491,14 +475,9 @@ class _ConfiguredSmapiClient:
             provider_kind = _local_name(node.tag)
             if provider_kind not in ("mediaCollection", "mediaMetadata"):
                 continue
-            record = _as_mapping(_element_value(node))
-            if not record:
-                continue
-            record = dict(record)
-            record["provider_kind"] = provider_kind
-            record["kind"] = _legacy_item_kind(provider_kind, record)
-            record["album_art_uri"] = _artwork_uri(record)
-            records.append(record)
+            record = _normalize_media_record(node, provider_kind)
+            if record is not None:
+                records.append(record)
 
         return {
             "index": int(_child_text(result, "index", str(index))),
@@ -530,14 +509,9 @@ class _ConfiguredSmapiClient:
             provider_kind = _local_name(node.tag)
             if provider_kind not in ("mediaCollection", "mediaMetadata"):
                 continue
-            record = _as_mapping(_element_value(node))
-            if not record:
-                continue
-            record = dict(record)
-            record["provider_kind"] = provider_kind
-            record["kind"] = _legacy_item_kind(provider_kind, record)
-            record["album_art_uri"] = _artwork_uri(record)
-            records.append(record)
+            record = _normalize_media_record(node, provider_kind)
+            if record is not None:
+                records.append(record)
         return {
             "index": int(_child_text(result, "index", str(index))),
             "count": int(_child_text(result, "count", str(len(records)))),
@@ -753,7 +727,7 @@ class _BrowseSoapFault(Exception):
             "token" in combined
             or "authorization" in combined
             or "unauthorized" in combined
-            or "login" in combined
+            or ("login" in combined and "loginunsupported" not in combined)
             or "sessionidinvalid" in combined
             or "devicecert" in combined
             or self.http_status == 401

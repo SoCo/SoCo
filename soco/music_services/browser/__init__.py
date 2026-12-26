@@ -16,7 +16,7 @@ exposes the lower-level URI builder for callers that only need a URI.
 
 Favorites store a res URI. Radio and track URIs can be handed to a player;
 container URIs (``x-rincon-cpcontainer:``) cannot be played raw with
-SetAVTransportURI. Use :meth:`~MusicServiceBrowser.play_container` to expand
+SetAVTransportURI. Use :meth:`~MusicServiceBrowser.add_container_to_queue` to expand
 an explicitly playable album or playlist into the physical queue. Track URIs can
 carry signed URLs that expire; re-resolving the embedded id through the
 player is the reliable fallback.
@@ -41,6 +41,7 @@ from ...exceptions import (
     MusicServiceDisabledException,
     MusicServiceException,
 )
+from ..accounts import TUNEIN_SERVICE_TYPE
 from ..music_service import MusicService
 from .catalog import (
     _fetch_presentation_map,
@@ -75,7 +76,7 @@ from .playback import (
     resolve_item,
 )
 from .transport import _BrowseSoapFault, _ConfiguredSmapiClient
-from .util import _as_list, _as_mapping, _as_string, _explicit_bool
+from .util import _artwork_uri, _as_list, _as_mapping, _as_string, _explicit_bool
 
 _LOG = logging.getLogger(__name__)
 
@@ -109,11 +110,6 @@ def is_disabled_service(uri, secure_uri):
         isinstance(url, str) and re.fullmatch(endpoint, url)
         for url in (uri, secure_uri)
     )
-
-
-def _classic_category_key(mapped_id):
-    """Map a known classic search identifier to its canonical category."""
-    return _CLASSIC_CATEGORY_ALIASES.get(mapped_id.lower(), mapped_id)
 
 
 def _load_accounts(provider, device=None, timeout=8):
@@ -165,10 +161,7 @@ class MusicServiceBrowser:
         self.device = device or discovery.any_soco()
         self.music_service = MusicService(service_name, device=self.device)
         if is_disabled_service(self.music_service.uri, self.music_service.secure_uri):
-            raise MusicServiceDisabledException(
-                "This service is no longer available. "
-                "Please remove it from your Sonos app."
-            )
+            raise MusicServiceDisabledException("This service is no longer available.")
         self.session = session or requests.Session()
         self.credential_provider = credential_provider
         self.account = account or self._single_configured_account()
@@ -243,7 +236,14 @@ class MusicServiceBrowser:
                 "configured; pass an account explicitly"
             )
         if self.music_service.auth_type == "Anonymous":
-            return ConfiguredMusicServiceAccount(self.music_service.service_id, 0, "")
+            # The built-in TuneIn account has serial zero and a service
+            # descriptor even though it is absent from /status/accounts.
+            udn = (
+                self.music_service.desc
+                if self.service_type == TUNEIN_SERVICE_TYPE
+                else ""
+            )
+            return ConfiguredMusicServiceAccount(self.music_service.service_id, 0, udn)
         if self.credential_provider is None:
             raise MusicServiceAuthException(
                 f"No {self.music_service.service_name} account was supplied; "
@@ -266,6 +266,7 @@ class MusicServiceBrowser:
             self.explicit_content,
             self.allow_credential_refresh,
             self.session,
+            language=self.language,
         )
 
     @property
@@ -286,11 +287,22 @@ class MusicServiceBrowser:
         categories = []
         index = 0
         while True:
-            page = self._client.get_metadata("search", index, 100)
+            try:
+                page = self._client.get_metadata("search", index, 100)
+            except MusicServiceException as error:
+                # NTS Radio explicitly reports the optional search root missing.
+                fault = error.__cause__
+                if (
+                    index == 0
+                    and isinstance(fault, _BrowseSoapFault)
+                    and fault.code.rsplit(":", 1)[-1] == "Client.ItemNotFound"
+                ):
+                    break
+                raise
             records = page.get("items", [])
             for record in records:
                 if (
-                    record.get("provider_kind") != "mediaCollection"
+                    record.get("kind") != "mediaCollection"
                     or record.get("itemType") != "search"
                 ):
                     continue
@@ -298,8 +310,8 @@ class MusicServiceBrowser:
                 if mapped_id:
                     categories.append(
                         {
-                            "id": _classic_category_key(mapped_id),
-                            "label": str(record.get("title") or mapped_id),
+                            "id": mapped_id,
+                            "label": record.get("title"),
                             "mapped_id": mapped_id,
                             "custom": False,
                         }
@@ -315,12 +327,7 @@ class MusicServiceBrowser:
         """Choose one category source for both discovery and searches."""
         presentation_map = self.get_presentation_map()
         if presentation_map is not None and presentation_map.search_variants():
-            strings = None
-            if resolve_labels:
-                try:
-                    strings = self.get_strings()
-                except MusicServiceException:
-                    pass
+            strings = self._optional(self.get_strings) if resolve_labels else None
             return presentation_map.search_categories_resolved(strings, self.language)
 
         if presentation_map is None and (
@@ -338,14 +345,14 @@ class MusicServiceBrowser:
                         variant,
                         {
                             "id": variant,
-                            "label": "Search" if variant == "default" else variant,
+                            "label": None,
                             "categories": [],
                         },
                     )
                     group["categories"].append(
                         {
                             "id": category_id,
-                            "label": category_id.replace("_", " ").title(),
+                            "label": None,
                             "mapped_id": mapped_id,
                             "custom": False,
                         }
@@ -355,9 +362,7 @@ class MusicServiceBrowser:
 
         classic = self._classic_search_categories()
         return (
-            [{"id": "classic", "label": "Search", "categories": classic}]
-            if classic
-            else []
+            [{"id": "classic", "label": None, "categories": classic}] if classic else []
         )
 
     def _search_variants(self):
@@ -534,16 +539,30 @@ class MusicServiceBrowser:
             )
         return self._strings
 
-    def localized_strings(self, lang="en-US"):
+    @staticmethod
+    def _optional(fetch):
+        """Allow convenience methods to work when presentation assets fail."""
+        try:
+            return fetch()
+        except MusicServiceException:
+            _LOG.debug("Unavailable presentation asset", exc_info=True)
+            return None
+
+    @property
+    def presentation_search_categories(self):
+        """Search variants and categories with resolved labels."""
+        return self.search_categories
+
+    def localized_strings(self, lang=None):
         """Return the ``{string_id: text}`` table for a language.
 
         Convenience over :meth:`get_strings`; returns ``{}`` when the service
         has no strings document.
         """
-        tables = self.get_strings()
+        tables = self._optional(self.get_strings)
         if tables is None:
             return {}
-        return tables.localized(lang)
+        return tables.localized(lang or self.language)
 
     def get_presentation_data(self, lang=None):
         """Return the resolved presentation map as a JSON-serializable dict.
@@ -551,36 +570,19 @@ class MusicServiceBrowser:
         The result includes display types with string ids resolved, search
         variants/categories with labels, page size, artwork/icon size maps,
         quality badges, menu-item overrides, ratings, quick skips and list
-        overlays. Returns ``None`` when the service has no presentation map
-        or it cannot be fetched.
+        overlays. Returns ``None`` when the service has no presentation map.
         """
-        try:
-            presentation_map = self.get_presentation_map()
-        except MusicServiceException:
-            return None
+        presentation_map = self._optional(self.get_presentation_map)
         if presentation_map is None:
             return None
-        try:
-            strings = self.get_strings()
-        except MusicServiceException:
-            strings = None
+        strings = self._optional(self.get_strings)
         return presentation_map.to_dict(strings, lang or self.language)
 
     @property
     def page_size(self):
-        """int: The presentation-map browse page size, defaulting to 100."""
-        try:
-            presentation_map = self.get_presentation_map()
-        except MusicServiceException:
-            return 100
-        if presentation_map is None or not presentation_map.page_size:
-            return 100
-        return presentation_map.page_size
-
-    @property
-    def presentation_search_categories(self):
-        """list: Search variants/categories with resolved display labels."""
-        return self.search_categories
+        """Return the effective browse page size, defaulting to 100."""
+        presentation_map = self._optional(self.get_presentation_map)
+        return (presentation_map and presentation_map.page_size) or 100
 
     def layout_for(self, item, lang=None):
         """Return the resolved presentation-map layout for one item.
@@ -590,16 +592,10 @@ class MusicServiceBrowser:
         ``item_thumbnails`` and any theme/colour hints. Returns ``{}`` when
         the service has no presentation map or the item has no display type.
         """
-        try:
-            presentation_map = self.get_presentation_map()
-        except MusicServiceException:
-            return {}
+        presentation_map = self._optional(self.get_presentation_map)
         if presentation_map is None:
             return {}
-        try:
-            strings = self.get_strings()
-        except MusicServiceException:
-            strings = None
+        strings = self._optional(self.get_strings)
         return presentation_map.layout_for(item, strings, lang or self.language)
 
     def attach_presentation(self, result, lang=None, parent_item=None):
@@ -646,13 +642,10 @@ class MusicServiceBrowser:
                 container_type, strings, language
             )
         elif (
-            parent_item is not None
+            result.transport == "smapi"
+            and isinstance(parent_item, MusicServiceBrowseItem)
             and parent_item.source_transport != "content-section"
-            and presentation_map.display_type_id(parent_item)
         ):
-            # A SOAP collection response has no container display type of its
-            # own. The browsed item's declared type describes its children.
-            # A REST view's root preview display is not a subpage declaration.
             result.layout = presentation_map.layout_for(parent_item, strings, language)
         result.presentation = presentation_map.to_dict(strings, language)
         return result
@@ -745,23 +738,22 @@ class MusicServiceBrowser:
                 for normalized in [_content_item(raw_item)]
                 if normalized is not None
             ]
-            title = str(container.get("name", object_id))
+            title = _as_string(container.get("name"))
             policies = _as_mapping(view.get("browsePolicies"))
             can_enumerate = _explicit_bool(policies.get("canEnumerate"))
             can_play = _explicit_bool(policies.get("canPlay"))
             can_add_to_favorites = _explicit_bool(policies.get("canAddToFavorites"))
             is_ephemeral = _explicit_bool(policies.get("isEphemeral"))
             is_favorite = _explicit_bool(policies.get("isFavorite"))
-            total = int(view.get("total", len(embedded)) or len(embedded))
+            total = (
+                int(view["total"]) if view.get("total") is not None else len(embedded)
+            )
             section = MusicServiceBrowseItem(
                 item_id=object_id,
                 title=title,
                 kind="mediaCollection",
                 item_type="section",
-                album_art_uri=embedded[0].album_art_uri if embedded else "",
-                album_art_uri_template=(
-                    embedded[0].album_art_uri_template if embedded else ""
-                ),
+                album_art_uri=_artwork_uri(view) or _artwork_uri(container),
                 source_transport="content-section",
                 display_type=view.get("displayType", ""),
                 can_play=can_play,
@@ -810,24 +802,13 @@ class MusicServiceBrowser:
     ):
         """Browse a root/container using the configured service transport.
 
-        Passing a :class:`MusicServiceBrowseItem` from a previous result keeps
-        the transport provenance required by newer providers. A plain string ID
-        is treated as an ordinary legacy SMAPI ID for backwards-predictable
-        behavior.
+        Pass a browse item or its provider ID.
 
         When ``include_presentation`` is true, each item receives a resolved
         ``layout`` from the service presentation map and the result carries
         the container layout and full presentation data.
         """
-        if isinstance(item, MusicServiceBrowseItem):
-            object_id = item.item_id
-            from_content_page = item.source_transport in (
-                "content",
-                "content-section",
-            )
-        else:
-            object_id = item
-            from_content_page = False
+        object_id = item.item_id if isinstance(item, MusicServiceBrowseItem) else item
 
         # A REST root contains previews, not the result of enumerating its
         # views. Every explicitly opened section uses its real SMAPI ID.
@@ -845,8 +826,7 @@ class MusicServiceBrowser:
 
         page = self._client.get_metadata(object_id, index, count, recursive)
 
-        source_transport = "content" if from_content_page else "smapi"
-        items = [_legacy_item(record, source_transport) for record in page["items"]]
+        items = [_legacy_item(record) for record in page["items"]]
         result = MusicServiceBrowseResult(
             items,
             index=page["index"],
@@ -857,11 +837,7 @@ class MusicServiceBrowser:
             provider_count=page["count"],
         )
         return (
-            self.attach_presentation(
-                result,
-                lang=lang,
-                parent_item=item if isinstance(item, MusicServiceBrowseItem) else None,
-            )
+            self.attach_presentation(result, lang=lang, parent_item=item)
             if include_presentation
             else result
         )
@@ -875,19 +851,22 @@ class MusicServiceBrowser:
         variant="all",
         include_presentation=False,
         variant_indices=None,
+        mapped_id=None,
     ):
-        """Search the service with the existing MusicService category mapping.
+        """Search one provider category or combine explicitly selected routes.
 
         Args:
             category (str): The search category (eg ``'artists'``). See
-                :attr:`MusicService.available_search_categories`.
+                :attr:`MusicServiceBrowser.available_search_categories`.
             term (str): The term to search for.
             index (int): The starting index. Default 0.
             count (int): The maximum number of items to return. Default 100.
-            variant (str): Which search variant to use, or ``'all'`` (the
-                default) to search every variant and merge the results.
+            variant (str): Choose one variant. By default, search
+                every variant and merge the results.
                 Available variants are listed per category by
-                :attr:`MusicService.available_search_variants`.
+                :attr:`MusicServiceBrowser.available_search_variants`.
+            mapped_id (str, optional): Restrict the search to a provider ID
+                advertised for this category.
             variant_indices (dict, optional): Per-route starting indexes
                 for merged pagination, keyed by the returned route_key.
                 Legacy variant-name keys are also accepted. Routes not
@@ -895,16 +874,31 @@ class MusicServiceBrowser:
         """
         all_variants = self._search_variants()
         variants = all_variants.get(category)
-        if variants is None:
+        if not variants:
+            # Exact provider IDs win, including IDs that collide with aliases.
+            variants = [
+                route
+                for key, routes in all_variants.items()
+                if _CLASSIC_CATEGORY_ALIASES.get(key.lower()) == category
+                for route in routes
+                if route[0] == "classic"
+            ]
+        if not variants:
             categories = ", ".join(sorted(all_variants))
             raise MusicServiceException(
                 f"Unknown search category {category!r}; available "
                 f"categories: {categories}"
             )
-        if variant != "all":
+        if mapped_id is not None:
+            variants = [entry for entry in variants if entry[1] == mapped_id]
+            if not variants:
+                raise MusicServiceException(
+                    f"Unknown search ID {mapped_id!r} for {category!r}"
+                )
+        if variant not in (None, "all"):
+            available = [entry[0] for entry in variants]
             variants = [entry for entry in variants if entry[0] == variant]
             if not variants:
-                available = [entry[0] for entry in all_variants.get(category, [])]
                 raise MusicServiceException(
                     f"Unknown search variant {variant!r} for {category!r}; "
                     f"available variants: {', '.join(sorted(available))}"
@@ -958,6 +952,31 @@ class MusicServiceBrowser:
         )
         return self.attach_presentation(result) if include_presentation else result
 
+    def artwork_sizes(self, *, browse_icon=False):
+        """Return the declared pixel sizes in the selected ratio map."""
+        mapping = self._optional(self.get_presentation_map)
+        if mapping is None:
+            return ()
+        return tuple(
+            sorted(
+                mapping.browse_icon_size_map
+                if browse_icon
+                else mapping.artwork_size_map
+            )
+        )
+
+    def artwork_uri(self, item, size, *, browse_icon=False):
+        """Resolve the exact size or return an empty URI for an unknown ratio."""
+        uri = item if isinstance(item, str) else item.album_art_uri
+        mapping = (
+            self._optional(self.get_presentation_map)
+            if uri and "{ratio}" in uri
+            else None
+        )
+        mapping = mapping or PresentationMap()
+        resolved = mapping.artwork_uri(uri, size, browse_icon=browse_icon)
+        return "" if "{ratio}" in resolved else resolved
+
     def get_media_metadata(self, item):
         """Return provider metadata for one item without changing playback."""
         object_id = item.item_id if isinstance(item, MusicServiceBrowseItem) else item
@@ -965,33 +984,21 @@ class MusicServiceBrowser:
         return self._client.get_media_metadata(object_id)
 
     def sonos_uri_from_id(self, item_id):
-        """Return a URI which can be sent to a player for playing.
+        """Build a player URI using the same provider metadata as play().
 
-        Accepts either a :class:`MusicServiceBrowseItem` or a raw item id.
-        A browsed item is resolved MIME-aware (see
-        :func:`soco.music_services.browser.playback.build_uri`): a Spotify
-        track, for example, becomes an ``x-sonos-spotify:`` URI, never the
-        ``x-sonosapi-stream:`` radio scheme. A bare ``spotify:track:...`` id
-        is unambiguous (only Spotify uses that namespace) and is mapped the
-        same way; any other bare id carries no type or MIME information, so it
-        falls back to the ``x-sonosapi-stream:`` scheme the player uses to
-        resolve radio/stream content itself.
-
-        This is a URI-only helper. It cannot carry the DIDL resource protocol
-        information, title, or selected account descriptor required for
-        complete metadata. Use :meth:`play` for normal playback; it sends the
-        URI and DIDL together.
+        Except for Spotify track URIs, bare IDs require getMediaMetadata.
+        Pass a typed browse item with
+        its MIME type to avoid a separate metadata request.
         """
-        if isinstance(item_id, MusicServiceBrowseItem):
-            _item_id, item_type, mime, _title = resolve_item(self, item_id)
-            return build_uri(self, _item_id, item_type, mime)
-        raw = str(item_id)
-        if raw.startswith("spotify:track:") and int(self.service_id) in (9, 12):
-            return build_uri(self, raw, "track", "audio/x-spotify")
-        return (
-            f"x-sonosapi-stream:{raw}?sid={self.music_service.service_id}"
-            f"&flags=0&sn={self.account.serial_number}"
-        )
+        if (
+            isinstance(item_id, str)
+            and item_id.startswith("spotify:track:")
+            and item_id[len("spotify:track:") :]
+            and int(self.service_id) in (9, 12)
+        ):
+            return build_uri(self, item_id, "track", "audio/x-spotify")
+        provider_id, item_type, mime, _ = resolve_item(self, item_id)
+        return build_uri(self, provider_id, item_type, mime)
 
     def play(self, item, device=None, **kwargs):
         """Play a browsed item on a Sonos device.
@@ -1108,6 +1115,10 @@ class MusicServiceBrowser:
         does not start.
         Returns the number of tracks added.
         """
+        if shuffle is not None and not isinstance(shuffle, bool):
+            raise ValueError("shuffle must be a boolean")
+        if not isinstance(replace_queue, bool):
+            raise ValueError("replace_queue must be a boolean")
         if start_index is None:
             if isinstance(item, MusicServiceBrowseItem) and item.item_type == "show":
                 raise MusicServiceException(
@@ -1139,6 +1150,33 @@ class MusicServiceBrowser:
         player.play_from_queue(first - 1 + start_index)
         return count
 
+    @staticmethod
+    def _related_actions(relations):
+        """Summarize individual actions, leaving request details in relations."""
+        for wrapper in relations.get("actions", []):
+            entries = wrapper.get("action", [])
+            if isinstance(entries, Mapping):
+                entries = [entries]
+            for entry in _as_list(entries):
+                if isinstance(entry, Mapping):
+                    action_type = _as_string(entry.get("actionType"))
+                    details = _as_mapping(entry.get(action_type + "Action"))
+                    yield {
+                        "id": _as_string(entry.get("id")),
+                        "title": _as_string(entry.get("title")),
+                        "action_type": action_type,
+                        "refresh_on_success": _explicit_bool(
+                            details.get("refreshOnSuccess")
+                        ),
+                        "success_message_id": _as_string(
+                            entry.get("successMessageStringId")
+                        ),
+                        "failure_message_id": _as_string(
+                            entry.get("failureMessageStringId")
+                        ),
+                        "show_in_browse": _explicit_bool(entry.get("showInBrowse")),
+                    }
+
     def get_extended_metadata(self, item):
         """Return the primary resource, typed relations and text descriptors."""
         object_id = item.item_id if isinstance(item, MusicServiceBrowseItem) else item
@@ -1148,6 +1186,7 @@ class MusicServiceBrowser:
             "primary": _legacy_item(primary) if primary else None,
             "items": [_legacy_item(record) for record in data["items"]],
             "relations": data["relations"],
+            "actions": list(self._related_actions(data["relations"])),
             "text": data["text"],
             "raw": data["raw"],
         }
