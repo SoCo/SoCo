@@ -1083,12 +1083,6 @@ class DidlAudioLineIn(DidlAudioItem):
 
     # the DIDL Lite class for this object.
     item_class = "object.item.audioItem.linein"
-    _translation = DidlAudioItem._translation.copy()
-    _translation.update(
-        {
-            "title": ("upnp", "title"),
-        }
-    )
 
 
 class DidlRecentShow(DidlMusicTrack):

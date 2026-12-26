@@ -736,3 +736,13 @@ def test_unrelated_metadata_remains_scalar():
     track = data_structures.DidlMusicTrack.from_element(XML.fromstring(xml))
     assert track.album_art_uri == "/getaa?u=1"
     assert "album_art_uris" not in track.to_dict()
+
+
+def test_audio_line_in_didl_round_trip():
+    """A line-in item can be parsed back from its own DIDL-Lite string."""
+    line_in = data_structures.DidlAudioLineIn(
+        title="Line-In", parent_id="AI:", item_id="AI:0"
+    )
+    parsed = data_structures.from_didl_string(data_structures.to_didl_string(line_in))
+    assert parsed == [line_in]
+    assert parsed[0].title == "Line-In"
