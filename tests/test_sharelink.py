@@ -65,6 +65,21 @@ from soco.plugins.sharelink import (
         ),
         (
             AppleMusicShare,
+            "https://music.apple.com/dk/album/black-velvet/217502930?l=en&i=217503142",
+            "song:217503142",
+        ),
+        (
+            AppleMusicShare,
+            "https://music.apple.com/dk/album/black-velvet/217502930?i=217503142&l=en",
+            "song:217503142",
+        ),
+        (
+            AppleMusicShare,
+            "https://music.apple.com/dk/album/amused-to-death/975952384?l=en",
+            "album:975952384",
+        ),
+        (
+            AppleMusicShare,
             "https://music.apple.com/us/song/black-velvet/217503142",
             "song:217503142",
         ),

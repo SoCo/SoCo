@@ -28,7 +28,8 @@ import pytest
 # (which doesn't install the optional asyncio stack) still passes.
 pytest.importorskip("aiohttp")
 
-from soco import events_asyncio  # noqa: E402
+from soco import config, events_asyncio  # noqa: E402
+from soco.services import Service  # noqa: E402
 
 # --------------------------------------------------------------------------
 # Shared fixtures
@@ -247,3 +248,56 @@ async def test_async_stop_idempotent_under_parallel_calls():
     session_mock.close.assert_awaited_once()
     sock_mock.close.assert_called_once()
     assert listener.is_running is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_callback", [True, False])
+async def test_notification_before_subscribe_returns(monkeypatch, use_callback):
+    """The initial event reaches the callback or queue before the caller resumes."""
+    monkeypatch.setattr(config, "EVENTS_MODULE", events_asyncio)
+    service = Service(mock.Mock(base_url="http://192.0.2.1:1400"))
+    listener = events_asyncio.EventListener()
+    listener.is_running = True
+    listener.address = ("127.0.0.1", 1400)
+    listener.session = mock.Mock()
+    listener.session.request = mock.AsyncMock(
+        return_value=mock.Mock(
+            ok=True, headers={"sid": "uuid:initial", "timeout": "Second-3600"}
+        )
+    )
+    monkeypatch.setattr(events_asyncio, "event_listener", listener)
+    subscriptions = events_asyncio.SubscriptionsMapAio()
+    monkeypatch.setattr(events_asyncio, "subscriptions_map", subscriptions)
+    handler = events_asyncio.EventNotifyHandler()
+    request = mock.Mock(headers={"sid": "uuid:initial", "seq": "0"})
+    request.text = mock.AsyncMock(
+        return_value='<e:propertyset xmlns:e="urn:schemas-upnp-org:event-1-0">'
+        "<e:property><Volume>21</Volume></e:property></e:propertyset>"
+    )
+    register = subscriptions.register
+
+    notifications = []
+
+    def register_and_notify(subscription):
+        register(subscription)
+        notifications.append(asyncio.create_task(handler.notify(request)))
+
+    monkeypatch.setattr(subscriptions, "register", register_and_notify)
+    callback = mock.Mock()
+    if use_callback:
+        subscription = await service.subscribe(callback=callback)
+    else:
+        subscription = await service.subscribe()
+
+    # The notify task was scheduled before the subscribe future was resolved.
+    assert notifications[0].done()
+    assert notifications[0].result().status == 200
+    if use_callback:
+        callback.assert_called_once()
+        assert subscription.events.empty()
+        event = callback.call_args.args[0]
+    else:
+        callback.assert_not_called()
+        event = subscription.events.get_nowait()
+    assert event.seq == "0"
+    assert event.variables == {"volume": "21"}

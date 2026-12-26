@@ -359,6 +359,7 @@ def parse_presentation_map(payload, uri="", version=None):
         uri=uri,
         version=version,
         page_size=page_size,
+        search_categories=_parse_search_categories(root),
         raw_xml=payload.decode("utf-8", "replace"),
     )
     for block in root.iter("PresentationMap"):
@@ -369,9 +370,6 @@ def parse_presentation_map(payload, uri="", version=None):
             result.browse_icon_size_map = _parse_size_entries(block)
         elif block_type == "DisplayType":
             result.display_types = _parse_display_types(block)
-        elif block_type == "Search":
-            for variant, entries in _parse_search_categories(block).items():
-                result.search_categories.setdefault(variant, []).extend(entries)
         elif block_type == "InfoView":
             result.menu_item_overrides = [
                 item.attrib for item in block.iter("MenuItem")
@@ -461,10 +459,10 @@ def _parse_line(line):
     return parsed or None
 
 
-def _parse_search_categories(block):
-    """Parse a ``Search`` block into {variant: [{id, mapped_id, custom}]}."""
+def _parse_search_categories(root):
+    """Collect search categories with or without a wrapping presentation map."""
     result = {}
-    for categories in block.iter("SearchCategories"):
+    for categories in root.iter("SearchCategories"):
         variant = categories.get("stringId", "default")
         entries = result.setdefault(variant, [])
         for category in categories:

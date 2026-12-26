@@ -573,7 +573,7 @@ def contactable(speakers):
         """
         while True:
             try:
-                speaker = speakers.pop()
+                speaker = unchecked_speakers.pop()
             except KeyError:
                 break
             try:
@@ -589,9 +589,12 @@ def contactable(speakers):
     if speakers is None:
         return contactable_speakers
 
+    # The worker threads empty this set, so don't use the caller's one
+    unchecked_speakers = set(speakers)
+
     # Attempt to create one thread per speaker
     thread_list = []
-    for _ in range(len(speakers)):
+    for _ in range(len(unchecked_speakers)):
         thread = threading.Thread(target=contactable_worker)
         try:
             thread.start()

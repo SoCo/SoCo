@@ -16,6 +16,63 @@ from soco.music_library import MusicLibrary
 
 
 class TestMusicLibrary:
+    @pytest.fixture
+    def browse(self, moco):
+        browse = moco.contentDirectory.Browse
+        browse.return_value = {
+            "Result": (
+                '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"/>'
+            ),
+            "NumberReturned": "0",
+            "TotalMatches": "0",
+            "UpdateID": "7",
+        }
+        return browse
+
+    @pytest.mark.parametrize(
+        "category",
+        [
+            "all",
+            "shortcuts",
+            "albums",
+            "tracks",
+            "playlists",
+            "stations",
+            "audiobooks",
+            "shows",
+            "misc",
+        ],
+    )
+    def test_favorite_category(self, moco, category, browse):
+        result = moco.favorites.get(category=category, start=2, max_items=5)
+        args = dict(browse.call_args[0][0])
+        assert args["ObjectID"] == "FV:2/:" + category
+        assert args["StartingIndex"] == 2
+        assert args["RequestedCount"] == 5
+        assert result.search_type == "sonos_favorites"
+        assert result.update_id == 7
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"category": "artists"},
+            {"category": "tracks", "search_term": "song"},
+            {"category": "albums", "subcategories": ["artist"]},
+        ],
+    )
+    def test_invalid_favorite_category(self, moco, kwargs):
+        with pytest.raises(ValueError):
+            moco.music_library.get_sonos_favorites(**kwargs)
+        moco.contentDirectory.Browse.assert_not_called()
+
+    def test_favorite_browse_without_category(self, moco, browse):
+        moco.favorites.get()
+        assert dict(browse.call_args[0][0])["ObjectID"] == "FV:2"
+        moco.music_library.get_sonos_favorites(0, 10, False, "stations", [""], True)
+        args = dict(browse.call_args[0][0])
+        assert args["ObjectID"] == "FV:2/:stations"
+        assert args["RequestedCount"] == 100000
+
     @pytest.mark.parametrize(
         "track_uri,path",
         [

@@ -400,10 +400,10 @@ class Subscription(SubscriptionBase):
             if method != "UNSUBSCRIBE":
                 raise
 
-        # Ignore "412 Client Error: Precondition Failed for url:" from
-        # rebooted speakers. The reboot will have unsubscribed us which is
-        # what we are trying to do.
-        if response and response.status_code != 412:
+        # Ignore error responses to unsubscribe, such as "412 Client Error:
+        # Precondition Failed for url:" from rebooted speakers. The reboot
+        # will have unsubscribed us which is what we are trying to do.
+        if method != "UNSUBSCRIBE":
             response.raise_for_status()
 
         if response and success:
@@ -411,7 +411,6 @@ class Subscription(SubscriptionBase):
         if unconditional:
             unconditional()
 
-    # pylint: disable=inconsistent-return-statements
     def _wrap(self, method, strict, *args, **kwargs):
         """This is a wrapper for `Subscription.subscribe`, `Subscription.renew`
         and `Subscription.unsubscribe` which:
@@ -482,11 +481,10 @@ class Subscription(SubscriptionBase):
                 else:
                     raise  # pylint: disable=raising-bad-type
 
-            else:
-                # Return the Subscription to the function that
-                # called subscribe, renew or unsubscribe (unless an
-                # Exception occurred and it was reraised above)
-                return self  # pylint: disable=lost-exception
+            # Return the Subscription to the function that
+            # called subscribe, renew or unsubscribe (unless an
+            # Exception occurred and it was reraised above)
+            return self
 
 
 subscriptions_map = SubscriptionsMap()  # pylint: disable=C0103

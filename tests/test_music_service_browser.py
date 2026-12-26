@@ -3110,6 +3110,14 @@ def test_search_map_failure_does_not_use_stale_descriptor(monkeypatch, failure):
     with pytest.raises(MusicServiceException, match="presentation map"):
         _ = music_browser.search_categories
     assert [url for url, _ in session.get_calls] == [manifest_uri, current_uri]
+    session.get_responses.append(
+        FakeResponse(
+            content=b'<Presentation><SearchCategories><Category id="artists" '
+            b'mappedId="artist"/></SearchCategories></Presentation>'
+        )
+    )
+    assert music_browser.available_search_categories == ["artists"]
+    assert session.get_calls[-1][0] == current_uri
     assert bypassed == []
     assert session.post_calls == []
 

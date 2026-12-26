@@ -34,6 +34,19 @@ _SERVICE_ARTWORK_URI_PREFIXES = (
 )
 
 
+_FAVORITE_CATEGORIES = (
+    "all",
+    "shortcuts",
+    "albums",
+    "tracks",
+    "playlists",
+    "stations",
+    "audiobooks",
+    "shows",
+    "misc",
+)
+
+
 class MusicLibrary:
     """The Music Library."""
 
@@ -193,14 +206,45 @@ class MusicLibrary:
         args = tuple(["playlists"] + list(args))
         return self.get_music_library_information(*args, **kwargs)
 
-    def get_sonos_favorites(self, *args, **kwargs):
-        """Convenience method for `get_music_library_information`
-        with ``search_type='sonos_favorites'``. For details of other arguments,
-        see `that method
-        <#soco.music_library.MusicLibrary.get_music_library_information>`_.
+    def get_sonos_favorites(
+        self,
+        start=0,
+        max_items=100,
+        full_album_art_uri=False,
+        search_term=None,
+        subcategories=None,
+        complete_result=False,
+        *,
+        category=None,
+    ):
+        """Browse Sonos Favorites, optionally filtered by the speaker.
+
+        Set ``category`` to ``all``, ``shortcuts``, ``albums``, ``tracks``,
+        ``playlists``, ``stations``, ``audiobooks``, ``shows`` or ``misc``.
+        Omit it to browse the favorites root. A category cannot be combined
+        with ``search_term`` or ``subcategories``.
+
+        See :meth:`get_music_library_information` for the other arguments.
         """
-        args = tuple(["sonos_favorites"] + list(args))
-        return self.get_music_library_information(*args, **kwargs)
+        if category is not None:
+            if category not in _FAVORITE_CATEGORIES:
+                raise ValueError(f"Unknown Sonos Favorites category: {category!r}")
+            if search_term is not None or subcategories is not None:
+                raise ValueError(
+                    "Cannot combine category with search_term or subcategories"
+                )
+            # The speaker expects FV:2/:stations, with a slash before the colon.
+            subcategories = [""]
+            search_term = category
+        return self.get_music_library_information(
+            "sonos_favorites",
+            start=start,
+            max_items=max_items,
+            full_album_art_uri=full_album_art_uri,
+            search_term=search_term,
+            subcategories=subcategories,
+            complete_result=complete_result,
+        )
 
     def get_favorite_radio_stations(self, *args, **kwargs):
         """Convenience method for `get_music_library_information`

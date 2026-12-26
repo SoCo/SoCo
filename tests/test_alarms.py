@@ -1,6 +1,6 @@
 """Tests for the alarms module."""
 
-from datetime import time
+from datetime import datetime, time, timedelta
 from unittest.mock import MagicMock, patch, PropertyMock
 
 import pytest
@@ -251,6 +251,16 @@ def test_save_raises_when_zone_is_none(moco):
     alarm._alarm_id = None  # pylint: disable=protected-access
     with pytest.raises(SoCoException, match="zone is not set"):
         alarm.save()
+
+
+def test_next_alarm_datetime_includes_from_datetime():
+    alarm = Alarm(MagicMock(), start_time=time(7, 0))
+    start = datetime(2026, 1, 5, 7, 0)
+
+    assert alarm.get_next_alarm_datetime(start) == start
+    assert alarm.get_next_alarm_datetime(
+        start + timedelta(seconds=1)
+    ) == start + timedelta(days=1)
 
 
 def _alarm_list(version, alarm_id, room_uuid):

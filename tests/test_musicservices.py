@@ -288,3 +288,12 @@ def test_plex_reads_native_service_descriptor(monkeypatch):
     plugin = PlexPlugin(mock.Mock())
     assert plugin.service_id == "9"
     assert plugin.service_type == "2311"
+
+
+def test_token_store_bare_filename(tmp_path, monkeypatch):
+    """A token store file without a folder is saved in the current directory."""
+    monkeypatch.chdir(tmp_path)
+    store = JsonFileTokenStore("token_store.json")
+    store.save_token_pair("1", "household", ("token", "key"))
+    reloaded = JsonFileTokenStore("token_store.json")
+    assert reloaded.load_token_pair("1", "household") == ["token", "key"]

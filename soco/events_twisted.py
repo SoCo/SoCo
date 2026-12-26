@@ -34,10 +34,8 @@ Example:
             # the group coordinator
             device = soco.discover().pop().group.coordinator
             print (device.player_name)
-            sub = device.renderingControl.subscribe().subscription
-            sub2 = device.avTransport.subscribe().subscription
-            sub.callback = print_event
-            sub2.callback = print_event
+            sub = device.renderingControl.subscribe(callback=print_event).subscription
+            sub2 = device.avTransport.subscribe(callback=print_event).subscription
 
             def before_shutdown():
                 sub.unsubscribe()
