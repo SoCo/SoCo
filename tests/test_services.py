@@ -266,6 +266,34 @@ def test_compose(service):
     )
 
 
+def test_compose_default_from_service_description(service):
+    """Test that defaults in the service description fill missing arguments."""
+    play_mode = Vartype("string", "NORMAL", ["NORMAL", "SHUFFLE"], None)
+    service._actions = [
+        Action(
+            name="SetPlayMode",
+            in_args=[
+                Argument(name="InstanceID", vartype=Vartype("ui4", None, None, None)),
+                Argument(name="NewPlayMode", vartype=play_mode),
+            ],
+            out_args=[],
+        )
+    ]
+    service.DEFAULT_ARGS = {}
+
+    assert service.compose_args("SetPlayMode", {"InstanceID": 0}) == [
+        ("InstanceID", 0),
+        ("NewPlayMode", "NORMAL"),
+    ]
+    # A given argument overrides the default
+    assert service.compose_args(
+        "SetPlayMode", {"InstanceID": 0, "NewPlayMode": "SHUFFLE"}
+    ) == [("InstanceID", 0), ("NewPlayMode", "SHUFFLE")]
+    # An argument without a default is still required
+    with pytest.raises(ValueError, match="Missing argument 'InstanceID'"):
+        service.compose_args("SetPlayMode", {"NewPlayMode": "SHUFFLE"})
+
+
 def test_build_command(service):
     """Test creation of SOAP body and headers from a command."""
     headers, body = service.build_command(

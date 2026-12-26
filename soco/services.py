@@ -371,6 +371,7 @@ class Service:
                 continue
             if argument.vartype.default is not None:
                 composed.append((name, argument.vartype.default))
+                continue
             raise ValueError(
                 "Missing argument '{}'. Method signature: {}".format(
                     argument.name, str(action)
