@@ -1104,11 +1104,26 @@ class DidlAudioBroadcastFavorite(DidlAudioBroadcast):
     item_class = "object.item.audioItem.audioBroadcast.sonos-favorite"
 
 
+# Desktop controllers route these schemes directly. Static HLS
+# (x-sonosapi-hls-static) goes through the queue.
+_DIRECT_FAVORITE_SCHEMES = {
+    "hls-aac",
+    "hls-radio",
+    "x-rincon-buzzer",
+    "x-rincon-mp3radio",
+    "x-rincon-stream",
+    "x-sonos-htastream",
+    "x-sonosapi-hls",
+    "x-sonosapi-stream",
+}
+
+
 class DidlFavorite(DidlItem):
     """Class that represents a Sonos favorite.
 
-    Note that the favorite itself isn't playable in all cases, please use the
-    object returned by :attr:`favorite.reference` instead."""
+    For playable favorites, use :attr:`is_queueable` to choose between
+    queueing :attr:`reference` and playing the saved URI directly.
+    """
 
     # the DIDL Lite class for this object.
     item_class = "object.itemobject.item.sonos-favorite"
@@ -1122,6 +1137,40 @@ class DidlFavorite(DidlItem):
             "resource_meta_data": ("r", "resMD"),
         }
     )
+
+    def _playback_scheme(self):
+        """Return the URI scheme, or None for a shortcut or unusable resource."""
+        if getattr(self, "type", None) == "shortcut" or not self.resources:
+            return None
+        scheme, _, resource = (self.get_uri() or "").partition(":")
+        return scheme if scheme and resource.strip() else None
+
+    @property
+    def is_playable(self):
+        """Whether the favorite has a playback URI, including queueable items.
+
+        This checks the saved favorite without contacting the music service.
+        """
+        return self._playback_scheme() is not None
+
+    @property
+    def is_queueable(self):
+        """Whether playback uses the queue.
+
+        Pass :attr:`reference` to the queue for these items. Streams, live
+        inputs and audiobooks play directly. Browse-only shortcuts are
+        neither playable nor queueable.
+
+        Raises:
+            DIDLMetadataError: If the referenced item cannot be read.
+        """
+        scheme = self._playback_scheme()
+        if scheme is None or scheme in _DIRECT_FAVORITE_SCHEMES:
+            return False
+        return not (
+            scheme.startswith("x-sonosapi-radio")
+            or isinstance(self.reference, DidlAudioBook)
+        )
 
     # The resMD tag contains the metadata of the Didl object referenced by this
     # favorite. For user convenience, we will parse this metadata and make the

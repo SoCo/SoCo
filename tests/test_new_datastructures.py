@@ -534,6 +534,69 @@ class TestDidlFavorite:
         assert parsed.play_mode == "SHUFFLE"
         assert parsed.to_dict()["play_mode"] == "SHUFFLE"
 
+    @pytest.mark.parametrize(
+        "uri,queueable",
+        [
+            ("x-rincon-mp3radio://example.com/stream", False),
+            ("x-sonosapi-stream:s123?sid=333&flags=8224&sn=7", False),
+            ("x-sonosapi-radio:station", False),
+            ("x-sonosapi-hls:live", False),
+            ("x-rincon-stream:line-in", False),
+            ("x-sonos-htastream:tv", False),
+            ("x-rincon-buzzer:0", False),
+            ("hls-radio:live", False),
+            ("hls-aac:live", False),
+            ("x-sonosapi-hls-static:track", True),
+            ("x-sonos-http:song", True),
+            ("x-rincon-cpcontainer:album", True),
+        ],
+    )
+    def test_playback_by_uri(self, uri, queueable):
+        favorite = self.make_favorite(
+            type="instantPlay", resource_meta_data=self.reference_didl
+        )
+        favorite.set_uri(uri, protocol_info="a:b:c:d")
+        assert favorite.is_playable
+        assert favorite.is_queueable is queueable
+
+    @pytest.mark.parametrize("kind", ["audioBook", "audioBook.chapter"])
+    def test_audiobook_plays_directly(self, kind):
+        metadata = self.reference_didl.replace("musicTrack", kind)
+        favorite = self.make_favorite(resource_meta_data=metadata)
+        favorite.set_uri("x-sonos-http:book", protocol_info="a:b:c:d")
+        assert favorite.is_playable
+        assert not favorite.is_queueable
+
+    def test_shortcut_is_not_queueable(self):
+        favorite = self.make_favorite(
+            type="shortcut", resource_meta_data=self.reference_didl
+        )
+        assert not favorite.is_playable
+        assert not favorite.is_queueable
+        favorite.set_uri("x-rincon-cpcontainer:artist", protocol_info="a:b:c:d")
+        assert not favorite.is_playable
+        assert not favorite.is_queueable
+
+    @pytest.mark.parametrize("uri", [None, "", "missing-scheme", "x-sonos-http: "])
+    def test_unusable_resource(self, uri):
+        favorite = self.make_favorite(type="instantPlay")
+        if uri is not None:
+            favorite.set_uri(uri, protocol_info="a:b:c:d")
+        assert not favorite.is_playable
+        assert not favorite.is_queueable
+
+    def test_queueable_without_type(self):
+        favorite = self.make_favorite(resource_meta_data=self.reference_didl)
+        favorite.set_uri("x-file-cifs://library/song.mp3", protocol_info="a:b:c:d")
+        assert favorite.is_playable
+        assert favorite.is_queueable
+
+    def test_queueable_missing_metadata(self):
+        favorite = self.make_favorite()
+        favorite.set_uri("x-sonos-http:song", protocol_info="a:b:c:d")
+        with pytest.raises(DIDLMetadataError):
+            _ = favorite.is_queueable
+
     def test_reference_returns_referenced_object(self):
         favorite = self.make_favorite(
             resource_meta_data=self.reference_didl,

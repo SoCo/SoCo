@@ -256,8 +256,8 @@ Clearing the queue is done with the
 
 .. _examples_favorites:
 
-Adding and removing favorites
------------------------------
+Adding, playing and removing favorites
+--------------------------------------
 
 Use :meth:`~soco.favorites.Favorites.add` to add a music library item to
 Sonos Favorites. For example, assuming the library contains an album with
@@ -286,7 +286,18 @@ Replace the example stream URL with your own::
   >>> favorite = device.favorites.add(station)
 
 The station is stored in Sonos Favorites, not the legacy My Radio Stations
-container. To remove a favorite, use :meth:`~soco.favorites.Favorites.remove`::
+container. To queue a track or album, play a stream directly, or skip a
+browse-only shortcut, use the favorite's playback properties::
+
+  >>> if favorite.is_queueable:
+  ...     device.add_to_queue(favorite.reference)
+  ... elif favorite.is_playable:
+  ...     device.play_uri(favorite.get_uri(), meta=favorite.resource_meta_data)
+
+Adding a favorite to the queue leaves playback unchanged. To start it, pass
+the position returned by ``add_to_queue`` minus one to ``play_from_queue``.
+
+To remove a favorite, use :meth:`~soco.favorites.Favorites.remove`::
 
   >>> device.favorites.remove(favorite)
 
