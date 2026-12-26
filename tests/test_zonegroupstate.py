@@ -263,3 +263,18 @@ def test_update_zgs_by_event_asyncio_stops_listener_when_subscribe_fails():
         asyncio.run(run())
 
     fake_listener.async_stop.assert_awaited_once_with()
+
+
+def test_channel_cleared_when_unbonded():
+    """A player's channel follows the channel maps, and is cleared without one."""
+    zgs = ZoneGroupState()
+    zone = SoCo("192.168.1.101")
+    for attribute, expected in [
+        ('ChannelMapSet="P:LF,RF;RINCON_000XXX1400:SW,SW"', "SW,SW"),
+        ('ChannelMapSet="RINCON_000XXX14001:RF,RF"', None),
+        ('HTSatChanMapSet="P:LF,RF;RINCON_000XXX1400:SW"', "SW"),
+        ("", None),
+    ]:
+        payload = ZGS_PAYLOAD.replace('ZoneName="Living Room"', attribute)
+        zgs.process_payload(payload=payload, source="event", source_ip="192.168.1.101")
+        assert zone._channel == expected

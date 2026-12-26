@@ -61,7 +61,7 @@ from .utils import (
     really_utf8,
 )
 from .xml import XML
-from .zonegroupstate import ZoneGroupState
+from .zonegroupstate import SUB_CHANNELS, ZoneGroupState, parse_channel_map
 
 AUDIO_INPUT_FORMATS = {
     0: "No input connected",
@@ -255,6 +255,11 @@ def only_on_soundbars(function):
     return inner_function
 
 
+def _format_channel_map(channels):
+    """Format a dict of channels by player uid as a channel map string."""
+    return ";".join(f"{uid}:{channel}" for uid, channel in channels.items())
+
+
 # pylint: disable=R0904
 class SoCo(_SocoSingletonBase):
     """A simple class for controlling a Sonos speaker.
@@ -391,6 +396,8 @@ class SoCo(_SocoSingletonBase):
         get_sleep_timer
         create_stereo_pair
         separate_stereo_pair
+        add_subwoofer
+        remove_subwoofer
         get_battery_info
         boot_seqnum
 
@@ -2094,6 +2101,7 @@ class SoCo(_SocoSingletonBase):
         # succeed.
         param = self.uid + ":LF,LF;" + rh_slave_speaker.uid + ":RF,RF"
         self.deviceProperties.AddBondedZones([("ChannelMapSet", param)])
+        self.zone_group_state.clear_cache()
 
     def separate_stereo_pair(self):
         """Separate a stereo pair.
@@ -2107,13 +2115,110 @@ class SoCo(_SocoSingletonBase):
         self.deviceProperties.RemoveBondedZones(
             [("ChannelMapSet", ""), ("KeepGrouped", "0")]
         )
+        self.zone_group_state.clear_cache()
+
+    def _room_channels(self):
+        """Return how this room is bonded, checking this is its primary player.
+
+        Returns:
+            tuple: Whether the room uses home theater bonding, and a dict of
+            the channels assigned to each player's uid.
+        """
+        self.zone_group_state.poll(self)
+        theater = self.is_home_theater_source
+        channels = parse_channel_map(
+            self._ht_sat_chan_map if theater else self._channel_map
+        )
+        if (
+            self._is_satellite
+            or self.is_subwoofer
+            or (channels and channels.get(self.uid) not in ("LF,RF", "LF,LF"))
+        ):
+            raise NotSupportedException(
+                "Call this on the room's primary player (left in a stereo pair)"
+            )
+        return theater, channels
+
+    def add_subwoofer(self, subwoofer):
+        """Bond an unpaired Sonos Sub to this room.
+
+        Call this on the room's primary player, which is the left-hand speaker
+        of a stereo pair. Existing stereo pairs and surrounds are kept. The Sub
+        must already be set up in the same household. To move a Sub, first call
+        `remove_subwoofer` on its current room, then wait for `channel` on the
+        Sub to become `None`.
+
+        Adding a second Sub to a room is not supported.
+
+        Warning:
+            This can reset the Trueplay tuning for the room.
+
+        Args:
+            subwoofer (SoCo): The Sub to add.
+
+        Raises:
+            NotSupportedException: if this is not the room's primary player, or
+                the room already has a Sub.
+            ValueError: if ``subwoofer`` is not an unpaired Sub in the same
+                household.
+        """
+        theater, channels = self._room_channels()
+        if any(channel in SUB_CHANNELS for channel in channels.values()):
+            raise NotSupportedException("The room already has a Sub")
+        if subwoofer.household_id != self.household_id:
+            raise ValueError("The Sub is not in the same household")
+        if subwoofer.channel or subwoofer.is_satellite or not subwoofer.is_subwoofer:
+            raise ValueError("Expected an unpaired Sub")
+
+        channels.setdefault(self.uid, "LF,RF")
+        if theater:
+            channels[subwoofer.uid] = "SW"
+            self._set_satellite_mapping(_format_channel_map(channels))
+        else:
+            # Outside home theater, both audio channels are assigned to the Sub
+            channels[subwoofer.uid] = "SW,SW"
+            self.deviceProperties.AddBondedZones(
+                [("ChannelMapSet", _format_channel_map(channels))]
+            )
+            self.zone_group_state.clear_cache()
+
+    def remove_subwoofer(self, subwoofer):
+        """Unbond a Sonos Sub from this room.
+
+        Call this on the room's primary player, which is the left-hand speaker
+        of a stereo pair. Existing stereo pairs and surrounds are kept.
+
+        Warning:
+            This can reset the Trueplay tuning for the room.
+
+        Args:
+            subwoofer (SoCo): The Sub to remove.
+
+        Raises:
+            NotSupportedException: if this is not the room's primary player.
+            ValueError: if ``subwoofer`` is not bonded to this room.
+        """
+        theater, channels = self._room_channels()
+        if channels.get(subwoofer.uid) not in SUB_CHANNELS:
+            raise ValueError("The Sub is not bonded to this room")
+
+        if theater:
+            self.deviceProperties.RemoveHTSatellite([("SatRoomUUID", subwoofer.uid)])
+        else:
+            del channels[subwoofer.uid]
+            # An empty map leaves a single player on its own
+            remaining = _format_channel_map(channels) if len(channels) > 1 else ""
+            self.deviceProperties.RemoveBondedZones(
+                [("ChannelMapSet", remaining), ("KeepGrouped", "0")]
+            )
+        self.zone_group_state.clear_cache()
 
     @only_on_soundbars
     def _set_satellite_mapping(self, channel_map):
         """Set the satellite channel mapping for this soundbar.
 
-        This is used internally by :meth:`add_satellite_speakers`. The
-        channel-map string format is:
+        This is used internally by :meth:`add_satellite_speakers` and
+        :meth:`add_subwoofer`. The channel-map string format is:
         ``RINCON_<soundbar>:LF,RF;RINCON_<right>:RR;RINCON_<left>:LR``
 
         Channel abbreviations:
@@ -2121,15 +2226,17 @@ class SoCo(_SocoSingletonBase):
         - RF = right front
         - LR = left rear
         - RR = right rear
+        - SW = subwoofer
 
         Args:
             channel_map (str): The channel mapping string.
         """
         self.deviceProperties.AddHTSatellite([("HTSatChanMapSet", channel_map)])
+        self.zone_group_state.clear_cache()
 
     @only_on_soundbars
     def add_satellite_speakers(self, left_rear, right_rear):
-        """Add rear satellite speakers to this soundbar.
+        """Add rear satellite speakers to this soundbar, keeping any Sub.
 
         Args:
             left_rear (SoCo): The speaker to use as the left rear satellite.
@@ -2138,14 +2245,18 @@ class SoCo(_SocoSingletonBase):
         Raises:
             NotSupportedException: If this device is not a soundbar.
         """
-        channel_map = "{soundbar}:LF,RF;{right}:RR;{left}:LR".format(
-            soundbar=self.uid, right=right_rear.uid, left=left_rear.uid
-        )
-        self._set_satellite_mapping(channel_map)
+        self.zone_group_state.poll(self)
+        channels = {self.uid: "LF,RF", right_rear.uid: "RR", left_rear.uid: "LR"}
+        for uid, channel in parse_channel_map(self._ht_sat_chan_map).items():
+            if channel in SUB_CHANNELS:
+                channels[uid] = channel
+        self._set_satellite_mapping(_format_channel_map(channels))
 
     @only_on_soundbars
     def separate_satellite_speakers(self):
-        """Remove all satellite speakers from this soundbar.
+        """Remove all satellite speakers from this soundbar, keeping any Sub.
+
+        Use `remove_subwoofer` to remove a Sub.
 
         Warning:
             This will reset the Trueplay tuning for the device.
@@ -2153,10 +2264,12 @@ class SoCo(_SocoSingletonBase):
         Raises:
             NotSupportedException: If this device is not a soundbar.
         """
-        satellites = [dev for dev in self.group.members if dev.is_satellite]
-        for satellite in satellites:
-            _LOG.debug("Removing satellite %s from %s", satellite.uid, self.uid)
-            self.deviceProperties.RemoveHTSatellite([("SatRoomUUID", satellite.uid)])
+        self.zone_group_state.poll(self)
+        for uid, channel in parse_channel_map(self._ht_sat_chan_map).items():
+            if uid != self.uid and channel not in SUB_CHANNELS:
+                _LOG.debug("Removing satellite %s from %s", uid, self.uid)
+                self.deviceProperties.RemoveHTSatellite([("SatRoomUUID", uid)])
+        self.zone_group_state.clear_cache()
 
     def switch_to_line_in(self, source=None):
         """Switch the speaker's input to line-in.

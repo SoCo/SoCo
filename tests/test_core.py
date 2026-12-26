@@ -21,6 +21,7 @@ from soco.exceptions import (
 )
 from soco.groups import ZoneGroup
 from soco.xml import XML
+from soco.zonegroupstate import parse_channel_map
 
 
 @pytest.fixture()
@@ -2423,24 +2424,143 @@ class TestDeviceProperties:
             [("ChannelMapSet", ""), ("KeepGrouped", "0")]
         )
 
-    def test_add_satellite_speakers(self, moco):
+    @staticmethod
+    def _set_room(moco, theater, channel_map):
+        """Make moco the player "P" in a room with the given channel map."""
+        moco._uid = "P"
+        moco._household_id = "Sonos_household"
+        moco._features = {"HT_SOURCE": theater, "SUB": False, "SUB_OUT": False}
+        moco._channel_map = None if theater else channel_map
+        moco._ht_sat_chan_map = channel_map if theater else None
+        moco._channel = parse_channel_map(channel_map).get("P")
+        moco.zone_group_state.poll = mock.Mock()
+        moco.zone_group_state.clear_cache = mock.Mock()
+
+    @staticmethod
+    def _make_sub(**kwargs):
+        """Make an unpaired Sub "S", overriding any given attributes."""
+        attributes = {
+            "uid": "S",
+            "household_id": "Sonos_household",
+            "channel": None,
+            "is_satellite": False,
+            "is_subwoofer": True,
+        }
+        return mock.Mock(**{**attributes, **kwargs})
+
+    SUB_ROOMS = [
+        (False, None, "P:LF,RF;S:SW,SW"),
+        (False, "P:LF,LF;R:RF,RF", "P:LF,LF;R:RF,RF;S:SW,SW"),
+        (True, None, "P:LF,RF;S:SW"),
+        (True, "P:LF,RF;B:RR;A:LR", "P:LF,RF;B:RR;A:LR;S:SW"),
+    ]
+
+    @pytest.mark.parametrize("theater, without_sub, with_sub", SUB_ROOMS)
+    def test_add_subwoofer(self, moco, theater, without_sub, with_sub):
+        """The Sub is added to the room's existing channels."""
+        self._set_room(moco, theater, without_sub)
+        moco.add_subwoofer(self._make_sub())
+        service = moco.deviceProperties
+        if theater:
+            service.AddHTSatellite.assert_called_once_with(
+                [("HTSatChanMapSet", with_sub)]
+            )
+            service.AddBondedZones.assert_not_called()
+        else:
+            service.AddBondedZones.assert_called_once_with(
+                [("ChannelMapSet", with_sub)]
+            )
+            service.AddHTSatellite.assert_not_called()
+        moco.zone_group_state.clear_cache.assert_called_once_with()
+
+    @pytest.mark.parametrize("theater, without_sub, with_sub", SUB_ROOMS)
+    def test_remove_subwoofer(self, moco, theater, without_sub, with_sub):
+        """Only the Sub is removed from the room's channels."""
+        self._set_room(moco, theater, with_sub)
+        assert moco.has_subwoofer
+        moco.remove_subwoofer(self._make_sub())
+        service = moco.deviceProperties
+        if theater:
+            service.RemoveHTSatellite.assert_called_once_with([("SatRoomUUID", "S")])
+            service.RemoveBondedZones.assert_not_called()
+        else:
+            service.RemoveBondedZones.assert_called_once_with(
+                [("ChannelMapSet", without_sub or ""), ("KeepGrouped", "0")]
+            )
+            service.RemoveHTSatellite.assert_not_called()
+        moco.zone_group_state.clear_cache.assert_called_once_with()
+
+    @pytest.mark.parametrize(
+        "attributes",
+        [
+            {"household_id": "Sonos_other"},
+            {"channel": "SW"},
+            {"is_satellite": True},
+            {"is_subwoofer": False},
+        ],
+    )
+    def test_add_subwoofer_rejects_invalid_sub(self, moco, attributes):
+        """Only an unpaired Sub in the same household can be added."""
+        self._set_room(moco, False, None)
+        with pytest.raises(ValueError):
+            moco.add_subwoofer(self._make_sub(**attributes))
+        moco.deviceProperties.AddBondedZones.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "theater, channel_map",
+        [(False, "P:LF,RF;T:SW,SW"), (True, "P:LF,RF;T:SW")],
+    )
+    def test_add_subwoofer_rejects_second_sub(self, moco, theater, channel_map):
+        self._set_room(moco, theater, channel_map)
+        with pytest.raises(NotSupportedException, match="already has a Sub"):
+            moco.add_subwoofer(self._make_sub())
+        moco.deviceProperties.AddBondedZones.assert_not_called()
+        moco.deviceProperties.AddHTSatellite.assert_not_called()
+
+    @pytest.mark.parametrize("method", ["add_subwoofer", "remove_subwoofer"])
+    @pytest.mark.parametrize(
+        "channel_map, satellite",
+        [
+            ("L:LF,LF;P:RF,RF;S:SW,SW", False),
+            ("L:LF,RF;P:SW,SW", False),
+            (None, True),
+        ],
+    )
+    def test_subwoofer_needs_primary_player(self, moco, method, channel_map, satellite):
+        """A right-hand speaker, a Sub or a satellite is not the primary."""
+        self._set_room(moco, False, channel_map)
+        moco._is_satellite = satellite
+        with pytest.raises(NotSupportedException, match="primary player"):
+            getattr(moco, method)(self._make_sub())
+        moco.deviceProperties.AddBondedZones.assert_not_called()
+        moco.deviceProperties.RemoveBondedZones.assert_not_called()
+
+    @pytest.mark.parametrize("channel_map", [None, "P:LF,LF;R:RF,RF;T:SW,SW"])
+    @pytest.mark.parametrize("uid", ["S", "R"])
+    def test_remove_subwoofer_rejects_other_players(self, moco, channel_map, uid):
+        """A Sub in another room, or a speaker in this one, is not removed."""
+        self._set_room(moco, False, channel_map)
+        with pytest.raises(ValueError, match="not bonded to this room"):
+            moco.remove_subwoofer(self._make_sub(uid=uid))
+        moco.deviceProperties.RemoveBondedZones.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "original, expected",
+        [
+            (None, "P:LF,RF;B:RR;A:LR"),
+            ("P:LF,RF;S:SW", "P:LF,RF;B:RR;A:LR;S:SW"),
+        ],
+    )
+    def test_add_satellite_speakers(self, moco, original, expected):
         """Test add_satellite_speakers sends the correct HTSatChanMapSet.
 
         AddHTSatellite's argument is HTSatChanMapSet in the DeviceProperties
         service description. ChannelMapSet belongs to AddBondedZones.
         """
-        moco._uid = "RINCON_000XXX1400"
-        moco._features = {"HT_SOURCE": True}
-        left_rear = mock.Mock()
-        left_rear.uid = "RINCON_LEFT1400"
-        right_rear = mock.Mock()
-        right_rear.uid = "RINCON_RIGHT1400"
-
-        moco.add_satellite_speakers(left_rear, right_rear)
-
-        expected_map = "RINCON_000XXX1400:LF,RF;RINCON_RIGHT1400:RR;RINCON_LEFT1400:LR"
+        self._set_room(moco, True, original)
+        moco.add_satellite_speakers(mock.Mock(uid="A"), mock.Mock(uid="B"))
         moco.deviceProperties.AddHTSatellite.assert_called_once_with(
-            [("HTSatChanMapSet", expected_map)]
+            [("HTSatChanMapSet", expected)]
         )
 
     def test_add_satellite_speakers_not_soundbar(self, moco):
@@ -2450,32 +2570,13 @@ class TestDeviceProperties:
             moco.add_satellite_speakers(mock.Mock(), mock.Mock())
 
     def test_separate_satellite_speakers(self, moco):
-        """Test separate_satellite_speakers calls RemoveHTSatellite for each satellite."""
-        moco._features = {"HT_SOURCE": True}
-        moco._uid = "RINCON_000XXX1400"
-
-        sat1 = mock.Mock()
-        sat1.uid = "RINCON_SAT1_1400"
-        sat1.is_satellite = True
-        sat2 = mock.Mock()
-        sat2.uid = "RINCON_SAT2_1400"
-        sat2.is_satellite = True
-        # Use pure Mock members so is_satellite doesn't trigger zone group polling
-        non_satellite = mock.Mock()
-        non_satellite.is_satellite = False
-
-        with mock.patch.object(
-            type(moco), "group", new_callable=mock.PropertyMock
-        ) as mock_group:
-            grp = mock.Mock()
-            grp.members = {non_satellite, sat1, sat2}
-            mock_group.return_value = grp
-            moco.separate_satellite_speakers()
-
-        calls = moco.deviceProperties.RemoveHTSatellite.call_args_list
-        assert len(calls) == 2
-        called_uids = {c.args[0][0][1] for c in calls}
-        assert called_uids == {"RINCON_SAT1_1400", "RINCON_SAT2_1400"}
+        """Every satellite in this room is removed, except the Sub."""
+        self._set_room(moco, True, "P:LF,RF;B:RR;A:LR;S:SW")
+        moco.separate_satellite_speakers()
+        assert moco.deviceProperties.RemoveHTSatellite.call_args_list == [
+            mock.call([("SatRoomUUID", "B")]),
+            mock.call([("SatRoomUUID", "A")]),
+        ]
 
     def test_separate_satellite_speakers_not_soundbar(self, moco):
         """Test separate_satellite_speakers raises NotSupportedException on non-soundbars."""
