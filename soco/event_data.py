@@ -3,7 +3,7 @@
 import csv
 import re
 from copy import deepcopy
-from typing import NamedTuple, Optional
+from typing import Dict, List, NamedTuple, Optional, Tuple, Union
 
 from .data_structures import DidlObject, from_didl_string
 from .exceptions import SoCoException
@@ -45,13 +45,259 @@ class LastChangedPlayState(NamedTuple):
     no_content: Optional[bool]
 
 
+class QueueData(NamedTuple):
+    """Fields reported for one queue in a Queue notification."""
+
+    update_id: Optional[int] = None
+    curated: Optional[bool] = None
+    queue_owner_id: Optional[str] = None
+
+
+class EventData:
+    """Typed values from a single notification, without polling or merging events.
+
+    Missing or invalid fields default to None. Use the original event variables
+    to distinguish a missing field from an explicit empty value. Volume and
+    mute refer to the group for GroupRenderingControl and the speaker for
+    RenderingControl. Durations and time positions are expressed in seconds.
+    """
+
+    # DeviceProperties
+    active_zone_id: Optional[str] = None
+    air_play_enabled: Optional[bool] = None
+    alexa_cbl_supported: Optional[bool] = None
+    available_headphone_sessions: Optional[int] = None
+    available_room_calibration: Optional[str] = None
+    battery_info: Optional[Dict[str, Union[int, str]]] = None
+    behind_wifi_extender: Optional[int] = None
+    channel_freq: Optional[int] = None
+    channel_map_set: Optional[Dict[str, Tuple[str, ...]]] = None
+    config_mode: Optional[str] = None
+    configuration: Optional[str] = None
+    connection_type: Optional[int] = None
+    eth_link: Optional[bool] = None
+    has_configured_ssid: Optional[bool] = None
+    hdmi_cec_available: Optional[bool] = None
+    headphone_id: Optional[str] = None
+    ht_bonded_zone_commit_state: Optional[int] = None
+    ht_sat_chan_map_set: Optional[Dict[str, Tuple[str, ...]]] = None
+    icon: Optional[str] = None
+    is_bridge: Optional[bool] = None
+    is_idle: Optional[bool] = None
+    is_visible: Optional[bool] = None
+    last_changed_play_state: Optional[LastChangedPlayState] = None
+    mic_enabled: Optional[bool] = None
+    more_info: Optional[Dict[str, Union[int, str]]] = None
+    orientation: Optional[int] = None
+    player_name: Optional[str] = None
+    room_calibration_state: Optional[int] = None
+    secure_reg_state: Optional[int] = None
+    settings_replication_state: Optional[Tuple[UpdateVersion, ...]] = None
+    supports_audio_clip: Optional[bool] = None
+    supports_audio_in: Optional[bool] = None
+    svc_active: Optional[bool] = None
+    tv_configuration_error: Optional[bool] = None
+    voice_service_configured: Optional[bool] = None
+    wifi_enabled: Optional[bool] = None
+    wireless_mode: Optional[int] = None
+
+    # ContentDirectory
+    browseable: Optional[bool] = None
+    container_update_ids: Optional[Dict[str, int]] = None
+    favorite_presets_update_id: Optional[UpdateVersion] = None
+    favorites_update_id: Optional[UpdateVersion] = None
+    radio_favorites_update_id: Optional[UpdateVersion] = None
+    radio_location_update_id: Optional[UpdateVersion] = None
+    recently_played_update_id: Optional[UpdateVersion] = None
+    saved_queues_update_id: Optional[UpdateVersion] = None
+    share_index_in_progress: Optional[bool] = None
+    share_index_last_error: Optional[str] = None
+    share_list_update_id: Optional[UpdateVersion] = None
+    system_update_id: Optional[int] = None
+    user_radio_update_id: Optional[UpdateVersion] = None
+
+    # AlarmClock
+    alarm_list_version: Optional[UpdateVersion] = None
+    daily_index_refresh_time: Optional[str] = None
+    date_format: Optional[str] = None
+    time_format: Optional[str] = None
+    time_generation: Optional[int] = None
+    time_server: Optional[Tuple[str, ...]] = None
+    time_zone: Optional[str] = None
+
+    # MusicServices
+    service_list_version: Optional[UpdateVersion] = None
+
+    # ZoneGroupTopology
+    alarm_run_sequence: Optional[str] = None
+    areas_update_id: Optional[str] = None
+    available_software_update: Optional[Dict[str, str]] = None
+    muse_household_id: Optional[str] = None
+    netsettings_update_id: Optional[int] = None
+    source_areas_update_id: Optional[str] = None
+    vanished_devices: Optional[Tuple[VanishedDevice, ...]] = None
+    zone_group_id: Optional[str] = None
+    zone_group_name: Optional[str] = None
+    zone_player_uuids_in_group: Optional[Tuple[str, ...]] = None
+
+    # RenderingControl
+    audio_delay: Optional[int] = None
+    audio_delay_left_rear: Optional[int] = None
+    audio_delay_right_rear: Optional[int] = None
+    balance: Optional[Tuple[int, int]] = None
+    bass: Optional[int] = None
+    dialog_mode: Optional[bool] = None
+    fixed_volume: Optional[bool] = None
+    headphone_connected: Optional[bool] = None
+    height_channel_level: Optional[int] = None
+    loudness: Optional[bool] = None
+    loudness_channels: Optional[Dict[str, bool]] = None
+    mute: Optional[bool] = None
+    mute_channels: Optional[Dict[str, bool]] = None
+    night_mode: Optional[bool] = None
+    preset_name_list: Optional[Tuple[str, ...]] = None
+    room_calibration_available: Optional[bool] = None
+    room_calibration_enabled: Optional[bool] = None
+    sonar_calibration_available: Optional[bool] = None
+    sonar_enabled: Optional[bool] = None
+    speaker_size: Optional[int] = None
+    speech_enhance_enabled: Optional[bool] = None
+    speech_enhance_level: Optional[int] = None
+    sub_crossover: Optional[int] = None
+    sub_enabled: Optional[bool] = None
+    sub_gain: Optional[int] = None
+    sub_polarity: Optional[int] = None
+    supports_fixed_volume: Optional[bool] = None
+    supports_max_dialog_level: Optional[bool] = None
+    surround_enabled: Optional[bool] = None
+    surround_full_volume_enabled: Optional[int] = None
+    surround_volume_music: Optional[int] = None
+    surround_volume_tv: Optional[int] = None
+    treble: Optional[int] = None
+    trueplay: Optional[bool] = None
+    volume: Optional[int] = None
+    volume_channels: Optional[Dict[str, int]] = None
+    volume_db: Optional[int] = None
+    volume_db_channels: Optional[Dict[str, int]] = None
+
+    # AVTransport
+    absolute_counter_position: Optional[int] = None
+    absolute_time_position: Optional[float] = None
+    alarm_id_running: Optional[int] = None
+    alarm_logged_start_time: Optional[str] = None
+    alarm_running: Optional[bool] = None
+    av_transport_uri: Optional[str] = None
+    av_transport_uri_meta_data: Optional[DidlObject] = None
+    available_actions: Optional[List[str]] = None
+    coordinator_uid: Optional[str] = None
+    cross_fade: Optional[bool] = None
+    current_media_duration: Optional[float] = None
+    current_record_quality_mode: Optional[str] = None
+    current_section: Optional[int] = None
+    current_track: Optional[int] = None
+    current_track_duration: Optional[float] = None
+    current_track_meta_data: Optional[DidlObject] = None
+    current_track_uri: Optional[str] = None
+    current_valid_play_modes: Optional[Tuple[str, ...]] = None
+    direct_control_account_id: Optional[str] = None
+    direct_control_client_id: Optional[str] = None
+    direct_control_is_suspended: Optional[bool] = None
+    enqueued_transport_uri: Optional[str] = None
+    enqueued_transport_uri_meta_data: Optional[DidlObject] = None
+    next_av_transport_uri: Optional[str] = None
+    next_av_transport_uri_meta_data: Optional[DidlObject] = None
+    next_track_meta_data: Optional[DidlObject] = None
+    next_track_uri: Optional[str] = None
+    number_of_tracks: Optional[int] = None
+    play_mode: Optional[str] = None
+    playback_storage_medium: Optional[str] = None
+    possible_playback_storage_media: Optional[Tuple[str, ...]] = None
+    possible_record_quality_modes: Optional[Tuple[str, ...]] = None
+    possible_record_storage_media: Optional[Tuple[str, ...]] = None
+    queue_update_id: Optional[int] = None
+    record_medium_write_status: Optional[str] = None
+    record_storage_medium: Optional[str] = None
+    relative_counter_position: Optional[int] = None
+    relative_time_position: Optional[float] = None
+    repeat: Optional[Union[bool, str]] = None
+    restart_pending: Optional[bool] = None
+    shuffle: Optional[bool] = None
+    sleep_timer_generation: Optional[int] = None
+    snooze_running: Optional[bool] = None
+    transport_error_code: Optional[int] = None
+    transport_error_description: Optional[str] = None
+    transport_error_http_code: Optional[int] = None
+    transport_error_uri: Optional[str] = None
+    transport_play_speed: Optional[str] = None
+    transport_state: Optional[str] = None
+    transport_status: Optional[str] = None
+
+    # Queue
+    curated: Optional[bool] = None
+    queue_owner_id: Optional[str] = None
+    queues: Optional[Dict[str, QueueData]] = None
+    update_id: Optional[int] = None
+
+    # ConnectionManager
+    current_connection_ids: Optional[Tuple[int, ...]] = None
+    sink_protocol_info: Optional[Tuple[str, ...]] = None
+    source_protocol_info: Optional[Tuple[str, ...]] = None
+
+    # GroupManagement
+    is_coordinator: Optional[bool] = None
+    local_group_uuid: Optional[str] = None
+    reset_volume_after: Optional[bool] = None
+    source_area_ids: Optional[str] = None
+    virtual_line_in_group_id: Optional[str] = None
+    volume_av_transport_uri: Optional[str] = None
+
+    # SystemProperties
+    update_idx: Optional[int] = None
+    voice_update_id: Optional[int] = None
+
+    # GroupRenderingControl
+    group_volume_changeable: Optional[bool] = None
+
+    # AudioIn
+    audio_input_name: Optional[str] = None
+    left_line_in_level: Optional[int] = None
+    line_in_attributes: Optional[Tuple[str, str]] = None
+    line_in_connected: Optional[bool] = None
+    line_in_level: Optional[Tuple[int, int]] = None
+    playing: Optional[bool] = None
+    right_line_in_level: Optional[int] = None
+
+    # HTControl
+    ir_repeater_state: Optional[str] = None
+    tos_link_connected: Optional[bool] = None
+
+    @property
+    def dialog_level(self) -> Optional[bool]:
+        """Alias for dialog_mode. See speech_enhance_level for the number."""
+        return self.dialog_mode
+
+    @property
+    def surround_mode(self) -> Optional[int]:
+        """Alias for surround_full_volume_enabled."""
+        return self.surround_full_volume_enabled
+
+    @property
+    def surround_level(self) -> Optional[int]:
+        """Alias for surround_volume_tv."""
+        return self.surround_volume_tv
+
+    @property
+    def music_surround_level(self) -> Optional[int]:
+        """Alias for surround_volume_music."""
+        return self.surround_volume_music
+
+
 def _csv(value):
     """Decode a UPnP comma list with backslash-escaped commas and backslashes."""
-    if not value:
-        return ()
-    return tuple(
-        next(csv.reader([value], escapechar="\\", quoting=csv.QUOTE_NONE, strict=True))
+    reader = csv.reader(
+        [value or ""], escapechar="\\", quoting=csv.QUOTE_NONE, strict=True
     )
+    return tuple(next(reader))
 
 
 def _tokens(value):
@@ -313,7 +559,6 @@ _EVENT_PARSERS = {
                 "eth_link",
                 "has_configured_ssid",
                 "hdmi_cec_available",
-                "invisible",
                 "is_idle",
                 "is_zone_bridge",
                 "supports_audio_clip",
@@ -330,9 +575,7 @@ _EVENT_PARSERS = {
                 "channel_freq",
                 "connection_type",
                 "ht_bonded_zone_commit_state",
-                "mic_enabled",
                 "secure_reg_state",
-                "voice_config_state",
                 "wireless_mode",
                 "orientation",
                 # 0 UNDEFINED, 1 ENABLED_AVAILABLE, 2 ENABLED_UNAVAILABLE,
@@ -343,6 +586,9 @@ _EVENT_PARSERS = {
             int,
         ),
         **dict.fromkeys(("zone_name", "icon", "configuration", "config_mode"), _text),
+        "invisible": lambda value: not _boolean(value),
+        "voice_config_state": lambda value: bool(int(value)),
+        "mic_enabled": lambda value: bool(int(value)),
         "more_info": parse_more_info,
         "last_changed_play_state": _last_changed_play_state,
         "settings_replication_state": _settings_replication_state,
@@ -406,6 +652,7 @@ _EVENT_PARSERS = {
                 "audio_delay_right_rear",
                 "bass",
                 "treble",
+                "surround_mode",
                 "dialog_level",
                 "music_surround_level",
                 "speaker_size",
@@ -432,13 +679,15 @@ _EVENT_PARSERS = {
                 "supports_max_dialog_level",
                 "supports_output_fixed",
                 "surround_enabled",
-                "surround_mode",
             ),
             _boolean,
         ),
         "preset_name_list": _csv,
     },
     "AVTransport": {
+        "current_transport_actions": lambda value: [
+            action.split("_")[-1] for action in _tokens(value)
+        ],
         **dict.fromkeys(
             (
                 "alarm_running",
@@ -507,7 +756,6 @@ _EVENT_PARSERS = {
         ),
         **dict.fromkeys(
             (
-                "current_transport_actions",
                 "current_valid_play_modes",
                 "possible_playback_storage_media",
                 "possible_record_quality_modes",
@@ -556,46 +804,99 @@ _EVENT_PARSERS = {
 }
 
 _FIELD_NAMES = {
+    "volume": "volume_channels",
+    "volume_db": "volume_db_channels",
+    "mute": "mute_channels",
+    "loudness": "loudness_channels",
     "container_update_i_ds": "container_update_ids",
     "current_connection_i_ds": "current_connection_ids",
     "zone_player_uui_ds_in_group": "zone_player_uuids_in_group",
     "zone_group_state": "vanished_devices",
+    "zone_name": "player_name",
+    "is_zone_bridge": "is_bridge",
+    "invisible": "is_visible",
+    "voice_config_state": "voice_service_configured",
+    "current_play_mode": "play_mode",
+    "current_crossfade_mode": "cross_fade",
+    "current_transport_actions": "available_actions",
+    "output_fixed": "fixed_volume",
+    "supports_output_fixed": "supports_fixed_volume",
+    "surround_level": "surround_volume_tv",
+    "music_surround_level": "surround_volume_music",
+    "surround_mode": "surround_full_volume_enabled",
+    "dialog_level": "speech_enhance_level",
+    "speech_enhance_enable": "speech_enhance_enabled",
+    "group_volume": "volume",
+    "group_mute": "mute",
+    "group_coordinator_is_local": "is_coordinator",
 }
 
 
-def parse_event_data(service_type, variables):
-    """Decode known fields from a service event.
+def _rendering_control(data: EventData):
+    if data.volume_channels is not None:
+        data.volume = data.volume_channels.get("Master")
+        if "LF" in data.volume_channels and "RF" in data.volume_channels:
+            data.balance = (data.volume_channels["LF"], data.volume_channels["RF"])
+    if data.volume_db_channels is not None:
+        data.volume_db = data.volume_db_channels.get("Master")
+    if data.mute_channels is not None:
+        data.mute = data.mute_channels.get("Master")
+    if data.loudness_channels is not None:
+        data.loudness = data.loudness_channels.get("Master")
+    if data.speech_enhance_level is not None:
+        data.dialog_mode = bool(data.speech_enhance_level)
+    if data.room_calibration_available is not False:
+        data.trueplay = data.room_calibration_enabled
 
-    The input is the legacy variables dict returned by parse_event_xml.
-    Missing or invalid fields are omitted. Explicit empty lists and zero/false
-    values are retained; durations and time positions are expressed in seconds.
-    Unknown fields remain available in the original variables. The derived
-    battery_info reflects charge state, not an exact power supply reading.
-    """
-    result = {}
+
+def _transport(data: EventData):
+    if data.play_mode is not None:
+        # core imports the event listener during initialization.
+        from .core import PLAY_MODES  # pylint: disable=import-outside-toplevel
+
+        data.shuffle, data.repeat = PLAY_MODES.get(data.play_mode, (None, None))
+    if data.transport_error_description:
+        code = data.transport_error_description.partition(",")[0]
+        data.transport_error_code = _optional_value(code, int)
+    uri = data.av_transport_uri
+    if uri and uri.startswith("x-rincon:") and uri == data.current_track_uri:
+        data.coordinator_uid = uri.partition(":")[2] or None
+
+
+def _decoded_fields(service_type, variables):
     for name, parser in _EVENT_PARSERS.get(service_type, {}).items():
         if name not in variables:
             continue
         try:
-            result[_FIELD_NAMES.get(name, name)] = parser(variables[name])
+            value = parser(variables[name])
         except (TypeError, ValueError, csv.Error, XML.ParseError, SoCoException):
             continue
+        yield _FIELD_NAMES.get(name, name), value
 
-    if service_type == "DeviceProperties" and "more_info" in result:
-        result["battery_info"] = _battery_info(result["more_info"])
+
+def parse_event_data(service_type, variables, queues=None) -> EventData:
+    """Decode a single service notification without changing its raw values."""
+    data = EventData()
+    for name, value in _decoded_fields(service_type, variables):
+        setattr(data, name, value)
+
+    if service_type == "DeviceProperties":
+        if data.more_info is not None:
+            data.battery_info = _battery_info(data.more_info)
+        if data.voice_service_configured is False:
+            data.mic_enabled = None
+    elif service_type == "RenderingControl":
+        _rendering_control(data)
     elif service_type == "AVTransport":
-        description = result.get("transport_error_description")
-        if description:
-            code = _optional_value(description.partition(",")[0], int)
-            if code is not None:
-                result["transport_error_code"] = code
-        uri = result.get("av_transport_uri")
-        if (
-            uri
-            and uri.startswith("x-rincon:")
-            and uri == result.get("current_track_uri")
-        ):
-            coordinator_uid = uri.partition(":")[2]
-            if coordinator_uid:
-                result["coordinator_uid"] = coordinator_uid
-    return result
+        _transport(data)
+    elif service_type == "AudioIn":
+        if data.left_line_in_level is not None and data.right_line_in_level is not None:
+            data.line_in_level = (data.left_line_in_level, data.right_line_in_level)
+        if data.audio_input_name is not None and data.icon is not None:
+            data.line_in_attributes = (data.audio_input_name, data.icon)
+    elif service_type == "Queue" and queues:
+        data.queues = {
+            key: QueueData(**dict(_decoded_fields("Queue", fields)))
+            for key, fields in queues.items()
+        }
+    return data
