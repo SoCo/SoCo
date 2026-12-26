@@ -59,3 +59,8 @@ def _parse_didl_string(string):
         string,
     )
     return items
+
+
+# Preserve the public cache-management API without exposing cached objects.
+from_didl_string.cache_info = _parse_didl_string.cache_info
+from_didl_string.cache_clear = _parse_didl_string.cache_clear
