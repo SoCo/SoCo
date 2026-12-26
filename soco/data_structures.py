@@ -1157,7 +1157,7 @@ class DidlFavorite(DidlItem):
     def is_queueable(self):
         """Whether playback uses the queue.
 
-        Pass :attr:`reference` to the queue for these items. Streams, live
+        Pass :attr:`reference` to the queue for these items. Broadcasts, live
         inputs and audiobooks play directly. Browse-only shortcuts are
         neither playable nor queueable.
 
@@ -1169,7 +1169,7 @@ class DidlFavorite(DidlItem):
             return False
         return not (
             scheme.startswith("x-sonosapi-radio")
-            or isinstance(self.reference, DidlAudioBook)
+            or isinstance(self.reference, (DidlAudioBook, DidlAudioBroadcast))
         )
 
     # The resMD tag contains the metadata of the Didl object referenced by this

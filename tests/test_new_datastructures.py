@@ -567,6 +567,14 @@ class TestDidlFavorite:
         assert favorite.is_playable
         assert not favorite.is_queueable
 
+    @pytest.mark.parametrize("scheme", ["http", "https", "aac"])
+    def test_broadcast_plays_directly_with_any_scheme(self, scheme):
+        metadata = self.reference_didl.replace("musicTrack", "audioBroadcast")
+        favorite = self.make_favorite(resource_meta_data=metadata)
+        favorite.set_uri(f"{scheme}://example.com/live", protocol_info="a:b:c:d")
+        assert favorite.is_playable
+        assert not favorite.is_queueable
+
     def test_shortcut_is_not_queueable(self):
         favorite = self.make_favorite(
             type="shortcut", resource_meta_data=self.reference_didl
