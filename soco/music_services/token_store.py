@@ -70,7 +70,7 @@ class JsonFileTokenStore(TokenStoreBase):
     def save_collection(self):
         """Save the collection to a config file"""
         folder = path.dirname(self.filepath)
-        if not path.exists(folder):
+        if folder and not path.exists(folder):
             makedirs(folder)
         with open(self.filepath, "w", encoding="UTF-8") as file_:
             json.dump(self._token_store, file_, indent=4)

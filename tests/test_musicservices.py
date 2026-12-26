@@ -340,3 +340,12 @@ def test_get_account_xml_does_not_log_content(caplog):
         assert _REAL_GET_ACCOUNT_XML(device) == response.content
     assert "Account data:" in caplog.text
     assert "secret-key-value" not in caplog.text
+
+
+def test_token_store_bare_filename(tmp_path, monkeypatch):
+    """A token store file without a folder is saved in the current directory."""
+    monkeypatch.chdir(tmp_path)
+    store = JsonFileTokenStore("token_store.json")
+    store.save_token_pair("1", "household", ("token", "key"))
+    reloaded = JsonFileTokenStore("token_store.json")
+    assert reloaded.load_token_pair("1", "household") == ["token", "key"]
