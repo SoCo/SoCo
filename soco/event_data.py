@@ -34,15 +34,17 @@ class VanishedDevice(NamedTuple):
 
 
 class LastChangedPlayState(NamedTuple):
-    """Playback state and the three independent native state flags.
+    """Playback state and the independent native state flags.
 
-    A flag is None when the event contains an unrecognized token.
+    A flag is None when the event contains an unrecognized token. S1 speakers
+    don't send ``lan_swappable``, so it is None for them.
     """
 
     state: str
     unplayable: Optional[bool]
     member: Optional[bool]
     no_content: Optional[bool]
+    lan_swappable: Optional[bool] = None
 
 
 class QueueData(NamedTuple):
@@ -431,12 +433,14 @@ def _state_flag(value, expected):
 def _last_changed_play_state(value):
     if not value:
         return None
-    state, unplayable, member, no_content = _csv(value)
+    # Newer software may add more fields, so ignore any that aren't known
+    state, unplayable, member, no_content, *extra = _csv(value)
     return LastChangedPlayState(
         state,
         _state_flag(unplayable, "UNPLAYABLE"),
         _state_flag(member, "MEMBER"),
         _state_flag(no_content, "NO-CONTENT"),
+        _state_flag(extra[0], "LAN-SWAPPABLE") if extra else None,
     )
 
 

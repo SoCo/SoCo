@@ -269,6 +269,14 @@ def test_native_device_properties_compounds():
         ),
         ("PLAYING,FUTURE,MEMBER,", LastChangedPlayState("PLAYING", None, True, False)),
         ("STOPPED,,,", LastChangedPlayState("STOPPED", False, False, False)),
+        (
+            "STOPPED,,,,LAN-SWAPPABLE",
+            LastChangedPlayState("STOPPED", False, False, False, True),
+        ),
+        (
+            "PLAYING,,MEMBER,,,FUTURE",
+            LastChangedPlayState("PLAYING", False, True, False, False),
+        ),
     ],
 )
 def test_native_last_changed_play_state_flags(value, expected):
@@ -539,6 +547,18 @@ def test_multiple_queue_ids():
 @pytest.mark.parametrize("change", ["", "<Event/>"])
 def test_empty_last_change_preserves_siblings(change):
     assert parse_event_xml(event_xml(LastChange=change, Other="0")) == {"other": "0"}
+
+
+def test_parse_event_xml_cache_methods():
+    """Home Assistant reports parse_event_xml.cache_info() in its diagnostics."""
+    parse_event_xml.cache_clear()
+    xml = event_xml(Other="0")
+    parse_event_xml(xml)
+    parse_event_xml(xml)
+    assert parse_event_xml.cache_info().hits == 1
+    assert parse_event_xml.cache_info().misses == 1
+    parse_event_xml.cache_clear()
+    assert parse_event_xml.cache_info().currsize == 0
 
 
 def test_transport_error_details():

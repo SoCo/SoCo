@@ -59,6 +59,7 @@ from .services import (
     MS_ConnectionManager,
     MR_ConnectionManager,
     Queue as QueueService,
+    VirtualLineIn,
 )
 from .utils import (
     camel_to_underscore,
@@ -458,6 +459,7 @@ class SoCo(_SocoSingletonBase):
         self.msConnectionManager = MS_ConnectionManager(self)
         self.mrConnectionManager = MR_ConnectionManager(self)
         self.queue = QueueService(self)
+        self.virtualLineIn = VirtualLineIn(self)
         self.avTransport = AVTransport(self)
         self.contentDirectory = ContentDirectory(self)
         self.deviceProperties = DeviceProperties(self)

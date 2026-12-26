@@ -184,6 +184,11 @@ def _parse_event_xml(xml_event):
     return result, queues
 
 
+# Home Assistant's diagnostics use the cache methods of parse_event_xml
+parse_event_xml.cache_info = _parse_event_xml.cache_info
+parse_event_xml.cache_clear = _parse_event_xml.cache_clear
+
+
 class Event:
     """A read-only object representing a received event.
 
