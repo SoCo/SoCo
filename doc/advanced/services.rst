@@ -7,6 +7,7 @@ Sonos devices offer several UPnP services which are accessible from classes in
 the :mod:`soco.services` module.
 
 * :class:`soco.services.AlarmClock`
+* :class:`soco.services.AudioIn`
 * :class:`soco.services.MusicServices`
 * :class:`soco.services.DeviceProperties`
 * :class:`soco.services.SystemProperties`
@@ -22,6 +23,12 @@ the :mod:`soco.services` module.
 * :class:`soco.services.GroupRenderingControl`
 
 All services take a :class:`soco.SoCo` instance as their first parameter.
+They are also available directly on a SoCo instance, including
+``groupManagement``, ``qPlay``, ``msConnectionManager``,
+``mrConnectionManager`` and ``queue``. The two ConnectionManager
+services share an action description but have separate endpoints.
+The presence of a service attribute does not guarantee that the player
+supports every action offered by that service.
 
 Inspecting
 ----------
