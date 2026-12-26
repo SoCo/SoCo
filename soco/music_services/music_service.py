@@ -629,7 +629,6 @@ class MusicService:
         if self._search_prefix_map is not None:
             return self._search_prefix_map
         # Not cached. Fetch and parse presentation map
-        self._search_prefix_map = {}
         # Tunein is a special case. It has no pmap, but supports searching
         if self.service_name == "TuneIn":
             self._search_prefix_map = {
@@ -654,25 +653,27 @@ class MusicService:
                 self.presentation_map_uri = pmap_element.get("uri")
         if self.presentation_map_uri is None:
             # Assume not searchable?
+            self._search_prefix_map = {}
             return self._search_prefix_map
         log.debug("Fetching presentation map from %s", self.presentation_map_uri)
         pmap = requests.get(self.presentation_map_uri, timeout=9)
         pmap_root = XML.fromstring(pmap.content)
         # Search translations can appear in Category or CustomCategory elements
         categories = pmap_root.findall(".//SearchCategories/Category")
-        if categories is None:
-            return self._search_prefix_map
+        search_prefix_map = {}
         for category in categories:
             # The latter part `or cat.get("id")` is added as a workaround for a
             # Navidrome + bonob setup, where the category ids are delivered on this key
             # instead of `mappedId` like for most other services. Reference:
             # https://github.com/SoCo/SoCo/pull/869#issuecomment-991353397
-            self._search_prefix_map[category.get("id")] = category.get(
+            search_prefix_map[category.get("id")] = category.get(
                 "mappedId"
             ) or category.get("id")
         custom_categories = pmap_root.findall(".//SearchCategories/CustomCategory")
         for category in custom_categories:
-            self._search_prefix_map[category.get("stringId")] = category.get("mappedId")
+            search_prefix_map[category.get("stringId")] = category.get("mappedId")
+        # Cache only a map that was read completely, so a failure is retried
+        self._search_prefix_map = search_prefix_map
         return self._search_prefix_map
 
     @property
