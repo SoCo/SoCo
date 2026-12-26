@@ -100,6 +100,16 @@ class ZoneGroup:
             self.__class__.__name__, self.uid, self.coordinator, self.members
         )
 
+    def _room_names(self):
+        """Return the sorted names of the rooms in this group.
+
+        The hidden players of a stereo pair or home theater setup have the
+        name of their room, so only visible members are counted. A group can
+        also consist of a hidden player alone, such as a bridge.
+        """
+        visible = [m for m in self.members if m.is_visible]
+        return sorted(m.player_name for m in visible or self.members)
+
     @property
     def label(self):
         """str: A description of the group.
@@ -107,8 +117,7 @@ class ZoneGroup:
         >>> device.group.label
         'Kitchen, Living Room'
         """
-        group_names = sorted([m.player_name for m in self.members])
-        return ", ".join(group_names)
+        return ", ".join(self._room_names())
 
     @property
     def short_label(self):
@@ -117,7 +126,7 @@ class ZoneGroup:
         >>> device.group.short_label
         'Kitchen + 1'
         """
-        group_names = sorted([m.player_name for m in self.members])
+        group_names = self._room_names()
         group_label = group_names[0]
         if len(group_names) > 1:
             group_label += f" + {len(group_names) - 1}"

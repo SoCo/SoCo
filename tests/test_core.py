@@ -193,6 +193,37 @@ AMP_MULTI_ZGS = """<ZoneGroupState>
 </ZoneGroupState>"""
 
 
+BONDED_ZGS = """<ZoneGroupState>
+  <ZoneGroups>
+    <ZoneGroup Coordinator="RINCON_00000000000A01400" ID="RINCON_00000000000A01400:1">
+      <ZoneGroupMember UUID="RINCON_00000000000A01400" ZoneName="Living Room"
+        Location="http://192.0.2.10:1400/xml/device_description.xml">
+        <Satellite UUID="RINCON_00000000000B01400" ZoneName="Living Room" Invisible="1"
+          Location="http://192.0.2.11:1400/xml/device_description.xml"/>
+        <Satellite UUID="RINCON_00000000000C01400" ZoneName="Living Room" Invisible="1"
+          Location="http://192.0.2.12:1400/xml/device_description.xml"/>
+      </ZoneGroupMember>
+      <ZoneGroupMember UUID="RINCON_00000000000D01400" ZoneName="Kitchen"
+        Location="http://192.0.2.13:1400/xml/device_description.xml"/>
+      <ZoneGroupMember UUID="RINCON_00000000000E01400" ZoneName="Kitchen" Invisible="1"
+        Location="http://192.0.2.14:1400/xml/device_description.xml"/>
+    </ZoneGroup>
+    <ZoneGroup Coordinator="RINCON_00000000000F01400" ID="RINCON_00000000000F01400:2">
+      <ZoneGroupMember UUID="RINCON_00000000000F01400" ZoneName="Office"
+        Location="http://192.0.2.15:1400/xml/device_description.xml"/>
+      <ZoneGroupMember UUID="RINCON_00000000001001400" ZoneName="Office" Invisible="1"
+        Location="http://192.0.2.16:1400/xml/device_description.xml"/>
+    </ZoneGroup>
+    <ZoneGroup Coordinator="RINCON_00000000001101400" ID="RINCON_00000000001101400:3">
+      <ZoneGroupMember UUID="RINCON_00000000001101400" ZoneName="BRIDGE"
+        Invisible="1" IsZoneBridge="1"
+        Location="http://192.0.2.17:1400/xml/device_description.xml"/>
+    </ZoneGroup>
+  </ZoneGroups>
+  <VanishedDevices/>
+</ZoneGroupState>"""
+
+
 @pytest.fixture()
 def moco_zgs(moco):
     """A mock soco with zone group state."""
@@ -2631,6 +2662,16 @@ class TestZoneGroupTopology:
                 "ZoneGroupState": ZGS
             }
         assert g.short_label == "Kitchen + 1"
+
+    def test_group_labels_with_bonded_players(self, moco):
+        """The hidden players of a room aren't counted as further rooms."""
+        moco.zoneGroupTopology.GetZoneGroupState.return_value = {
+            "ZoneGroupState": BONDED_ZGS
+        }
+        groups = moco.all_groups
+
+        assert {g.label for g in groups} == {"Kitchen, Living Room", "Office", "BRIDGE"}
+        assert {g.short_label for g in groups} == {"Kitchen + 1", "Office", "BRIDGE"}
 
     def test_group_volume(self, moco_zgs):
         g = moco_zgs.group
