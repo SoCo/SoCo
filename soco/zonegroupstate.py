@@ -460,8 +460,9 @@ class ZoneGroupState:
                     satellite = self.parse_zone_group_member(satellite_element)
                     satellite._is_satellite = True
                     satellite._satellite_parent = zone
-                    # Assume a satellite can't be a bridge or coordinator, so
-                    # no need to check.
+                    # A satellite can't be a coordinator, but it may have been
+                    # one before it was bonded. Assume it can't be a bridge.
+                    satellite._is_coordinator = False
                     members.add(satellite)
             self.groups.add(ZoneGroup(group_uid, group_coordinator, members))
 
