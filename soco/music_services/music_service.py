@@ -139,7 +139,7 @@ class MusicService:
                 # Some registrations lack a numeric account UID.
                 pass
         self._versions = {}
-        self.invalidate_caches()
+        self._catalog = {}
 
     @classmethod
     def get_accounts(cls, device=None, timeout=8, credential_provider=None):
@@ -335,12 +335,12 @@ class MusicService:
         that the service has no Browse endpoint.
         """
         self.get_manifest()
-        return "content" if self._content_endpoint else "smapi"
+        return "content" if self._catalog["endpoint"] else "smapi"
 
     def _classic_search_categories(self):
         """Return only actual search containers from getMetadata("search")."""
-        if self._classic_search_cache is not None:
-            return self._classic_search_cache
+        if "categories" in self._catalog:
+            return self._catalog["categories"]
         categories = []
         index = 0
         while True:
@@ -367,7 +367,7 @@ class MusicService:
             if next_index >= page["total"]:
                 break
             index = next_index
-        self._classic_search_cache = categories
+        self._catalog["categories"] = categories
         return categories
 
     def _fallback_categories(self):
@@ -429,15 +429,17 @@ class MusicService:
         Returns:
             dict: The parsed manifest document.
         """
-        if self._manifest is None:
+        if "manifest" not in self._catalog:
             manifest = _service_manifest(
                 self.descriptor, self.session, language=self.language
             )
-            self._content_endpoint = _content_endpoint(manifest)
-            self._manifest = manifest
-        return self._manifest
+            self._catalog["endpoint"] = _content_endpoint(manifest)
+            self._catalog["manifest"] = manifest
+        return self._catalog["manifest"]
 
     def _load_catalog_xml(self, uri, key, label, parse):
+        if key in self._catalog:
+            return self._catalog[key]
         if not uri:
             return None
         try:
@@ -448,7 +450,8 @@ class MusicService:
             )
             response.raise_for_status()
             version = self.get_manifest().get(key, {}).get("version")
-            return parse(response.content, uri=uri, version=version)
+            self._catalog[key] = parse(response.content, uri=uri, version=version)
+            return self._catalog[key]
         except requests.RequestException as error:
             raise MusicServiceException(
                 f"{self.descriptor.service_name} {label} request failed: {error}"
@@ -460,22 +463,18 @@ class MusicService:
 
     def get_presentation_map(self):
         """Return the cached presentation map, or None if none is advertised."""
-        if self._presentation_map is None:
-            self._presentation_map = self._load_catalog_xml(
-                self.presentation_map_uri,
-                "presentationMap",
-                "presentation map",
-                parse_presentation_map,
-            )
-        return self._presentation_map
+        return self._load_catalog_xml(
+            self.presentation_map_uri,
+            "presentationMap",
+            "presentation map",
+            parse_presentation_map,
+        )
 
     def get_strings(self):
         """Return the cached string tables, or None if none are advertised."""
-        if self._strings is None:
-            self._strings = self._load_catalog_xml(
-                self.strings_uri, "strings", "strings", parse_string_tables
-            )
-        return self._strings
+        return self._load_catalog_xml(
+            self.strings_uri, "strings", "strings", parse_string_tables
+        )
 
     @staticmethod
     def _optional(fetch):
@@ -583,7 +582,7 @@ class MusicService:
             )
             try:
                 response = self.session.get(
-                    self._content_endpoint, headers=headers, timeout=20
+                    self._catalog["endpoint"], headers=headers, timeout=20
                 )
             except requests.RequestException as error:
                 raise MusicServiceException(
@@ -632,7 +631,7 @@ class MusicService:
             sections,
             transport="content",
             requested_id="root",
-            endpoint=self._content_endpoint,
+            endpoint=self._catalog["endpoint"],
             raw=page,
         )
 
@@ -921,11 +920,7 @@ class MusicService:
 
     def invalidate_caches(self):
         """Drop the manifest, presentation map, strings and search categories."""
-        self._manifest = None
-        self._presentation_map = None
-        self._strings = None
-        self._classic_search_cache = None
-        self._content_endpoint = ""
+        self._catalog.clear()
 
     def set_played_seconds(self, item, seconds):
         """Report listening progress for one item back to the provider."""

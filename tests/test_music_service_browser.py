@@ -3664,19 +3664,22 @@ def test_change_check_respects_disabled_and_partial_updates(monkeypatch):
 
     client = audit_browser(
         monkeypatch,
+        CLASSIC_SEARCH_CATEGORIES,
         reply("<catalog>a</catalog><favorites>1</favorites>"),
         reply("<catalog>b</catalog><autoRefreshEnabled>false</autoRefreshEnabled>"),
         reply("<favorites>1</favorites>"),
         reply("<catalog>b</catalog>"),
+        EMPTY_METADATA,
         reply("<favorites>2</favorites>"),
+        search_variants={},
     )
-    client._classic_search_cache = ["cached"]
+    assert client.available_search_categories == ["artist", "album", "track"]
     assert not client.refresh_if_changed()
     assert not client.refresh_if_changed()
     assert not client.refresh_if_changed()
-    assert client._classic_search_cache == ["cached"]
+    assert client.available_search_categories == ["artist", "album", "track"]
     assert client.refresh_if_changed()
-    assert client._classic_search_cache is None
+    assert client.available_search_categories == []
     assert client.refresh_if_changed()
 
 
