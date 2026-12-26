@@ -84,7 +84,6 @@ from .events_base import Event  # noqa: F401
 
 from .events_base import (  # noqa: E402
     get_listen_ip,
-    parse_event_xml,
     redact_event_content,
     EventNotifyHandlerBase,
     EventListenerBase,
@@ -125,17 +124,14 @@ class EventNotifyHandler(EventNotifyHandlerBase):
             service = subscription.service
             self.log_event(seq, service.service_id, timestamp)
             log.debug("Event content: %s", redact_event_content(content))
+            args = (sid, seq, service, timestamp, content)
             if "x-sonos-http" in content:
-                # parse_event_xml will generate I/O if
-                # x-sonos-http is in the content
-                variables = await asyncio.get_event_loop().run_in_executor(
-                    None, parse_event_xml, content
+                # Parsing this metadata may involve I/O.
+                event = await asyncio.get_running_loop().run_in_executor(
+                    None, Event.from_notify, *args
                 )
             else:
-                variables = parse_event_xml(content)
-
-            # Build the Event object
-            event = Event(sid, seq, service, timestamp, variables)
+                event = Event.from_notify(*args)
             # pass the event details on to the service so it can update
             # its cache.
             # pylint: disable=protected-access

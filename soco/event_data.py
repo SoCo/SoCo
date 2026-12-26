@@ -1,10 +1,13 @@
 """Semantic decoders for Sonos UPnP event variables."""
 
 import csv
+import re
 from copy import deepcopy
 from typing import NamedTuple, Optional
 
-from .data_structures import DidlObject
+from .data_structures import DidlObject, from_didl_string
+from .exceptions import SoCoException
+from .utils import camel_to_underscore
 from .xml import XML
 
 
@@ -60,6 +63,8 @@ def _integer_list(value):
 
 
 def _boolean(value):
+    if isinstance(value, str):
+        value = value.lower()
     if value in ("1", 1, "true", "yes"):
         return True
     if value in ("0", 0, "false", "no"):
@@ -97,8 +102,10 @@ def _duration(value):
     """Convert UPnP elapsed-time notation to seconds."""
     if value in (None, "", "NOT_IMPLEMENTED"):
         return None
-    if not isinstance(value, str):
-        raise ValueError("Expected UPnP elapsed-time notation")
+    if not isinstance(value, str) or not re.fullmatch(
+        r"[0-9]+:[0-5]?[0-9]:[0-5]?[0-9](?:\.[0-9]+)?", value
+    ):
+        raise ValueError("Invalid UPnP elapsed time")
     hours, minutes, seconds = value.split(":")
     return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
 
@@ -109,6 +116,18 @@ def _metadata(value):
     if not isinstance(value, DidlObject):
         raise ValueError("Invalid DIDL metadata")
     return deepcopy(value)
+
+
+def _direct_metadata(value):
+    """VirtualLineIn sends DIDL directly, outside LastChange."""
+    if not value:
+        return None
+    if XML.fromstring(_text(value)).tag.rsplit("}", 1)[-1] != "DIDL-Lite":
+        raise ValueError("Expected DIDL-Lite metadata")
+    items = from_didl_string(value)
+    if not items:
+        raise ValueError("Empty DIDL metadata")
+    return items[0]
 
 
 def _update_version(value):
@@ -132,7 +151,7 @@ def parse_update_version(value):
 
 def _id_counter_pairs(value):
     """Decode the player's literal comma-separated identifier/counter pairs."""
-    fields = value.split(",") if value else ()
+    fields = _text(value).split(",") if value else ()
     if len(fields) % 2:
         raise ValueError("Unpaired update counter")
     return tuple(
@@ -180,7 +199,7 @@ def _channel_map(value):
         return {}
     return {
         uid: tuple(channels.split(","))
-        for uid, channels in (entry.split(":", 1) for entry in value.split(";"))
+        for uid, channels in (entry.split(":", 1) for entry in _text(value).split(";"))
     }
 
 
@@ -191,6 +210,16 @@ def _optional_value(value, parser):
         except (TypeError, ValueError, csv.Error):
             pass
     return None
+
+
+def _software_update(value):
+    """Read the advertised update descriptor without resolving its URLs."""
+    if not value:
+        return None
+    item = XML.fromstring(value)
+    if item.tag.rsplit("}", 1)[-1] != "UpdateItem":
+        raise ValueError("Expected an UpdateItem")
+    return {camel_to_underscore(key): val for key, val in item.attrib.items()}
 
 
 def _vanished_devices(value):
@@ -319,6 +348,7 @@ _EVENT_PARSERS = {
         "settings_replication_state": _settings_replication_state,
         "available_room_calibration": _text,
         "active_zone_id": _text,
+        "headphone_id": _text,
         "channel_map_set": _channel_map,
         "ht_sat_chan_map_set": _channel_map,
     },
@@ -353,6 +383,12 @@ _EVENT_PARSERS = {
     },
     "MusicServices": {"service_list_version": parse_update_version},
     "ZoneGroupTopology": {
+        "available_software_update": _software_update,
+        "alarm_run_sequence": _text,
+        "areas_update_id": _text,
+        "source_areas_update_id": _text,
+        "netsettings_update_id": int,
+        "muse_household_id": _text,
         "zone_group_name": _text,
         "zone_group_id": _text,
         "zone_player_uui_ds_in_group": _csv,
@@ -415,6 +451,7 @@ _EVENT_PARSERS = {
         ),
         **dict.fromkeys(
             (
+                "transport_error_http_code",
                 "alarm_id_running",
                 "current_section",
                 "current_track",
@@ -437,6 +474,14 @@ _EVENT_PARSERS = {
         ),
         **dict.fromkeys(
             (
+                "transport_error_description",
+                "transport_error_uri",
+                "direct_control_client_id",
+                "direct_control_account_id",
+                "record_storage_medium",
+                "record_medium_write_status",
+                "current_record_quality_mode",
+                "alarm_logged_start_time",
                 "current_play_mode",
                 "playback_storage_medium",
                 "transport_play_speed",
@@ -471,7 +516,8 @@ _EVENT_PARSERS = {
             _tokens,
         ),
     },
-    "Queue": {"curated": _boolean, "update_id": int},
+    "VirtualLineIn": {"current_track_meta_data": _direct_metadata},
+    "Queue": {"curated": _boolean, "update_id": int, "queue_owner_id": _text},
     "ConnectionManager": {
         "current_connection_i_ds": _integer_list,
         "sink_protocol_info": _csv,
@@ -481,6 +527,8 @@ _EVENT_PARSERS = {
         "group_coordinator_is_local": _boolean,
         "reset_volume_after": _boolean,
         "local_group_uuid": _text,
+        "source_area_ids": _text,
+        "volume_av_transport_uri": _text,
         "virtual_line_in_group_id": _text,
     },
     "SystemProperties": {
@@ -530,12 +578,17 @@ def parse_event_data(service_type, variables):
             continue
         try:
             result[_FIELD_NAMES.get(name, name)] = parser(variables[name])
-        except (TypeError, ValueError, csv.Error, XML.ParseError):
+        except (TypeError, ValueError, csv.Error, XML.ParseError, SoCoException):
             continue
 
     if service_type == "DeviceProperties" and "more_info" in result:
         result["battery_info"] = _battery_info(result["more_info"])
     elif service_type == "AVTransport":
+        description = result.get("transport_error_description")
+        if description:
+            code = _optional_value(description.partition(",")[0], int)
+            if code is not None:
+                result["transport_error_code"] = code
         uri = result.get("av_transport_uri")
         if (
             uri

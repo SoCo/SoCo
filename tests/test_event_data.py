@@ -6,7 +6,7 @@ from xml.sax.saxutils import escape
 
 import pytest
 
-from soco.data_structures import DidlMusicTrack
+from soco.data_structures import DidlMusicTrack, to_didl_string
 from soco.exceptions import SoCoFault
 from soco.event_data import (
     LastChangedPlayState,
@@ -166,7 +166,8 @@ def test_music_services_version():
 def test_zone_group_topology():
     state = (
         "<ZoneGroupState><ZoneGroups/>"
-        '<VanishedDevices><Device UUID="RINCON_MOVE1400" ZoneName="Move" Reason="sleeping"/>'
+        "<VanishedDevices>"
+        '<Device UUID="RINCON_MOVE1400" ZoneName="Move" Reason="sleeping"/>'
         '<Device UUID="RINCON_OTHER1400" ZoneName="Other" Reason="future reason"/>'
         "</VanishedDevices></ZoneGroupState>"
     )
@@ -488,3 +489,94 @@ def test_twisted_notification(notification):
     request.content.read.return_value = content.encode()
     assert handler.render_NOTIFY(request) == b"OK"
     _assert_delivered_event(subscription)
+
+
+def test_multiple_queue_ids():
+    xml = event_xml(
+        LastChange=(
+            '<Event xmlns="urn:schemas-sonos-com:metadata-1-0/Queue/">'
+            '<QueueID val="0"><UpdateID val="0"/><Curated val="0"/>'
+            '<QueueOwnerID val=""/></QueueID>'
+            '<QueueID val="18446744073709551615"><UpdateID val="7"/>'
+            '<Curated val="1"/><QueueOwnerID val="owner"/></QueueID></Event>'
+        )
+    )
+    event = Event.from_notify("sid", "1", "Queue", 0, xml)
+    assert (
+        event.variables
+        == parse_event_xml(xml)
+        == {"update_id": "0", "curated": "0", "queue_owner_id": ""}
+    )
+    first = {"update_id": 0, "curated": False, "queue_owner_id": ""}
+    second = {"update_id": 7, "curated": True, "queue_owner_id": "owner"}
+    assert event.parsed == {
+        **first,
+        "queues": {"0": first, "18446744073709551615": second},
+    }
+    event.parsed["queues"]["0"].clear()
+    assert event.parsed["queues"]["0"] == first
+
+
+@pytest.mark.parametrize("change", ["", "<Event/>"])
+def test_empty_last_change_preserves_siblings(change):
+    assert parse_event_xml(event_xml(LastChange=change, Other="0")) == {"other": "0"}
+
+
+def test_transport_error_details():
+    description = r"10005,52231,Track\, name,Service,uri,,0"
+    event = parsed_event(
+        "AVTransport",
+        LastChange=(
+            '<Event xmlns="urn:schemas-upnp-org:metadata-1-0/AVT/"><InstanceID val="0">'
+            f'<TransportErrorDescription val="{description}"/>'
+            '<TransportErrorHttpCode val="503"/><TransportErrorURI val="uri"/>'
+            "</InstanceID></Event>"
+        ),
+    )
+    assert event.parsed == {
+        "transport_error_code": 10005,
+        "transport_error_description": description,
+        "transport_error_http_code": 503,
+        "transport_error_uri": "uri",
+    }
+
+
+def test_topology_update_identifiers():
+    event = parsed_event(
+        "ZoneGroupTopology",
+        AreasUpdateID="0abcd",
+        NetsettingsUpdateID="0",
+        AvailableSoftwareUpdate=(
+            '<UpdateItem xmlns="urn:schemas-rinconnetworks-com:update-1-0" '
+            'Type="Software" Version="98.0" UpdateURL="url"/>'
+        ),
+    )
+    assert event.parsed == {
+        "areas_update_id": "0abcd",
+        "netsettings_update_id": 0,
+        "available_software_update": {
+            "type": "Software",
+            "version": "98.0",
+            "update_url": "url",
+        },
+    }
+
+
+def test_virtual_line_in():
+    xml = to_didl_string(DidlMusicTrack(title="Song", parent_id="P", item_id="T"))
+    event = parsed_event("VirtualLineIn", CurrentTrackMetaData=xml)
+    assert event.current_track_meta_data == xml
+    assert event.parsed["current_track_meta_data"].title == "Song"
+    assert parsed_event("VirtualLineIn", CurrentTrackMetaData="").parsed == {
+        "current_track_meta_data": None
+    }
+    assert parsed_event("VirtualLineIn", CurrentTrackMetaData="bad").parsed == {}
+
+
+@pytest.mark.parametrize(
+    "duration", ["0:60:00", "0:00:nan", "0:00:inf", "0:00:60", "0:00:1e1"]
+)
+def test_invalid_duration_does_not_hide_sibling(duration):
+    assert parse_event_data(
+        "AVTransport", {"current_track_duration": duration, "current_track": "0"}
+    ) == {"current_track": 0}
