@@ -157,8 +157,9 @@ class AppleMusicShare(ShareClass):
 
     def canonical_uri(self, uri):
         # https://music.apple.com/dk/album/black-velvet/217502930?i=217503142
+        # https://music.apple.com/dk/album/black-velvet/217502930?l=en&i=217503142
         match = re.search(
-            r"https://music\.apple\.com/\w+/album/[^/]+/\d+\?i=(\d+)", uri
+            r"https://music\.apple\.com/\w+/album/[^/]+/\d+\?(?:[^#]*&)?i=(\d+)", uri
         )
         if match:
             return "song:" + match.group(1)
