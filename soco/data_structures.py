@@ -226,6 +226,11 @@ def _parse_didl_string(string):
     return items
 
 
+# Preserve the public cache-management API without exposing cached objects.
+from_didl_string.cache_info = _parse_didl_string.cache_info
+from_didl_string.cache_clear = _parse_didl_string.cache_clear
+
+
 def form_name(didl_class):
     """Return an improvised name for vendor extended classes"""
     if not didl_class.startswith("object."):
