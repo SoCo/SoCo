@@ -656,12 +656,9 @@ class MusicLibrary:
         )
 
         reduced = [item for item in result if isinstance(item, DidlMusicAlbum)]
-        # It is necessary to update the list of items in two places, due to
-        # a bug in SearchResult
         result[:] = reduced
         result._metadata.update(
             {
-                "item_list": reduced,
                 "search_type": "albums_for_artist",
                 "number_returned": len(reduced),
                 "total_matches": len(reduced),

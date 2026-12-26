@@ -639,10 +639,7 @@ class TestReorderSonosPlaylist:
         que = full_queue(soco)
         assert spl[0].resources[0].uri == que[1].resources[0].uri
         assert spl[1].resources[0].uri == que[0].resources[0].uri
-        # FIXME remove the list on spl and que before slicing, when
-        # the deprecated __getitem__ on ListOfMusicInfoItems is
-        # removed
-        for s_item, q_item in zip(list(spl)[2:], list(que)[2:]):
+        for s_item, q_item in zip(spl[2:], que[2:]):
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
     def test_remove_first_track(self, soco):
@@ -665,9 +662,7 @@ class TestReorderSonosPlaylist:
         assert response["length"] == num_tracks - 1
         assert response["update_id"] != 0
         spl = playlist_items(soco, test_playlist)
-        # FIXME remove the list on queue() call, when the deprecated
-        # __getitem__ on ListOfMusicInfoItems is removed
-        que = list(full_queue(soco))[1:]
+        que = full_queue(soco)[1:]
         for s_item, q_item in zip(spl, que):
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
@@ -690,9 +685,7 @@ class TestReorderSonosPlaylist:
         assert response["length"] == num_tracks - 1
         assert response["update_id"] != 0
         spl = playlist_items(soco, test_playlist)
-        # FIXME remove the list on queue() call, when the deprecated
-        # __getitem__ on ListOfMusicInfoItems is removed
-        que = list(full_queue(soco))[1:]
+        que = full_queue(soco)[1:]
         for s_item, q_item in zip(spl, que):
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
@@ -713,9 +706,7 @@ class TestReorderSonosPlaylist:
         assert response["length"] == num_tracks - 1
         assert response["update_id"] != 0
         spl = playlist_items(soco, test_playlist)
-        # FIXME remove the list on queue() call, when the deprecated
-        # __getitem__ on ListOfMusicInfoItems is removed
-        que = list(full_queue(soco))[:-1]
+        que = full_queue(soco)[:-1]
         for s_item, q_item in zip(spl, que):
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
@@ -864,10 +855,7 @@ class TestReorderSonosPlaylist:
         que = full_queue(soco)
         assert spl[0].resources[0].uri == que[1].resources[0].uri
         assert spl[1].resources[0].uri == que[0].resources[0].uri
-        # FIXME remove the list on spl and que before slicing, when
-        # the deprecated __getitem__ on ListOfMusicInfoItems is
-        # removed
-        for s_item, q_item in zip(list(spl)[2:], list(que)[2:]):
+        for s_item, q_item in zip(spl[2:], que[2:]):
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
     def test_move_track_int(self, soco):
@@ -888,10 +876,7 @@ class TestReorderSonosPlaylist:
         que = full_queue(soco)
         assert spl[0].resources[0].uri == que[1].resources[0].uri
         assert spl[1].resources[0].uri == que[0].resources[0].uri
-        # FIXME remove the list on spl and que before slicing, when
-        # the deprecated __getitem__ on ListOfMusicInfoItems is
-        # removed
-        for s_item, q_item in zip(list(spl)[2:], list(que)[2:]):
+        for s_item, q_item in zip(spl[2:], que[2:]):
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
     def test_clear_sonos_playlist(self, soco):
@@ -928,10 +913,7 @@ class TestReorderSonosPlaylist:
         que = full_queue(soco)
         assert spl[0].resources[0].uri == que[1].resources[0].uri
         assert spl[1].resources[0].uri == que[0].resources[0].uri
-        # FIXME remove the list on spl and que before slicing, when
-        # the deprecated __getitem__ on ListOfMusicInfoItems is
-        # removed
-        for s_item, q_item in zip(list(spl)[2:], list(que)[2:]):
+        for s_item, q_item in zip(spl[2:], que[2:]):
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
     def test_remove_from_sonos_playlist(self, soco):
@@ -943,9 +925,7 @@ class TestReorderSonosPlaylist:
         assert response["length"] == num_tracks - 1
         assert response["update_id"] != 0
         spl = playlist_items(soco, test_playlist)
-        # FIXME remove the list on queue() call, when the deprecated
-        # __getitem__ on ListOfMusicInfoItems is removed
-        que = list(full_queue(soco))[1:]
+        que = full_queue(soco)[1:]
         for s_item, q_item in zip(spl, que):
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
