@@ -1,0 +1,418 @@
+"""Playback URI and DIDL metadata builders for configured music services.
+
+The player resolves music-service streams itself. The URI it needs is keyed
+on the item type, MIME type and the item-id prefix: the prefix carries the
+playback flags and type code, while the MIME type selects a scheme and file
+extension. The DIDL metadata carries the account's service descriptor
+(``cdudn``) so the player knows which account's credentials to use.
+
+These builders back :meth:`MusicServiceBrowser.play` and are also usable on
+their own together with :meth:`SoCo.play_uri` /
+:meth:`SoCo.add_uri_to_queue`.
+"""
+
+from xml.sax.saxutils import escape, quoteattr
+
+from ...exceptions import MusicServiceException
+from .models import MusicServiceBrowseItem
+from .util import _explicit_bool
+
+# MIME type -> file extension for ``x-sonos-http:`` track URIs.
+_MIME_TO_EXT = {
+    "audio/aac": "mp4",
+    "audio/mp4": "mp4",
+    "audio/mpeg": "mp3",
+    "audio/mp3": "mp3",
+    "audio/mpeg3": "mp3",
+    "audio/wma": "wma",
+    "audio/wav": "wav",
+    "audio/aiff": "aiff",
+    "audio/flac": "flac",
+    "audio/ogg": "ogg",
+    "application/ogg": "ogg",
+    "application/dash+xml": "mpd",
+    "application/octet-stream": "unknown",
+}
+
+# MIME type -> DIDL resource protocolInfo.
+_MIME_TO_PROTOCOL_INFO = {
+    "audio/x-ms-wma": "sonos.com-mms:*:audio/x-ms-wma:*",
+    "audio/mp3": "sonos.com-http:*:audio/mpeg3:*",
+    "audio/mpeg": "sonos.com-http:*:audio/mpeg3:*",
+    "audio/mpeg3": "sonos.com-http:*:audio/mpeg3:*",
+    "audio/wma": "sonos.com-http:*:audio/wma:*",
+    "audio/aac": "sonos.com-http:*:audio/mp4:*",
+    "audio/mp4": "sonos.com-http:*:audio/mp4:*",
+    "audio/wav": "sonos.com-http:*:audio/wav:*",
+    "audio/aiff": "sonos.com-http:*:audio/aiff:*",
+    "audio/flac": "sonos.com-http:*:audio/flac:*",
+    "audio/x-spotify": "sonos.com-spotify:*:audio/x-spotify:*",
+    "application/ogg": "sonos.com-http:*:application/ogg:*",
+    "audio/ogg": "sonos.com-http:*:application/ogg:*",
+    "audio/vnd.radiotime": "sonos.com-rtrecent:*:audio/x-sonos-recent:*",
+    "application/dash+xml": "sonos.com-http:*:application/dash+xml:*",
+    "application/octet-stream": "sonos.com-http:*:application/octet-stream:*",
+}
+
+_HLS_MIME_TYPES = {
+    "audio/mpegurl",
+    "application/vnd.apple.mpegurl",
+    "application/x-mpegurl",
+}
+
+# DIDL ``upnp:class`` per normalized item type.
+_ITEM_CLASSES = {
+    "track": "object.item.audioItem.musicTrack",
+    "stream": "object.item.audioItem.audioBroadcast",
+    "program": "object.item.audioItem.audioBroadcast",
+    "show": "object.item.audioItem.show",
+    "episode": "object.item.audioItem.podcast",
+    "audiobook": "object.item.audioItem.audioBook",
+}
+
+# DIDL item-id prefix per item type. The low 16 bits of the prefix are the
+# playback flags; the next byte is the item type code.
+_ITEM_ID_PREFIXES = {
+    "track": "10030020",
+    "stream": "00090000",
+    "program": "000c0068",
+    "show": "10156128",
+    "episode": "10156128",
+    "audiobook": "101340c8",
+}
+
+# Services whose tracks use the 0x2020 flag prefix instead of 0x0020.
+_TRACK_PREFIX_OVERRIDES = {9: "10032020", 12: "10032020", 204: "10032020"}
+
+
+def escape_id(item_id):
+    """Percent-encode punctuation in a provider item id.
+
+    The x-sonos-http URI and its DIDL item identifiers require embedded
+    provider punctuation to be escaped, as emitted by the native controller.
+    """
+    return (
+        str(item_id)
+        .replace(":", "%3a")
+        .replace("/", "%2f")
+        .replace("?", "%3f")
+        .replace("=", "%3d")
+        .replace("&", "%26")
+        .replace("#", "%23")
+    )
+
+
+def normalize_item_type(item_type):
+    """Return the base item type from a possibly-compound browse type.
+
+    Sonos Radio, for example, advertises ``trackList.program`` and
+    ``station.broadcast`` where the authoritative provider type is the part
+    after the dot.
+    """
+    if not item_type:
+        return ""
+    return str(item_type).rsplit(".", 1)[-1].lower()
+
+
+def _split_prefixed_id(item_id):
+    """Return ``(prefix, provider_id)`` for an item id.
+
+    A provider id that already starts with eight hexadecimal characters is
+    treated as prefixed; otherwise the prefix is chosen from the item type.
+    """
+    value = str(item_id)
+    if len(value) >= 8:
+        prefix = value[:8]
+        if all(character in "0123456789abcdefABCDEF" for character in prefix):
+            return prefix, value[8:]
+    return None, value
+
+
+def _prefix_for(browser, item_id, item_type):
+    """Return the 8-hex prefix and provider id for one item."""
+    prefix, provider_id = _split_prefixed_id(item_id)
+    if prefix is not None:
+        return prefix, provider_id
+    if item_type == "track":
+        prefix = _TRACK_PREFIX_OVERRIDES.get(
+            int(browser.service_id), _ITEM_ID_PREFIXES["track"]
+        )
+    else:
+        prefix = _ITEM_ID_PREFIXES.get(item_type, _ITEM_ID_PREFIXES["track"])
+    return prefix, provider_id
+
+
+def _flags_from_prefix(prefix):
+    """Return the playback flags encoded in an item-id prefix."""
+    return int(prefix, 16) & 0xFFFF
+
+
+def resolve_item(browser, item):
+    """Resolve the fields needed to build a playback URI and DIDL.
+
+    Args:
+        browser (MusicServiceBrowser): The service/account to play through.
+        item (MusicServiceBrowseItem or str): A browsed item or raw item id.
+
+    Returns:
+        tuple: ``(item_id, item_type, mime, title)``. ``item_type`` is the
+        normalized base type and ``mime`` is lowercased (both may be empty
+        when the provider does not advertise them).
+    """
+    if isinstance(item, MusicServiceBrowseItem):
+        item_id = item.item_id
+        title = item.title
+        item_type = normalize_item_type(item.item_type)
+        mime = str(item.mime_type or (item.raw or {}).get("mimeType", "") or "").lower()
+    else:
+        item_id = str(item)
+        title = ""
+        item_type = ""
+        mime = ""
+
+    # Compound browse types (eg ``trackList.program``) and missing MIME
+    # information need the provider's authoritative ``getMediaMetadata``.
+    # The browse type already tells us the right shape for known types (a
+    # ``trackList.program`` is a program, not the ``track`` some providers
+    # report back), so only adopt the metadata's item type when the browse
+    # type is unrecognised (eg ``station.broadcast`` -> ``stream``).
+    if item_type not in _ITEM_CLASSES or not mime:
+        try:
+            metadata = browser.get_media_metadata(item_id)
+        except MusicServiceException:
+            metadata = None
+        if metadata:
+            metadata_type = normalize_item_type(metadata.get("itemType"))
+            if item_type not in _ITEM_CLASSES:
+                item_type = metadata_type or item_type
+            mime = str(metadata.get("mimeType") or mime or "").lower()
+            title = title or str(metadata.get("title") or "")
+
+    return item_id, item_type, mime, title
+
+
+def _uri(scheme, item_id, extension, service_id, flags, serial):
+    """Build one player URI in the order the player expects."""
+    return (
+        f"{scheme}{item_id}{extension}?sid={service_id}" f"&flags={flags}&sn={serial}"
+    )
+
+
+def build_uri(browser, item_id, item_type, mime=""):
+    """Return the player URI for one playable item.
+
+    Args:
+        browser (MusicServiceBrowser): The service/account to play through.
+        item_id (str): The provider item id (eg ``song:1844932150``).
+        item_type (str): The normalized item type (``track``, ``stream``,
+            ``program``, ``show``, ``episode`` or ``audiobook``).
+        mime (str): The provider MIME type, when known.
+
+    Returns:
+        str: A URI to hand to :meth:`SoCo.play_uri` or
+        :meth:`SoCo.add_uri_to_queue`.
+
+    Raises:
+        MusicServiceException: If ``item_type`` is not playable or the MIME
+            type has no known URI mapping.
+    """
+    item_type = normalize_item_type(item_type)
+    if item_type not in _ITEM_CLASSES:
+        raise MusicServiceException(
+            f"{browser.service_name} items of type "
+            f"{item_type or 'unknown'!r} cannot be played directly; browse "
+            "into the item to find a playable track or stream"
+        )
+
+    service_id = int(browser.service_id)
+    serial = browser.account.serial_number
+    prefix, provider_id = _prefix_for(browser, item_id, item_type)
+    flags = _flags_from_prefix(prefix)
+    mime = (mime or "").lower()
+
+    if item_type == "program":
+        return _uri("x-sonosapi-radio:", provider_id, "", service_id, flags, serial)
+
+    if item_type == "audiobook":
+        return _uri(
+            "x-rincon-cpcontainer:",
+            prefix + provider_id,
+            "",
+            service_id,
+            flags,
+            serial,
+        )
+
+    if item_type == "stream":
+        scheme = "x-sonosapi-hls:" if mime in _HLS_MIME_TYPES else "x-sonosapi-stream:"
+        return _uri(scheme, provider_id, "", service_id, flags, serial)
+
+    if mime == "audio/x-ms-wma":
+        return _uri("x-sonos-mms:", provider_id, "", service_id, flags, serial)
+
+    if mime == "audio/x-spotify":
+        return _uri("x-sonos-spotify:", provider_id, "", service_id, flags, serial)
+
+    if mime == "audio/vnd.radiotime":
+        return _uri("x-sonosapi-rtrecent:", provider_id, "", service_id, flags, serial)
+
+    if mime in _HLS_MIME_TYPES:
+        return _uri(
+            "x-sonosapi-hls-static:", provider_id, "", service_id, flags, serial
+        )
+
+    extension = _MIME_TO_EXT.get(mime)
+    if extension is None:
+        raise MusicServiceException(
+            f"Unsupported MIME type {mime!r} for {browser.service_name} item "
+            f"{item_id!r}"
+        )
+    return _uri(
+        "x-sonos-http:",
+        escape_id(provider_id),
+        f".{extension}",
+        service_id,
+        flags,
+        serial,
+    )
+
+
+def _protocol_info(item_type, mime):
+    """Return the DIDL resource protocolInfo for an item."""
+    mime = (mime or "").lower()
+    if item_type == "program":
+        return "x-sonosapi-radio:*:audio/x-sonosapi-radio:*"
+    if item_type == "audiobook":
+        return "x-rincon-cpcontainer:*:*:*"
+    if item_type == "stream":
+        if mime in _HLS_MIME_TYPES:
+            return "x-sonosapi-hls:*:*:*"
+        return "x-sonosapi-stream:*:*:*"
+    if mime in _HLS_MIME_TYPES:
+        return "x-sonosapi-hls-static:*:*:*"
+    return _MIME_TO_PROTOCOL_INFO.get(mime, "")
+
+
+def build_metadata(browser, item_id, title, item_type, mime="", uri=""):
+    """Return the DIDL metadata for a playable item.
+
+    The ``<desc>`` element carries the account's service descriptor (cdudn);
+    the player uses it to pick the account whose credentials dereference the
+    stream. The stream URI is sent separately by :meth:`SoCo.play_uri`; when
+    a URI is supplied, it is also included as a DIDL resource with the
+    matching protocolInfo.
+    """
+    item_type = normalize_item_type(item_type)
+    klass = _ITEM_CLASSES.get(item_type, _ITEM_CLASSES["track"])
+    prefix, provider_id = _prefix_for(browser, item_id, item_type)
+    if uri.startswith("x-sonos-http:"):
+        provider_id = escape_id(provider_id)
+    full_id = prefix + provider_id
+    desc = browser.account.udn or browser.music_service.desc
+    protocol_info = _protocol_info(item_type, mime)
+    res = ""
+    if uri and protocol_info:
+        res = f'<res protocolInfo="{protocol_info}">' f"{escape(uri)}</res>"
+    return _didl_metadata(full_id, "1004006c" + provider_id, title, klass, desc, res)
+
+
+def _didl_metadata(item_id, parent_id, title, klass, desc, properties=""):
+    return (
+        '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+        'xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" '
+        'xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
+        f"<item id={quoteattr(item_id)} parentID={quoteattr(parent_id)} "
+        'restricted="true">'
+        f"<dc:title>{escape(title)}</dc:title>"
+        f"<upnp:class>{escape(klass)}</upnp:class>"
+        f"{properties}"
+        '<desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:'
+        f'metadata-1-0/">{escape(desc)}</desc>'
+        "</item></DIDL-Lite>"
+    )
+
+
+# Native extended object types for ordinary music-service containers.
+_CONTAINER_TYPES = {
+    "album": (4, "object.container.album.musicAlbum"),
+    "playlist": (6, "object.container.playlistContainer"),
+    "show": (8, "object.container"),
+}
+
+
+def is_contextual_show(item):
+    """Whether a browsable show supports selecting an episode, not Play All."""
+    return (
+        item.item_type == "show"
+        and item.kind == "mediaCollection"
+        and item.can_browse
+        and item.can_play is False
+    )
+
+
+def build_container_playback(browser, item):
+    """Return the URI and DIDL for player-side expansion of a playable collection.
+
+    Album and playlist expansion is distinct from single-item AVTransport
+    playback. A browsable show with a false play policy can also be expanded
+    for contextual episode selection; this does not make the show itself playable.
+    """
+    contextual_show = is_contextual_show(item)
+    if not contextual_show and (
+        item.item_type not in ("album", "playlist") or item.can_play is not True
+    ):
+        raise MusicServiceException(
+            "Only a playable album, playlist or browsable show can be expanded"
+        )
+    if not item.item_id:
+        raise MusicServiceException("Music-service container has no item ID")
+
+    # The extended identifier combines item type and policy flags.
+    # 0x40 denotes a collection, 0x08 canPlay, 0x10 cannotPlay.
+    flags = 0x50 if contextual_show else 0x48
+    if item.can_enumerate is True:
+        flags |= 0x04
+    if item.can_add_to_favorites is True:
+        flags |= {True: 0x2000, False: 0x20, None: 0x2020}[item.is_favorite]
+    if item.can_skip is False:
+        flags |= 0x80
+    if _explicit_bool(item.raw.get("hasOutOfBandMetadata")) is True:
+        flags |= 0x100
+    if item.is_ephemeral is True:
+        flags |= 0x1000
+    if item.can_resume is True:
+        flags |= 0x4000
+    if item.can_seek is False:
+        flags |= 0x8000
+    if item.is_explicit is True:
+        flags |= 0x10000
+
+    type_code, klass = _CONTAINER_TYPES[item.item_type]
+    full_id = f"{0x10000000 | (type_code << 16) | flags:08x}{escape_id(item.item_id)}"
+    uri = _uri(
+        "x-rincon-cpcontainer:",
+        full_id,
+        "",
+        browser.service_id,
+        flags,
+        browser.account.serial_number,
+    )
+    if item.display_type:
+        klass += ".#" + item.display_type
+    properties = "".join(
+        f"<{tag}>{escape(value)}</{tag}>"
+        for tag, value in (
+            ("upnp:album", item.album),
+            ("dc:creator", item.artist),
+            ("upnp:albumArtURI", item.album_art_uri),
+            ("r:albumArtist", item.album_artist),
+            ("r:description", item.summary),
+        )
+        if value
+    )
+    # The native container enqueue contract carries the URI separately, without
+    # a <res> element; the player expands and builds the individual resources.
+    desc = browser.account.udn or browser.music_service.desc
+    metadata = _didl_metadata(full_id, "", item.title, klass, desc, properties)
+    return uri, metadata

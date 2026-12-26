@@ -59,6 +59,10 @@ class MusicServiceException(SoCoException):
     """An error relating to a third party music service."""
 
 
+class MusicServiceDisabledException(MusicServiceException):
+    """A music service points only to the Sonos retired-service endpoint."""
+
+
 class MusicServiceAuthException(MusicServiceException):
     """An error relating to authentication of a third party music service"""
 
