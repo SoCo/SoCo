@@ -46,6 +46,7 @@ def test_soco_service_attributes():
         ("mrConnectionManager", "/MediaRenderer/ConnectionManager/Control"),
         ("avTransport", "/MediaRenderer/AVTransport/Control"),
         ("queue", "/MediaRenderer/Queue/Control"),
+        ("virtualLineIn", "/MediaRenderer/VirtualLineIn/Control"),
         ("groupRenderingControl", "/MediaRenderer/GroupRenderingControl/Control"),
     ],
 )

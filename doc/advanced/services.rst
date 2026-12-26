@@ -19,13 +19,14 @@ the :mod:`soco.services` module.
 * :class:`soco.services.RenderingControl`
 * :class:`soco.services.MR_ConnectionManager`
 * :class:`soco.services.AVTransport`
+* :class:`soco.services.VirtualLineIn`
 * :class:`soco.services.Queue`
 * :class:`soco.services.GroupRenderingControl`
 
 All services take a :class:`soco.SoCo` instance as their first parameter.
 They are also available directly on a SoCo instance, including
 ``groupManagement``, ``qPlay``, ``msConnectionManager``,
-``mrConnectionManager`` and ``queue``. The two ConnectionManager
+``mrConnectionManager``, ``virtualLineIn`` and ``queue``. The two ConnectionManager
 services share an action description but have separate endpoints.
 The presence of a service attribute does not guarantee that the player
 supports every action offered by that service.

@@ -997,6 +997,15 @@ class AVTransport(Service):
         self.DEFAULT_ARGS.update({"InstanceID": 0})
 
 
+class VirtualLineIn(Service):
+    """Sonos virtual line-in service, including track metadata events."""
+
+    def __init__(self, soco):
+        super().__init__(soco)
+        self.control_url = "/MediaRenderer/VirtualLineIn/Control"
+        self.event_subscription_url = "/MediaRenderer/VirtualLineIn/Event"
+
+
 class Queue(Service):
     """Sonos queue service, for functions relating to queue management, saving
     queues etc."""

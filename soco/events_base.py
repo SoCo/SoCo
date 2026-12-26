@@ -19,6 +19,7 @@ from queue import Queue
 
 from . import config
 from .data_structures_entry import from_didl_string
+from .event_data import EventData, parse_event_data
 from .exceptions import DIDLMetadataError, SoCoException, SoCoFault, EventParseException
 from .utils import camel_to_underscore
 from .xml import XML
@@ -62,7 +63,6 @@ def redact_event_content(content):
     return _REDACT_RE_STR.sub("\\1" + REDACTED_VALUE + "\\3", content)
 
 
-@lru_cache()
 def parse_event_xml(xml_event):
     """Parse the body of a UPnP event.
 
@@ -83,6 +83,66 @@ def parse_event_xml(xml_event):
         * a `SoCoFault` (if a variable contains illegal metadata)
     """
 
+    return _parse_event_xml(xml_event)[0]
+
+
+def _instance_variables(instance):
+    """Read one LastChange instance, including channel and metadata values."""
+    result = {}
+    for last_change_var in instance:
+        tag = last_change_var.tag
+        # Remove any namespaces from the tags
+        if tag.startswith("{"):
+            tag = tag.split("}", 1)[1]
+        # Un-camel case it
+        tag = camel_to_underscore(tag)
+        # Now extract the relevant value for the variable.
+        # The UPnP specs suggest that the value of any variable
+        # evented via a LastChange Event will be in the 'val'
+        # attribute, but audio related variables may also have a
+        # 'channel' attribute. In addition, it seems that Sonos
+        # sometimes uses a text value instead: see
+        # http://forums.sonos.com/showthread.php?t=34663
+        value = last_change_var.get("val")
+        if value is None:
+            value = last_change_var.text
+        # If DIDL metadata is returned, convert it to a music
+        # library data structure
+        if value is not None and _DIDL_START_RE.match(value):
+            # Wrap any parsing exception in a SoCoFault, so the
+            # user can handle it
+            try:
+                items = from_didl_string(value)
+                if not items:
+                    raise DIDLMetadataError("DIDL metadata contains no items")
+                value = items[0]
+            except SoCoException as original_exception:
+                log.debug(
+                    "Event contains illegal metadata "
+                    "for '%s'.\n"
+                    "Error message: '%s'\n"
+                    "The result will be a SoCoFault.",
+                    tag,
+                    str(original_exception),
+                )
+                event_parse_exception = EventParseException(
+                    tag, value, original_exception
+                )
+                value = SoCoFault(event_parse_exception)
+        channel = last_change_var.get("channel")
+        if channel is not None:
+            if result.get(tag) is None:
+                result[tag] = {}
+            result[tag][channel] = value
+        else:
+            result[tag] = value
+    return result
+
+
+@lru_cache()
+def _parse_event_xml(xml_event):
+    """Keep queue identities alongside the legacy first-instance view."""
+    queues = {}
     result = {}
     tree = XML.fromstring(xml_event)
     # property values are just under the propertyset, which
@@ -95,79 +155,38 @@ def parse_event_xml(xml_event):
             # http://upnp.org/specs/av/UPnP-av-RenderingControl-v1-Service.pdf
             # and http://upnp.org/specs/av/UPnP-av-AVTransport-v1-Service.pdf
             if variable.tag == "LastChange":
-                last_change_tree = XML.fromstring(variable.text.encode("utf-8"))
-                # We assume there is only one InstanceID tag. This is true for
-                # Sonos, as far as we know.
-                # InstanceID can be in one of three namespaces, depending on
-                # whether we are looking at an avTransport event, a
-                # renderingControl event, or a Queue event
-                # (there, it is named QueueID)
-                instance = last_change_tree.find(
-                    "{urn:schemas-upnp-org:metadata-1-0/AVT/}InstanceID"
-                )
-                if instance is None:
-                    instance = last_change_tree.find(
-                        "{urn:schemas-upnp-org:metadata-1-0/RCS/}InstanceID"
-                    )
-                if instance is None:
-                    instance = last_change_tree.find(
-                        "{urn:schemas-sonos-com:metadata-1-0/Queue/}QueueID"
-                    )
-                # Look at each variable within the LastChange event
-                for last_change_var in instance:
-                    tag = last_change_var.tag
-                    # Remove any namespaces from the tags
-                    if tag.startswith("{"):
-                        tag = tag.split("}", 1)[1]
-                    # Un-camel case it
-                    tag = camel_to_underscore(tag)
-                    # Now extract the relevant value for the variable.
-                    # The UPnP specs suggest that the value of any variable
-                    # evented via a LastChange Event will be in the 'val'
-                    # attribute, but audio related variables may also have a
-                    # 'channel' attribute. In addition, it seems that Sonos
-                    # sometimes uses a text value instead: see
-                    # http://forums.sonos.com/showthread.php?t=34663
-                    value = last_change_var.get("val")
-                    if value is None:
-                        value = last_change_var.text
-                    # If DIDL metadata is returned, convert it to a music
-                    # library data structure
-                    if value is not None and _DIDL_START_RE.match(value):
-                        # Wrap any parsing exception in a SoCoFault, so the
-                        # user can handle it
-                        try:
-                            items = from_didl_string(value)
-                            if not items:
-                                raise DIDLMetadataError(
-                                    "DIDL metadata contains no items"
-                                )
-                            value = items[0]
-                        except SoCoException as original_exception:
-                            log.debug(
-                                "Event contains illegal metadata "
-                                "for '%s'.\n"
-                                "Error message: '%s'\n"
-                                "The result will be a SoCoFault.",
-                                tag,
-                                str(original_exception),
-                            )
-                            event_parse_exception = EventParseException(
-                                tag, value, original_exception
-                            )
-                            value = SoCoFault(event_parse_exception)
-                    channel = last_change_var.get("channel")
-                    if channel is not None:
-                        if result.get(tag) is None:
-                            result[tag] = {}
-                        result[tag][channel] = value
-                    else:
-                        result[tag] = value
+                if not variable.text:
+                    continue
+                change = XML.fromstring(variable.text.encode("utf-8"))
+                for tag in (
+                    "{urn:schemas-upnp-org:metadata-1-0/AVT/}InstanceID",
+                    "{urn:schemas-upnp-org:metadata-1-0/RCS/}InstanceID",
+                ):
+                    instance = change.find(tag)
+                    if instance is not None:
+                        result.update(_instance_variables(instance))
+                        break
+                else:
+                    for index, queue in enumerate(
+                        change.findall(
+                            "{urn:schemas-sonos-com:metadata-1-0/Queue/}QueueID"
+                        )
+                    ):
+                        fields = _instance_variables(queue)
+                        if index == 0:
+                            result.update(fields)
+                        if "val" in queue.attrib:
+                            queues[queue.attrib["val"]] = fields
             elif variable.tag in REDACTED_VARIABLES:
                 result[camel_to_underscore(variable.tag)] = REDACTED_VALUE
             else:
                 result[camel_to_underscore(variable.tag)] = variable.text
-    return result
+    return result, queues
+
+
+# Home Assistant's diagnostics use the cache methods of parse_event_xml
+parse_event_xml.cache_info = _parse_event_xml.cache_info
+parse_event_xml.cache_clear = _parse_event_xml.cache_clear
 
 
 class Event:
@@ -209,6 +228,22 @@ class Event:
         self.__dict__["timestamp"] = timestamp
         self.__dict__["service"] = service
         self.__dict__["variables"] = variables if variables is not None else {}
+
+    @classmethod
+    def from_notify(cls, sid, seq, service, timestamp, content):
+        """Build an event from the full UPnP NOTIFY body."""
+        variables, queues = _parse_event_xml(content)
+        event = cls(sid, seq, service, timestamp, variables)
+        event.__dict__["_queues"] = queues
+        return event
+
+    @property
+    def parsed(self) -> EventData:
+        """A fresh typed view of this notification, with None for missing fields."""
+        service_type = getattr(self.service, "service_type", self.service)
+        return parse_event_data(
+            service_type, self.variables, self.__dict__.get("_queues")
+        )
 
     def __getattr__(self, name):
         # "variables" is unset while an instance is being copied
@@ -276,9 +311,7 @@ class EventNotifyHandlerBase:
             service = subscription.service
             self.log_event(seq, service.service_id, timestamp)
             log.debug("Event content: %s", redact_event_content(content))
-            variables = parse_event_xml(content)
-            # Build the Event object
-            event = Event(sid, seq, service, timestamp, variables)
+            event = Event.from_notify(sid, seq, service, timestamp, content)
             # pass the event details on to the service so it can update
             # its cache.
             # pylint: disable=protected-access
