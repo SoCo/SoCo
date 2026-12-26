@@ -196,7 +196,8 @@ def test_parse_response(response, correct):
 
     # Check the search result metadata
     response_data = response[correct["type"]]
-    assert results.number_returned == response_data["count"]
+    assert results.number_returned == int(response_data["count"])
+    assert results.total_matches == int(response_data["total"])
     assert results.search_type == "albums"
 
     # Check the result

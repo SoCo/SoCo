@@ -120,9 +120,10 @@ def parse_response(service, response, search_type):
         )
 
     # Form the search metadata
+    total = response.get("total")
     search_metadata = {
-        "number_returned": response["count"],
-        "total_matches": None,
+        "number_returned": int(response["count"]),
+        "total_matches": None if total is None else int(total),
         "search_type": search_type,
         "update_id": None,
     }
