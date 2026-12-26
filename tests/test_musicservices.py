@@ -287,6 +287,21 @@ def test_search():
     assert "support the 'badcategory' search category" in str(excinfo.value)
 
 
+def test_search_categories_fetched_again_after_failure():
+    service = MusicService("Spotify")
+    service.presentation_map_uri = "http://example.invalid/pmap.xml"
+    presentation_map = mock.Mock(
+        content=b'<Presentation><SearchCategories><Category id="artists" '
+        b'mappedId="artist"/></SearchCategories></Presentation>'
+    )
+    with mock.patch(
+        "requests.get", side_effect=[OSError("timed out"), presentation_map]
+    ):
+        with pytest.raises(OSError):
+            _ = service.available_search_categories
+        assert service.available_search_categories == ["artists"]
+
+
 def test_sonos_uri_from_id():
     spotify = MusicService("Spotify")
     track = "spotify:track:2qs5ZcLByNTctJKbhAZ9JE"
