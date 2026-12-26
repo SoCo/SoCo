@@ -11,6 +11,7 @@ from soco import discover
 from soco import config
 from soco.discovery import (
     by_name,
+    contactable,
     _find_ipv4_addresses,
     _find_ipv4_networks,
     _check_ip_and_port,
@@ -192,6 +193,23 @@ def test_scan_network(monkeypatch):
         )
         assert "192.168.0.1" in scan_network(networks_to_scan=[])
         assert scan_network(networks_to_scan=["not_a_network", ""]) is None
+
+
+def test_contactable():
+    class UnreachableSoCo:
+        ip_address = "192.168.0.2"
+
+        @property
+        def is_visible(self):
+            raise OSError
+
+    reachable = Mock(ip_address="192.168.0.1")
+    unreachable = UnreachableSoCo()
+    speakers = {reachable, unreachable}
+
+    assert contactable(speakers) == {reachable}
+    # The caller's set is left alone
+    assert speakers == {reachable, unreachable}
 
 
 # Helper functions for scan_network() tests
