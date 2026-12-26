@@ -1288,6 +1288,20 @@ class TestAVTransport:
             timeout=300,
         )
 
+    def test_resume_spotify_connect(self, moco_zgs):
+        moco_zgs.avTransport.reset_mock()
+        moco_zgs.resume_spotify_connect()
+        assert moco_zgs.avTransport.method_calls == [
+            mock.call.SetAVTransportURI(
+                [
+                    ("InstanceID", 0),
+                    ("CurrentURI", "x-sonos-vli:RINCON_000XXX1400:2,spotify:soco"),
+                    ("CurrentURIMetaData", ""),
+                ]
+            ),
+            mock.call.Play([("InstanceID", 0), ("Speed", 1)]),
+        ]
+
     def test_switch_to_line_in(self, moco_zgs):
         moco_zgs.avTransport.reset_mock()
         moco_zgs.switch_to_line_in()

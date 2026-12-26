@@ -201,6 +201,21 @@ class MusicServiceBrowseResult(SearchResult):
         self.next_variant_indices = {}
         self.raw = raw
 
+    @property
+    def is_preview_only(self):
+        """Whether this playlist returned only its own word cloud.
+
+        Spotify Free can mark the collection playable while returning this
+        preview even for recursive enumeration. It supplies no queue items.
+        """
+        return (
+            self.index == 0
+            and self.total_matches == len(self) == 1
+            and self[0].item_id == self.requested_id
+            and self[0].item_type == "playlist"
+            and self[0].display_type == "WORDCLOUD"
+        )
+
 
 def _milliseconds(value):
     """Keep zero distinct from absent or malformed timestamps."""

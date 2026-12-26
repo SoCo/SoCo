@@ -819,7 +819,12 @@ class MusicService:
         return "" if "{ratio}" in resolved else resolved
 
     def get_media_metadata(self, item):
-        """Return provider metadata for one item without changing playback."""
+        """Return standalone metadata without changing playback.
+
+        A service may allow a track within a playlist but deny standalone
+        playback here. To start within that playlist, pass the playlist to
+        :meth:`soco.core.SoCo.play_now` with its zero-based ``start_index``.
+        """
         object_id = getattr(item, "item_id", item)
         record = _element_value(self._result("getMediaMetadata", id=object_id))
         if not isinstance(record, dict):

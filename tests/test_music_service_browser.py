@@ -910,6 +910,64 @@ def test_anonymous_search_omits_household_id(monkeypatch):
     assert not envelope.findall(".//{*}householdId")
 
 
+@pytest.mark.parametrize(
+    "item_id, display, total, preview",
+    [
+        ("list", "WORDCLOUD", 1, True),
+        ("other", "WORDCLOUD", 1, False),
+        ("list", "playlistItem", 1, False),
+        ("list", "WORDCLOUD", 2, False),
+    ],
+)
+def test_recursive_playlist_preview(monkeypatch, item_id, display, total, preview):
+    response = f"""
+    <Envelope><Body><getMetadataResponse><getMetadataResult>
+      <index>0</index><count>1</count><total>{total}</total>
+      <mediaCollection>
+        <id>{item_id}</id><itemType>playlist</itemType>
+        <displayType>{display}</displayType><title>Featured</title>
+        <canPlay>true</canPlay>
+      </mediaCollection>
+    </getMetadataResult></getMetadataResponse></Body></Envelope>"""
+    session = FakeSession(post_responses=[FakeResponse(content=response.encode())])
+    monkeypatch.setattr(browser, "ServiceDescriptor", lambda *_a, **_kw: FakeService())
+    client = MusicService(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    result = client.get_metadata("list", recursive=True)
+
+    assert result.is_preview_only is preview
+    assert result[0].can_play is True
+
+
+def test_playlist_and_standalone_track_permissions_are_independent(monkeypatch):
+    listing = b"""<Envelope><Body><getMetadataResponse><getMetadataResult>
+      <index>0</index><count>1</count><total>1</total>
+      <mediaMetadata>
+        <id>track:1</id><itemType>track</itemType><title>Result</title>
+        <trackMetadata><canPlay>true</canPlay></trackMetadata>
+      </mediaMetadata>
+    </getMetadataResult></getMetadataResponse></Body></Envelope>"""
+    standalone = MEDIA_METADATA.replace(
+        b"<trackMetadata>", b"<trackMetadata><canPlay>false</canPlay>"
+    )
+    session = FakeSession(
+        post_responses=[FakeResponse(content=listing), FakeResponse(content=standalone)]
+    )
+    monkeypatch.setattr(browser, "ServiceDescriptor", lambda *_a, **_kw: FakeService())
+    client = MusicService(
+        "Example", account=make_account(), device=FakeDevice(), session=session
+    )
+
+    track = client.get_metadata("playlist")[0]
+    single = client.get_media_metadata(track)
+
+    assert track.item_id == single.item_id
+    assert track.can_play is True
+    assert single.can_play is False
+
+
 def test_get_media_metadata_is_read_only(monkeypatch):
     session = FakeSession(post_responses=[FakeResponse(content=MEDIA_METADATA)])
     service = FakeService()
