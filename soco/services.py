@@ -611,7 +611,13 @@ class Service:
             raise UnknownSoCoException(xml_error) from e
 
     def subscribe(
-        self, requested_timeout=None, auto_renew=False, event_queue=None, strict=True
+        self,
+        requested_timeout=None,
+        auto_renew=False,
+        event_queue=None,
+        strict=True,
+        *,
+        callback=None,
     ):
         """Subscribe to the service's events.
 
@@ -631,6 +637,11 @@ class Service:
                 execution, the Exception will be raised or, if False, the
                 Exception will be logged and the Subscription instance will be
                 returned. Default `True`.
+            callback (function, optional): A function called with each event
+                instead of putting it on the event queue. It is registered
+                before subscribing and may be called before this method returns
+                (or its result is ready). With the threaded events module,
+                it must be thread-safe.
 
         Returns:
             :class:`~soco.events.Subscription`: an instance of
@@ -644,6 +655,8 @@ class Service:
         method on the returned object.
         """
         subscription = config.EVENTS_MODULE.Subscription(self, event_queue)
+        if callback is not None:
+            subscription.callback = callback
         return subscription.subscribe(
             requested_timeout=requested_timeout, auto_renew=auto_renew, strict=strict
         )
