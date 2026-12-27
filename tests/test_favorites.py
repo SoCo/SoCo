@@ -34,6 +34,54 @@ def mock_create_favorite(moco, object_id):
 
 
 class TestFavorites:
+    @pytest.mark.parametrize(
+        "scheme", ["x-sonos-http", "x-sonosapi-stream", "x-rincon-cpcontainer", "soco"]
+    )
+    def test_music_service_source(self, scheme):
+        favorite = DidlFavorite("Song", "FV:2", "FV:2/1")
+        track = DidlMusicTrack("Song", "", "10032020track%3A1+2%252F")
+        track.set_uri(f"{scheme}:song?sid=12&flags=32&sn=0")
+        favorite.reference = track
+
+        source = favorite.music_service_source
+        assert source.service_id == 12
+        assert source.serial_number == 0
+        assert source.item_id == "track:1+2%2F"
+
+    def test_music_service_shortcut_without_serial(self):
+        favorite = DidlFavorite("Artist", "FV:2", "FV:2/2", type="shortcut")
+        favorite.reference = DidlMusicArtist(
+            "Artist", "", "10052064artist:123", desc="SA_RINCON52231_listener"
+        )
+        source = favorite.music_service_source
+        assert source.service_id == 204
+        assert source.item_id == "artist:123"
+        assert source.serial_number is None
+        assert source.descriptor == "SA_RINCON52231_listener"
+
+    def test_album_with_only_a_service_descriptor(self):
+        favorite = DidlFavorite("Album", "FV:2", "FV:2/4")
+        album = DidlMusicAlbum(
+            "Album", "", "0004206calbum%3A42", desc="SA_RINCON52231_X_#Svc52231-0-Token"
+        )
+        album.set_uri("x-rincon-cpcontainer:0004206calbum%3A42")
+        favorite.reference = album
+
+        source = favorite.music_service_source
+        assert source.service_id == 204
+        assert source.item_id == "album:42"
+        assert source.serial_number is None
+
+    def test_favorite_without_music_service_source(self):
+        favorite = DidlFavorite("Station", "FV:2", "FV:2/3")
+        assert favorite.music_service_source is None
+        station = DidlAudioBroadcast(
+            "Station", "R:0/0", "R:0/0/1", desc="SA_RINCON65031_"
+        )
+        station.set_uri("x-rincon-mp3radio://example.com/radio")
+        favorite.reference = station
+        assert favorite.music_service_source is None
+
     def test_add(self, moco):
         mock_create_favorite(moco, "FV:2/130")
         track = DidlMusicTrack("Song", "A:TRACKS", "t1")
