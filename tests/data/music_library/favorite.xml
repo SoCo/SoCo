@@ -1,0 +1,12 @@
+<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">
+  <item id="FV:2/95" parentID="FV:2" restricted="false">
+    <dc:title>The Civil Wars</dc:title>
+    <upnp:class>object.itemobject.item.sonos-favorite</upnp:class>
+    <r:ordinal>63</r:ordinal>
+    <res></res>
+    <upnp:albumArtURI>http://is5.mzstatic.com/image/thumb/Music4/v4/d8/b0/7e/d8b07ec8-e599-1f0d-cbf3-9b3a35f968b1/source/400x400bb.jpeg</upnp:albumArtURI>
+    <r:type>shortcut</r:type>
+    <r:description>Artist</r:description>
+    <r:resMD>&lt;DIDL-Lite xmlns:dc=&quot;http://purl.org/dc/elements/1.1/&quot; xmlns:upnp=&quot;urn:schemas-upnp-org:metadata-1-0/upnp/&quot; xmlns:r=&quot;urn:schemas-rinconnetworks-com:metadata-1-0/&quot; xmlns=&quot;urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/&quot;&gt;&lt;item id=&quot;10052064artist%3a338978323&quot; parentID=&quot;&quot; restricted=&quot;true&quot;&gt;&lt;dc:title&gt;The Civil Wars&lt;/dc:title&gt;&lt;upnp:class&gt;object.container.person.musicArtist&lt;/upnp:class&gt;&lt;desc id=&quot;cdudn&quot; nameSpace=&quot;urn:schemas-rinconnetworks-com:metadata-1-0/&quot;&gt;SA_RINCON52231_X_#account&lt;/desc&gt;&lt;/item&gt;&lt;/DIDL-Lite&gt;</r:resMD>
+  </item>
+</DIDL-Lite>

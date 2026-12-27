@@ -1,0 +1,17 @@
+<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">
+  <container id="S://192.0.2.1/SoCo%20Music/Test%20%2520%20%26%20More" parentID="S://192.0.2.1/SoCo%20Music" restricted="true">
+    <dc:title>Test %20 &amp; More</dc:title>
+    <upnp:class>object.container</upnp:class>
+    <res protocolInfo="x-rincon-playlist:*:*:*">x-rincon-playlist:RINCON_00000000000001400#S://192.0.2.1/SoCo%20Music/Test%20%2520%20%26%20More</res>
+  </container>
+  <item id="S://192.0.2.1/SoCo%20Music/check.mp3" parentID="S://192.0.2.1/SoCo%20Music" restricted="true">
+    <res protocolInfo="x-file-cifs:*:audio/mpeg:*">x-file-cifs://192.0.2.1/SoCo%20Music/check.mp3</res>
+    <upnp:albumArtURI>/getaa?u=x-file-cifs%3a%2f%2f192.0.2.1%2fSoCo%2520Music%2fcheck.mp3&amp;v=15467</upnp:albumArtURI>
+    <dc:title>Library Check</dc:title>
+    <upnp:class>object.item.audioItem.musicTrack</upnp:class>
+    <dc:creator>SoCo Test</dc:creator>
+    <upnp:album>Pi Test Album</upnp:album>
+    <r:episodeNumber>0</r:episodeNumber>
+    <upnp:originalTrackNumber>1</upnp:originalTrackNumber>
+  </item>
+</DIDL-Lite>

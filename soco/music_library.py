@@ -47,6 +47,41 @@ _FAVORITE_CATEGORIES = (
 )
 
 
+def _browse(content_directory, item_id, browse_flag, start, max_items):
+    """Send a ContentDirectory Browse request and return the raw response."""
+    return content_directory.Browse(
+        [
+            ("ObjectID", item_id),
+            ("BrowseFlag", browse_flag),
+            ("Filter", "*"),
+            ("StartingIndex", start),
+            ("RequestedCount", max_items),
+            ("SortCriteria", ""),
+        ]
+    )
+
+
+def _album_search(item_id):
+    """Build a title search in the album's original library category.
+
+    BrowseMetadata can drop the compilation class or use a disambiguating
+    artist as the album title. Keep the original escaping and empty segments.
+    """
+    category, *parts = item_id.split("/")
+    if not parts or not parts[-1]:
+        return None
+    if category == "A:ALBUM":
+        return "A:ALBUM:" + parts[0]
+
+    # Genre adds an artist level, which is empty when browsing All.
+    if (category == "A:GENRE" and len(parts) == 3) or (
+        category in ("A:ARTIST", "A:ALBUMARTIST", "A:COMPOSER") and len(parts) == 2
+    ):
+        parent, title = item_id.rsplit("/", 1)
+        return parent + ":" + title
+    return None
+
+
 class MusicLibrary:
     """The Music Library."""
 
@@ -431,6 +466,71 @@ class MusicLibrary:
         # pylint: disable=star-args
         return SearchResult(item_list, **metadata)
 
+    def get_item_by_id(self, item_id, full_album_art_uri=False):
+        """Return a ContentDirectory item or container by its exact ID.
+
+        Pass the exact ``item_id`` returned by a library browse, including any
+        escaping. For example, ``get_item_by_id("SQ:3")`` returns the saved
+        playlist itself, while :meth:`browse` returns its contents.
+
+        Looking up a file or folder on a music share may require browsing
+        several pages of its parent folder. If the speaker lists multiple
+        albums with the same ID, the first match is returned.
+
+        Args:
+            item_id (str): The Sonos object ID.
+            full_album_art_uri (bool): Whether to make artwork URLs absolute.
+
+        Returns:
+            DidlObject: The item or container, or ``None`` if no object was found.
+
+        Raises:
+            SoCoUPnPException: For UPnP errors other than "No such object".
+        """
+        search = _album_search(item_id)
+        try:
+            if item_id.startswith("S://"):
+                item = self._get_share_item(item_id)
+            elif search:
+                item = self._find_child(search, item_id)
+            else:
+                response = _browse(
+                    self.contentDirectory, item_id, "BrowseMetadata", 0, 1
+                )
+                items = from_didl_string(response["Result"])
+                item = items[0] if items else None
+        except SoCoUPnPException as exc:
+            if exc.error_code == "701":
+                return None
+            raise
+
+        if item is not None and full_album_art_uri:
+            self._update_album_art_to_full_uri(item)
+        return item
+
+    def _get_share_item(self, item_id):
+        """Browse the parent because BrowseMetadata can return empty DIDL on SMB."""
+        # A configured share can itself be a nested folder.
+        shares = self.get_music_library_information("share", complete_result=True)
+        for share in shares:
+            if share.item_id == item_id:
+                return share
+        if any(item_id.startswith(share.item_id + "/") for share in shares):
+            return self._find_child(item_id.rsplit("/", 1)[0], item_id)
+        return None
+
+    def _find_child(self, parent_id, item_id):
+        """Search the listing until the exact ID is found or the last page is reached."""
+        start = 0
+        while True:
+            response, metadata = self._music_lib_search(parent_id, start, 100)
+            for item in from_didl_string(response["Result"]):
+                if item.item_id == item_id:
+                    return item
+            start += metadata["number_returned"]
+            if not metadata["number_returned"] or start >= metadata["total_matches"]:
+                return None
+
     def browse(
         self,
         ml_item=None,
@@ -575,15 +675,8 @@ class MusicLibrary:
                 and metadata is a dict with the 'number_returned',
                 'total_matches' and 'update_id' integers
         """
-        response = self.contentDirectory.Browse(
-            [
-                ("ObjectID", search),
-                ("BrowseFlag", "BrowseDirectChildren"),
-                ("Filter", "*"),
-                ("StartingIndex", start),
-                ("RequestedCount", max_items),
-                ("SortCriteria", ""),
-            ]
+        response = _browse(
+            self.contentDirectory, search, "BrowseDirectChildren", start, max_items
         )
 
         # Get result information
