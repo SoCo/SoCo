@@ -11,7 +11,7 @@ from soco.data_structures import (
     DidlResource,
     SearchResult,
 )
-from soco.exceptions import SoCoUPnPException
+from soco.exceptions import SoCoException, SoCoUPnPException
 from soco.music_library import MusicLibrary
 
 
@@ -64,6 +64,13 @@ class TestMusicLibrary:
         with pytest.raises(ValueError):
             moco.music_library.get_sonos_favorites(**kwargs)
         moco.contentDirectory.Browse.assert_not_called()
+
+    def test_complete_result_stops_on_premature_empty_page(self, moco, browse):
+        browse.return_value["TotalMatches"] = "1"
+        browse.side_effect = [browse.return_value, AssertionError("Repeated page")]
+
+        with pytest.raises(SoCoException, match="empty page"):
+            moco.music_library.get_tracks(complete_result=True)
 
     def test_favorite_browse_without_category(self, moco, browse):
         moco.favorites.get()

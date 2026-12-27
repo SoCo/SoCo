@@ -13,7 +13,7 @@ import xmltodict
 from . import discovery
 from .data_structures import SearchResult, DidlResource, DidlObject, DidlMusicAlbum
 from .data_structures_entry import from_didl_string
-from .exceptions import SoCoUPnPException
+from .exceptions import SoCoException, SoCoUPnPException
 from .utils import url_escape_path, really_unicode, camel_to_underscore
 
 _LOG = logging.getLogger(__name__)
@@ -376,7 +376,8 @@ class MusicLibrary:
               are not the Sonos playlists.
 
         Raises:
-            `SoCoException` upon errors.
+            `SoCoException` if a complete search returns an empty page
+            while the speaker still reports more matches.
         """
         search = self.SEARCH_TRANSLATION[search_type]
 
@@ -394,8 +395,7 @@ class MusicLibrary:
                 search += ":" + url_escape_path(really_unicode(search_term))
 
         item_list = []
-        metadata = {"total_matches": 100000}
-        while len(item_list) < metadata["total_matches"]:
+        while True:
             # Change start and max for complete searches
             if complete_result:
                 start, max_items = len(item_list), 100000
@@ -419,10 +419,10 @@ class MusicLibrary:
                 # Append the item to the list
                 item_list.append(item)
 
-            # If we are not after the complete results, then stop after 1
-            # iteration
-            if not complete_result:
+            if not complete_result or len(item_list) >= metadata["total_matches"]:
                 break
+            if not items:
+                raise SoCoException("Unexpected empty page in music library search")
 
         metadata["search_type"] = search_type
         if complete_result:
