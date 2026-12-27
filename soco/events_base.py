@@ -177,8 +177,6 @@ def _parse_event_xml(xml_event):
                             result.update(fields)
                         if "val" in queue.attrib:
                             queues[queue.attrib["val"]] = fields
-            elif variable.tag in REDACTED_VARIABLES:
-                result[camel_to_underscore(variable.tag)] = REDACTED_VALUE
             else:
                 result[camel_to_underscore(variable.tag)] = variable.text
     return result, queues

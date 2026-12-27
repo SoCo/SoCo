@@ -11,7 +11,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import IntEnum
 
-from ..exceptions import MusicServiceAuthException
+from ..exceptions import MusicServiceAuthException, MusicServiceException
+from ..xml import XML
 
 
 class AccountTier(IntEnum):
@@ -69,6 +70,9 @@ class ConfiguredMusicServiceAccount:
     schema_revision: int = 7
     device_cert: str = field(default="", repr=False)
     ms_sig: str = field(default="", repr=False)
+    service_name: str = ""
+    flags: str = ""
+    metadata: str = field(default="", repr=False)
 
     def __post_init__(self):
         if not re.fullmatch("[0-9]+", str(self.serial_number)):
@@ -93,6 +97,48 @@ class ConfiguredMusicServiceAccount:
         raise MusicServiceAuthException(
             f"Account UDN does not contain a numeric AccountUID: {self.udn}"
         )
+
+
+def parse_configured_accounts(payload, service_names=None):
+    """Convert decrypted household account XML into typed account records."""
+    try:
+        root = XML.fromstring(payload)
+    except XML.ParseError as error:
+        raise MusicServiceException(
+            "Invalid decrypted music-service accounts"
+        ) from error
+
+    service_names = service_names or {}
+    accounts = []
+    for element in root:
+        attrs = element.attrib
+        match = re.match(r"^SA_RINCON(\d+)", attrs.get("UDN", ""))
+        if match is None:
+            continue
+        encoded_type = int(match.group(1))
+        service_id, schema_revision = divmod(encoded_type, 256)
+        service_name = (
+            "Last.fm" if encoded_type in (11, 12) else service_names.get(service_id, "")
+        )
+        for slot in range(int(attrs.get("NumAccounts", "1"))):
+            accounts.append(
+                ConfiguredMusicServiceAccount(
+                    service_id=service_id,
+                    serial_number=attrs.get(f"SerialNum{slot}", "0") or 0,
+                    udn=attrs["UDN"],
+                    username=attrs.get(f"Username{slot}", ""),
+                    password=attrs.get(f"Password{slot}", ""),
+                    token=attrs.get(f"Token{slot}", ""),
+                    key=attrs.get(f"Key{slot}", ""),
+                    nickname=attrs.get(f"Nickname{slot}", ""),
+                    tier=attrs.get(f"Tier{slot}", ""),
+                    schema_revision=schema_revision,
+                    service_name=service_name,
+                    flags=attrs.get(f"Flags{slot}", ""),
+                    metadata=attrs.get(f"Md{slot}", ""),
+                )
+            )
+    return accounts
 
 
 def _account_content_device_id(household_id, account):

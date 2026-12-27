@@ -244,7 +244,7 @@ class SpotifyConnect(SoCoPlugin):
         }
         path = f"/api/v1/groups/{quote(group.uid, safe=':')}/playback/loadContainer"
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        # TODO: Add global certificate verification for speakers.
+        # TODO: Verify speaker certificates globally.  # pylint: disable=fixme
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
         with urllib3.HTTPSConnectionPool(

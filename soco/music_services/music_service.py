@@ -68,8 +68,12 @@ def _load_accounts(provider, device=None, timeout=8):
     """Load account records from a credential provider hook."""
     if provider is None:
         return []
-    load = getattr(provider, "get_accounts", provider)
-    return list(load(device=device, timeout=timeout))
+    load = getattr(provider, "get_accounts", None)
+    if load is not None:
+        return list(load(device=device, timeout=timeout))
+    if callable(provider):
+        return list(provider(device=device, timeout=timeout))
+    return list(provider)
 
 
 class MusicService:
@@ -151,10 +155,11 @@ class MusicService:
         Args:
             device (SoCo, optional): Device passed to the provider.
             timeout (float): Timeout passed to the provider.
-            credential_provider (callable or object): Provider accepting
-                ``device`` and ``timeout`` keyword arguments and returning
-                :class:`ConfiguredMusicServiceAccount` records, or an object
-                with a ``get_accounts`` method.
+            credential_provider (callable, object or iterable): Provider
+                accepting ``device`` and ``timeout`` keyword arguments and
+                returning :class:`ConfiguredMusicServiceAccount` records,
+                an object with a ``get_accounts`` method, or a list of
+                accounts returned by ``speaker.get_configured_music_services``.
 
         Returns:
             list: :class:`ConfiguredMusicServiceAccount` instances.
@@ -182,8 +187,7 @@ class MusicService:
                 "configured; pass an account explicitly"
             )
         if self.descriptor.auth_type == "Anonymous":
-            # The built-in TuneIn account has serial zero and a service
-            # descriptor even though it is absent from /status/accounts.
+            # Built-in TuneIn uses serial zero and a service descriptor.
             udn = (
                 self.descriptor.desc
                 if self.descriptor.service_type == TUNEIN_SERVICE_TYPE

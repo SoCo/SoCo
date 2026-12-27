@@ -8,6 +8,8 @@ import ipaddress
 import logging
 import re
 import socket
+from queue import Empty
+from time import monotonic
 from functools import wraps
 from itertools import islice
 import urllib.parse
@@ -41,10 +43,13 @@ from .exceptions import (
     NotSupportedException,
     SoCoNotVisibleException,
     SoCoException,
+    MusicServiceException,
 )
 from . import update
 from .favorites import Favorites
 from .music_library import MusicLibrary
+from .music_services import ServiceDescriptor
+from .music_services import credentials
 from .services import (
     DeviceProperties,
     ContentDirectory,
@@ -383,6 +388,14 @@ class SoCo(_SocoSingletonBase):
         remove_from_sonos_playlist
         get_sonos_playlist_by_attr
 
+    ..  rubric:: Music Services
+    ..  autosummary::
+
+        get_available_music_services
+        get_configured_music_services
+        decode_configured_music_services
+        update_available_music_services
+
     ..  rubric:: Miscellaneous
     ..  autosummary::
 
@@ -496,6 +509,64 @@ class SoCo(_SocoSingletonBase):
         self._customer_id = None
 
         _LOG.debug("Created SoCo instance for ip: %s", ip_address)
+
+    def get_available_music_services(self):
+        """Return speaker-advertised music services keyed by local ID.
+
+        The local catalog contains service IDs and endpoints. It does not
+        identify which accounts the household has linked.
+        """
+        return {
+            int(record["Id"]): record
+            for record in ServiceDescriptor.services(self).values()
+        }
+
+    def get_configured_music_services(self, decrypt, timeout=8):
+        """Return typed accounts from the current ZoneGroupTopology event.
+
+        Subscribe to ``zoneGroupTopology`` to receive later encrypted values
+        as ordinary ``third_party_media_servers_x`` event variables.
+        """
+        subscription = self.zoneGroupTopology.subscribe(
+            requested_timeout=max(int(timeout) + 10, 15)
+        )
+        try:
+            if not hasattr(subscription, "events"):
+                raise MusicServiceException(
+                    "Account events need synchronous subscriptions"
+                )
+            deadline = monotonic() + timeout
+            while True:
+                try:
+                    event = subscription.events.get(
+                        timeout=max(0, deadline - monotonic())
+                    )
+                except Empty as error:
+                    raise MusicServiceException(
+                        "No music-service account event arrived"
+                    ) from error
+                encrypted = event.variables.get("third_party_media_servers_x")
+                if encrypted is not None:
+                    return self.decode_configured_music_services(encrypted, decrypt)
+        finally:
+            if hasattr(subscription, "unsubscribe"):
+                subscription.unsubscribe()
+
+    def decode_configured_music_services(self, encrypted, decrypt):
+        """Decode one account event value with a caller-supplied decrypt hook."""
+        names = {
+            service_id: record["Name"]
+            for service_id, record in self.get_available_music_services().items()
+        }
+        return credentials.parse_configured_accounts(
+            decrypt(encrypted, self.household_id), names
+        )
+
+    def update_available_music_services(self):
+        """Request the speaker to refresh its available-service catalog."""
+        result = self.musicServices.send_command("UpdateAvailableServices", args=[])
+        self.musicServices.cache.clear()
+        return result
 
     def __str__(self):
         return f"<{self.__class__.__name__} object at ip {self.ip_address}>"

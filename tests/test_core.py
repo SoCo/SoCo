@@ -231,6 +231,22 @@ def moco_zgs(moco):
     yield moco
 
 
+def test_music_service_entry_points(moco, monkeypatch):
+    from soco import music_services
+
+    records = {
+        "3079": {"Name": "Spotify", "Id": "12", "ServiceType": "3079"},
+        "65031": {"Name": "TuneIn", "Id": "254", "ServiceType": "65031"},
+    }
+    catalog = mock.Mock(return_value=records)
+    monkeypatch.setattr(music_services.ServiceDescriptor, "services", catalog)
+    assert moco.get_available_music_services() == {
+        12: records["3079"],
+        254: records["65031"],
+    }
+    catalog.assert_called_once_with(moco)
+
+
 class TestSoco:
     device_description = (
         """<?xml version="1.0" encoding="utf-8" ?>

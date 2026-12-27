@@ -187,7 +187,7 @@ def test_zone_group_topology():
         VanishedDevice("RINCON_MOVE1400", "Move", "sleeping"),
         VanishedDevice("RINCON_OTHER1400", "Other", "future reason"),
     )
-    assert event.variables["third_party_media_servers_x"] == "[redacted]"
+    assert event.variables["third_party_media_servers_x"] == "private"
 
 
 def test_vanished_device_details():

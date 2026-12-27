@@ -25,55 +25,62 @@ Support for these services is an ongoing effort. See the project's `GitHub Issue
 Music Services
 --------------
 
-Use ``MusicService`` to browse or search one account. It reads provider
-home pages and SMAPI records. Results are lists with pagination metadata.
-Select an account explicitly when several are available.
-
-Credentials are supplied by the caller. SoCo does not decrypt or read the
-credentials stored by Sonos; pass an explicit
-``ConfiguredMusicServiceAccount`` or a ``credential_provider`` hook.
+SoCo can list the household's configured music-service accounts when you
+provide one function to decrypt the account value. SoCo handles the local
+Sonos event, the account XML, service-name lookup, and typed accounts. The hook
+receives the encrypted ``ThirdPartyMediaServersX`` value and the speaker's
+household ID. It returns the decrypted XML as bytes. Decryption itself stays
+in your application.
 
 .. code:: python
 
-    from soco.music_services import ConfiguredMusicServiceAccount, MusicService
+    from soco.discovery import any_soco
+    from soco.music_services import MusicService
+    from my_credentials import decrypt_music_service_accounts
 
-    # Replace the example identity and credentials with your own.
-    account = ConfiguredMusicServiceAccount(
-        service_id=12,
-        serial_number=1,
-        udn="SA_RINCON3079_X_#Svc3079-00abcdef-Token",
-        token="...",
-        key="...",
+    speaker = any_soco()
+    accounts = speaker.get_configured_music_services(
+        decrypt_music_service_accounts
     )
-    service = MusicService("Spotify", account=account)
+    for account in accounts:
+        print(account.service_name, account.nickname)
 
-    root = service.get_metadata()       # the root container
-    for item in root:             # MusicServiceBrowseItem objects
+    service = MusicService("Spotify", device=speaker, credential_provider=accounts)
+    root = service.get_metadata()
+    for item in root:
         print(item.title, item.item_id)
 
-    if root and root[0].can_browse:
-        child = service.get_metadata(root[0])
     tracks = service.search("tracks", "miles davis")
     for track in tracks:
         print(track.title, track.artist)
 
-Credential provider hook
-^^^^^^^^^^^^^^^^^^^^^^^^
-
-Instead of passing an account directly, pass a ``credential_provider``
-callable (or an object with a ``get_accounts`` method) accepting ``device`` and
-``timeout`` keyword arguments and returning
-``ConfiguredMusicServiceAccount`` records:
+Each returned object is a typed ``ConfiguredMusicServiceAccount``. The collection
+includes Last.fm and accounts absent from the playable catalog. Multiple
+accounts for one provider appear separately. For later changes, subscribe to
+``speaker.zoneGroupTopology`` as with other Sonos events. Its
+``third_party_media_servers_x`` variable contains the updated encrypted blob.
+SoCo redacts the blob in debug logs.
 
 .. code:: python
 
-    def credential_provider(device=None, timeout=8):
-        return [account]
+    subscription = speaker.zoneGroupTopology.subscribe(auto_renew=True)
+    try:
+        event = subscription.events.get()
+        encrypted = event.variables.get("third_party_media_servers_x")
+        if encrypted is not None:
+            accounts = speaker.decode_configured_music_services(
+                encrypted, decrypt_music_service_accounts
+            )
+    finally:
+        subscription.unsubscribe()
 
-    service = MusicService("Spotify", credential_provider=credential_provider)
+``speaker.get_available_music_services()`` lists the speaker's service catalog
+without a hook. The catalog includes services the household has not added.
+``speaker.update_available_music_services()`` asks the speaker to refresh
+that catalog.
 
-A separate package can implement this hook to supply decrypted credentials
-and account management without putting credential decryption in SoCo itself.
+``MusicService`` also accepts an explicit account or a callable
+``credential_provider`` when your application already has account records.
 
 Playback
 ^^^^^^^^

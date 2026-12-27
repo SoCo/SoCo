@@ -18,6 +18,31 @@ Submodules
    soco.music_services.util
 
 
+Service discovery and account credentials
+-----------------------------------------
+
+``speaker.get_configured_music_services(decrypt)`` captures the encrypted
+local account event and returns typed account records. ``decrypt`` receives
+that value and the household ID and returns plaintext account XML as bytes.
+The list includes non-browse services such as Last.fm. Multiple accounts for
+one provider appear separately. Account flags and opaque metadata are
+retained. Credentials and metadata are hidden from the record's ``repr``.
+Decryption is supplied by the caller and only occurs on an explicit request.
+Pass the records to ``MusicService("Spotify", device=speaker,
+credential_provider=accounts)`` to browse a service. For later updates,
+subscribe to ``speaker.zoneGroupTopology`` and read its
+``third_party_media_servers_x`` event variable. It contains the encrypted
+blob. Normal event logging remains redacted.
+``speaker.decode_configured_music_services(encrypted, decrypt)`` converts that
+event value to typed account records with the same caller-supplied hook.
+
+``speaker.get_available_music_services()`` reads the local catalog without
+credentials. It maps local service IDs to advertised names and endpoints.
+The catalog does not identify added accounts. Use
+``speaker.update_available_music_services()`` to request a catalog refresh
+through the native SOAP action.
+
+
 Account tiers
 -------------
 
