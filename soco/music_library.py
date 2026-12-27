@@ -520,7 +520,7 @@ class MusicLibrary:
         return None
 
     def _find_child(self, parent_id, item_id):
-        """Search the listing until the exact ID is found or the last page is reached."""
+        """Search each page for a child with the exact item ID."""
         start = 0
         while True:
             response, metadata = self._music_lib_search(parent_id, start, 100)
