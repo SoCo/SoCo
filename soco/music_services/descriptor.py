@@ -9,8 +9,7 @@ from ..exceptions import MusicServiceException, MusicServiceAuthException
 from .credentials import AccountTier
 from .token_store import JsonFileTokenStore
 from . import smapi
-from .smapi import _BrowseSoapFault
-from .util import _element_value
+from .smapi import _BrowseSoapFault, _element_value
 from ..xml import XML
 
 
@@ -76,10 +75,7 @@ class ServiceDescriptor:
             )
         except _BrowseSoapFault as fault:
             raise fault.as_music_service_exception() from fault
-        result = _element_value(smapi.result_node(root, action))
-        if not isinstance(result, dict):
-            raise MusicServiceAuthException(f"Invalid {action} result")
-        return result
+        return _element_value(smapi.result_node(root, action))
 
     def __repr__(self):
         return f"<{self.__class__.__name__} '{self.service_name}' at {hex(id(self))}>"
@@ -210,8 +206,6 @@ class ServiceDescriptor:
             result = result.get("authorizeAccount", {}).get("deviceLink", {})
         else:
             raise MusicServiceAuthException(f"Cannot link {self.auth_type} accounts")
-        if not result.get("regUrl") or not result.get("linkCode"):
-            raise MusicServiceAuthException("Incomplete provider link response")
         self.link_code = result["linkCode"]
         self.link_device_id = result.get("linkDeviceId")
         return result["regUrl"]
@@ -229,8 +223,6 @@ class ServiceDescriptor:
             linkCode=self.link_code,
             linkDeviceId=self.link_device_id or self._device_id,
         )
-        if not result.get("authToken") or not result.get("privateKey"):
-            raise MusicServiceAuthException("Incomplete provider token response")
         self.token_store.save_token_pair(
             self.service_id,
             self.device.household_id,

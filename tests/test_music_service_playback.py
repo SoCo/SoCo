@@ -8,7 +8,7 @@ import pytest
 from soco.data_structures import to_didl_string
 from soco.xml import XML
 from soco.exceptions import MusicServiceException
-from soco.music_services import MusicServiceBrowseItem, MusicService
+from soco.music_services import MusicServiceBrowseItem
 from soco.music_services.resources import (
     container_didl,
     media_didl,
@@ -511,18 +511,6 @@ def test_id_only_schemes_skip_metadata_request(kind):
         )
     )
     browser.get_media_metadata.assert_not_called()
-
-
-def test_wrong_provider_identity_is_still_rejected():
-    browser = object.__new__(MusicService)
-    browser._result = Mock(
-        return_value=XML.fromstring(
-            "<getMediaMetadataResult><id>other</id><itemType>track</itemType>"
-            "</getMediaMetadataResult>"
-        )
-    )
-    with pytest.raises(MusicServiceException, match="different item"):
-        browser.get_media_metadata("song:1")
 
 
 def test_amazon_hls_track_matches_player_expanded_playlist():

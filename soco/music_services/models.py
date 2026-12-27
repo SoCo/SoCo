@@ -1,5 +1,6 @@
 """Normalized browse models for configured music-service browsing."""
 
+from collections.abc import Mapping
 from dataclasses import InitVar, dataclass, field
 from typing import Optional, Union
 
@@ -8,11 +9,26 @@ import requests
 from ..data_structures import DidlConvertible, SearchResult
 from ..exceptions import MusicServiceException
 from .resources import resolve_didl
-from .util import (
-    _artwork_uri,
-    _explicit_bool,
-    _explicit_from_tags,
-)
+from .smapi import _artwork_uri, _explicit_bool
+
+
+def _explicit_from_tags(tags):
+    """Return an explicit flag from a provider tags mapping or list."""
+    if isinstance(tags, Mapping):
+        for key in ("explicit", "TAG_EXPLICIT", "isExplicit"):
+            if key in tags:
+                return _explicit_bool(tags[key])
+        return None
+    if isinstance(tags, list):
+        for tag in tags:
+            if isinstance(tag, str) and tag.lower() in ("explicit", "tag_explicit"):
+                return True
+            if isinstance(tag, Mapping):
+                value = _explicit_from_tags(tag)
+                if value is not None:
+                    return value
+        return False
+    return None
 
 
 @dataclass(frozen=True)
@@ -90,6 +106,8 @@ class MusicServiceBrowseItem(DidlConvertible):
     is_user_content: Optional[bool] = None
     can_shuffle: Optional[bool] = None
     dynamic: Optional[Union[str, bool]] = None
+    total: Union[int, str] = ""
+    has_out_of_band_metadata: Optional[bool] = None
     browser: InitVar[object] = None
 
     def __post_init__(self, browser):
@@ -112,7 +130,7 @@ class MusicServiceBrowseItem(DidlConvertible):
             "currentShow": self.current_show,
             "description": self.description,
             "summary": self.summary,
-            "total": self.raw.get("total", ""),
+            "total": self.total,
             "duration": self.duration if self.duration is not None else "",
             "release_date": self.release_date,
             "releaseDate": self.release_date,
@@ -264,6 +282,22 @@ def _milliseconds(value):
     return None
 
 
+def _policy_fields(policy):
+    """Read the shared provider permission flags."""
+    return {
+        "can_play": policy("canPlay"),
+        "can_enumerate": policy("canEnumerate"),
+        "can_resume": policy("canResume"),
+        "can_add_to_favorites": policy("canAddToFavorites"),
+        "is_ephemeral": policy("isEphemeral"),
+        "is_favorite": policy("isFavorite"),
+        "can_seek": policy("canSeek"),
+        "can_skip": policy("canSkip"),
+        "can_scroll": policy("canScroll"),
+        "can_cache": policy("canCache"),
+    }
+
+
 def _resource_fields(value, policy):
     """Read shared provider metadata without inferring permissions."""
     position = value("positionInformation") or {}
@@ -336,20 +370,13 @@ def smapi_item(record, browser=None, *, item_class=MusicServiceBrowseItem):
         description=stream_metadata.get("description", ""),
         album_art_uri=_artwork_uri(record),
         display_type=str(record.get("displayType", "")),
-        can_play=track_policy("canPlay"),
-        can_enumerate=_explicit_bool(record.get("canEnumerate")),
-        can_resume=track_policy("canResume"),
-        can_add_to_favorites=track_policy("canAddToFavorites"),
-        is_ephemeral=_explicit_bool(record.get("isEphemeral")),
         duration=value("duration"),
+        **_policy_fields(track_policy),
         **_resource_fields(value, track_policy),
-        is_favorite=track_policy("isFavorite"),
         is_explicit=explicit,
-        can_seek=track_policy("canSeek"),
-        can_skip=track_policy("canSkip"),
-        can_scroll=_explicit_bool(record.get("canScroll")),
-        can_cache=_explicit_bool(record.get("canCache")),
         release_date=value("releaseDate", ""),
         mime_type=value("mimeType", ""),
+        total=record.get("total", ""),
+        has_out_of_band_metadata=_explicit_bool(record.get("hasOutOfBandMetadata")),
         raw=record,
     )

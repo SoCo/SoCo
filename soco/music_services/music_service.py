@@ -7,7 +7,6 @@ Pass items to the group coordinator for playback or queue operations.
 import json
 import logging
 import re
-from collections.abc import Mapping
 
 import requests
 
@@ -28,8 +27,9 @@ from .catalog import (
 from .content import (
     _content_endpoint,
     _content_headers,
-    _content_section,
     _service_manifest,
+    manifest_version,
+    parse_page,
 )
 from .credentials import (
     _account_content_device_id,
@@ -45,8 +45,7 @@ from .models import (
     ProviderAction,
 )
 from . import smapi
-from .smapi import _BrowseSoapFault
-from .util import SMAPI_NS, _element_value, _explicit_bool
+from .smapi import SMAPI_NS, _BrowseSoapFault, _explicit_bool
 
 _LOG = logging.getLogger(__name__)
 TUNEIN_SERVICE_TYPE = "65031"
@@ -460,7 +459,7 @@ class MusicService:
                 timeout=20,
             )
             response.raise_for_status()
-            version = self.get_manifest().get(key, {}).get("version")
+            version = manifest_version(self.get_manifest(), key)
             self._catalog[key] = parse(response.content, uri=uri, version=version)
             return self._catalog[key]
         except requests.RequestException as error:
@@ -621,25 +620,8 @@ class MusicService:
                 f"{self.descriptor.service_name} content browse returned "
                 "invalid JSON"
             ) from error
-        if not isinstance(page, Mapping):
-            raise MusicServiceException("Content browse root was not an object")
-
-        sections = []
-        views = page.get("views", [])
-        if not isinstance(views, list):
-            raise MusicServiceException("Content views must be a list")
-        for index, view in enumerate(views):
-            try:
-                section = _content_section(view, self)
-            except (AttributeError, TypeError, ValueError) as error:
-                raise MusicServiceException(
-                    f"Invalid content view at index {index}"
-                ) from error
-            if section is not None:
-                sections.append(section)
-
         return MusicServiceBrowseResult(
-            sections,
+            parse_page(page, self),
             transport="content",
             requested_id="root",
             endpoint=self._catalog["endpoint"],
@@ -837,44 +819,14 @@ class MusicService:
         :meth:`soco.core.SoCo.play_now` with its zero-based ``start_index``.
         """
         object_id = getattr(item, "item_id", item)
-        record = _element_value(self._result("getMediaMetadata", id=object_id))
-        if not isinstance(record, dict):
-            raise MusicServiceException("getMediaMetadata returned no item")
-        if record.get("id") and record["id"] != object_id:
-            raise MusicServiceException("Provider returned different item metadata")
-        return smapi_item({**record, "id": object_id, "kind": "mediaMetadata"}, self)
+        record = smapi.media_metadata(
+            self._result("getMediaMetadata", id=object_id), object_id
+        )
+        return smapi_item(record, self)
 
     def get_media_uri(self, item_id):
         """Read the provider streaming URI for one ID."""
-        return _element_value(self._result("getMediaURI", id=item_id))
-
-    @staticmethod
-    def _related_actions(relations, strings):
-        """Flatten action groups and resolve their labels and messages."""
-        for wrapper in relations["actions"]:
-            entries = wrapper.get("action", [])
-            if isinstance(entries, Mapping):
-                entries = [entries]
-            for entry in entries:
-                action_type = entry.get("actionType", "")
-                details = entry.get(action_type + "Action") or {}
-                title = entry.get("title", "")
-                success_id = entry.get("successMessageStringId", "")
-                failure_id = entry.get("failureMessageStringId", "")
-                yield {
-                    "id": entry.get("id", ""),
-                    "title": strings.get(title, title),
-                    "action_type": action_type,
-                    "refresh_on_success": _explicit_bool(
-                        details.get("refreshOnSuccess")
-                    ),
-                    "success_message_id": success_id,
-                    "failure_message_id": failure_id,
-                    "success_message": strings.get(success_id, ""),
-                    "failure_message": strings.get(failure_id, ""),
-                    "show_in_browse": _explicit_bool(entry.get("showInBrowse")),
-                    "details": details,
-                }
+        return smapi.media_uri(self._result("getMediaURI", id=item_id))
 
     def get_extended_metadata(self, item):
         """Return extended metadata with localized links and action titles."""
@@ -894,67 +846,48 @@ class MusicService:
                     title = entry["title"]
                     entry["title"] = strings.get(title, title)
 
-        data["actions"] = list(self._related_actions(relations, strings))
+        data["actions"] = [
+            {
+                **action,
+                "title": strings.get(action["title"], action["title"]),
+                "success_message": strings.get(action["success_message_id"], ""),
+                "failure_message": strings.get(action["failure_message_id"], ""),
+            }
+            for action in relations["actions"]
+        ]
         return data
 
     def get_provider_actions(self, item, data=None):
         """Return links and opt-in HTTP actions from extended metadata."""
         if data is None:
             data = self.get_extended_metadata(item)
-        primary = data.get("primary")
-        item_id = getattr(item, "item_id", item)
-        if primary is not None and primary.item_id != item_id:
-            return []
-
-        actions = []
-        for entry in data["actions"]:
-            if entry["show_in_browse"] is False:
-                continue
-
-            title = entry["title"]
-            details = entry["details"]
-            url = details.get("url")
-            if not title or not url:
-                continue
-
-            if entry["action_type"] == "openUrl":
-                actions.append(ProviderAction(title, url))
-                continue
-            if entry["action_type"] != "simpleHttpRequest":
-                continue
-
-            raw_headers = details.get("httpHeaders", {}).get("httpHeader", [])
-            if isinstance(raw_headers, dict):
-                raw_headers = [raw_headers]
-            headers = {pair["header"]: pair["value"] for pair in raw_headers}
-            actions.append(
-                ProviderAction(
-                    title=title,
-                    url=url,
-                    method=details.get("method", ""),
-                    headers=headers,
-                    success_message=entry["success_message"],
-                    failure_message=entry["failure_message"],
-                    refresh_on_success=entry["refresh_on_success"] is True,
-                )
+        return [
+            ProviderAction(
+                title=entry["title"],
+                url=entry["url"],
+                method=entry["method"],
+                headers=entry["headers"],
+                success_message=entry["success_message"],
+                failure_message=entry["failure_message"],
+                refresh_on_success=entry["refresh_on_success"] is True,
             )
-        return actions
+            for entry in data["actions"]
+            if entry["show_in_browse"] is not False
+            and entry["title"]
+            and entry["url"]
+            and entry["action_type"] in ("openUrl", "simpleHttpRequest")
+        ]
 
     def get_extended_metadata_text(self, item, metadata_type):
         """Return the provider text body for one declared relatedText entry."""
         object_id = getattr(item, "item_id", item)
-        if not metadata_type:
-            raise MusicServiceException("metadata_type is required")
-        result = self._result(
-            "getExtendedMetadataText", id=object_id, type=metadata_type
+        return smapi.extended_text(
+            self._result("getExtendedMetadataText", id=object_id, type=metadata_type)
         )
-        value = _element_value(result)
-        return value.strip() if isinstance(value, str) else value
 
     def get_last_update(self):
         """Return the provider's opaque catalog and favorites version strings."""
-        value = _element_value(self._result("getLastUpdate"))
-        return value if isinstance(value, dict) else {"value": value}
+        return smapi.last_update(self._result("getLastUpdate"))
 
     def refresh_if_changed(self):
         """Check the active account once and invalidate stale browse configuration.

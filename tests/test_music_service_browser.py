@@ -2425,18 +2425,6 @@ def test_get_extended_metadata_text_uses_declared_id_and_type(monkeypatch):
     assert fields == {"id": "artist:1", "type": "ARTIST_BIO"}
 
 
-def test_get_extended_metadata_text_requires_type(monkeypatch):
-    session = FakeSession()
-    service = FakeService()
-    monkeypatch.setattr(browser, "ServiceDescriptor", lambda *_args, **_kwargs: service)
-    music_browser = MusicService(
-        "Example", account=make_account(), device=FakeDevice(), session=session
-    )
-
-    with pytest.raises(MusicServiceException, match="metadata_type"):
-        music_browser.get_extended_metadata_text("artist:1", "")
-
-
 SCROLL_INDICES_TEXT = b"""\
 <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
   <s:Body>

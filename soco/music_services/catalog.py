@@ -15,7 +15,7 @@ from typing import Optional, Union
 
 from ..exceptions import MusicServiceException
 from ..xml import XML
-from .util import _explicit_bool, strip_namespaces
+from .smapi import _explicit_bool, strip_namespaces
 
 
 def search_routes(categories):

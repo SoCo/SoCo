@@ -13,7 +13,7 @@ import urllib3
 
 from ..exceptions import MusicServiceAuthException, MusicServiceException
 from ..music_services.credentials import AccountTier
-from ..music_services.util import escape_provider_id
+from ..music_services.resources import escape_provider_id
 from . import SoCoPlugin
 
 _SPOTIFY = "spotify.connect.adapter"

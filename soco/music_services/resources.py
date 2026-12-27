@@ -17,7 +17,35 @@ from ..data_structures import (
     didl_class_to_soco_class,
 )
 from ..exceptions import MusicServiceException
-from .util import _explicit_bool, escape_provider_id
+
+_URI_SAFE_BYTES = (
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789$-_.!*'(),"
+)
+
+
+def escape_provider_id(value, *, preserve_escapes=False):
+    """Encode UTF-8 text, retaining provider-supplied escapes when requested."""
+    data = str(value).encode("utf-8")
+    result = []
+    index = 0
+    while index < len(data):
+        byte = data[index]
+        if (
+            preserve_escapes
+            and byte == 37
+            and index + 2 < len(data)
+            and all(
+                chr(part) in "0123456789abcdefABCDEF"
+                for part in data[index + 1 : index + 3]
+            )
+        ):
+            result.append(data[index : index + 3].decode("ascii"))
+            index += 3
+            continue
+        result.append(chr(byte) if byte in _URI_SAFE_BYTES else f"%{byte:02x}")
+        index += 1
+    return "".join(result)
+
 
 # File extension and the MIME type the player expects in protocolInfo.
 _HTTP_FORMATS = {
@@ -224,7 +252,7 @@ def _playback_flags(item, flags):
             flags |= {True: 0x2000, False: 0x20, None: 0x2020}[item.is_favorite]
     if item.can_skip is False:
         flags |= 0x80
-    if _explicit_bool(item.raw.get("hasOutOfBandMetadata")) is True:
+    if item.has_out_of_band_metadata is True:
         flags |= 0x100
     if item.is_ephemeral is True:
         flags |= 0x1000

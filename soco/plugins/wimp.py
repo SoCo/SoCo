@@ -11,7 +11,7 @@ from ..music_services.models import (
 )
 from ..music_services.resources import ServiceContainer
 from ..music_services.smapi import media_page
-from ..music_services.util import SMAPI_NS, strip_namespaces
+from ..music_services.smapi import SMAPI_NS, strip_namespaces
 from ..soap import SoapMessage
 from ..xml import XML
 from . import SoCoPlugin

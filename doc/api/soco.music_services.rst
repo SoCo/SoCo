@@ -15,7 +15,6 @@ Submodules
    soco.music_services.models
    soco.music_services.resources
    soco.music_services.smapi
-   soco.music_services.util
 
 
 Service discovery and account credentials

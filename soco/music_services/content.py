@@ -6,13 +6,14 @@ from collections.abc import Mapping
 import requests
 
 from ..exceptions import MusicServiceException
-from .models import MusicServiceBrowseItem, MusicServiceBrowseSection, _resource_fields
-from .util import (
-    DESKTOP_USER_AGENT,
-    _artwork_uri,
-    _explicit_bool,
+from .models import (
+    MusicServiceBrowseItem,
+    MusicServiceBrowseSection,
     _explicit_from_tags,
+    _policy_fields,
+    _resource_fields,
 )
+from .smapi import DESKTOP_USER_AGENT, _artwork_uri, _explicit_bool
 
 
 def _service_manifest(music_service, session, language="en-US"):
@@ -36,10 +37,6 @@ def _service_manifest(music_service, session, language="en-US"):
         raise MusicServiceException(
             f"{music_service.service_name} manifest was not valid JSON"
         ) from error
-    if not isinstance(manifest, Mapping):
-        raise MusicServiceException(
-            f"{music_service.service_name} manifest root was not an object"
-        )
     return manifest
 
 
@@ -49,6 +46,11 @@ def _content_endpoint(manifest):
         if endpoint.get("type") == "browse" and endpoint.get("uri"):
             return endpoint["uri"]
     return ""
+
+
+def manifest_version(manifest, key):
+    """Return the advertised version of a manifest document, if any."""
+    return manifest.get(key, {}).get("version")
 
 
 def _content_headers(
@@ -135,21 +137,13 @@ def _content_item(item, section="", browser=None):
         source_transport="content",
         section=section,
         display_type=item.get("displayType", ""),
-        can_play=policy("canPlay"),
-        can_enumerate=policy("canEnumerate"),
-        can_resume=policy("canResume"),
-        can_add_to_favorites=policy("canAddToFavorites"),
-        is_ephemeral=policy("isEphemeral"),
         duration=record.get("duration"),
+        **_policy_fields(policy),
         **_resource_fields(record.get, policy),
-        is_favorite=policy("isFavorite"),
         is_explicit=explicit,
-        can_seek=policy("canSeek"),
-        can_skip=policy("canSkip"),
-        can_scroll=policy("canScroll"),
-        can_cache=policy("canCache"),
         release_date=record.get("releaseDate", ""),
         mime_type=mime_type,
+        has_out_of_band_metadata=_explicit_bool(item.get("hasOutOfBandMetadata")),
         raw=item,
     )
 
@@ -180,3 +174,23 @@ def _content_section(view, browser):
         is_favorite=_explicit_bool(policies.get("isFavorite")),
         raw=view,
     )
+
+
+def parse_page(page, browser):
+    """Normalize a content home page into browse sections."""
+    if not isinstance(page, Mapping):
+        raise MusicServiceException("Content browse root was not an object")
+    views = page.get("views", [])
+    if not isinstance(views, list):
+        raise MusicServiceException("Content views must be a list")
+    sections = []
+    for index, view in enumerate(views):
+        try:
+            section = _content_section(view, browser)
+        except (AttributeError, TypeError, ValueError) as error:
+            raise MusicServiceException(
+                f"Invalid content view at index {index}"
+            ) from error
+        if section is not None:
+            sections.append(section)
+    return sections

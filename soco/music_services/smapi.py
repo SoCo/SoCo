@@ -7,15 +7,83 @@ from collections.abc import Mapping
 import requests
 
 from ..exceptions import MusicServiceAuthException, MusicServiceException
-from ..xml import XML
+from ..xml import NAMESPACES, XML
 from ..soap import SoapMessage
-from .util import (
-    DESKTOP_USER_AGENT,
-    SMAPI_NS,
-    _artwork_uri,
-    _element_value,
-    strip_namespaces,
+
+SMAPI_NS = NAMESPACES["ms"]
+
+# User agent used for Sonos controller-style requests. Keep it explicit
+# rather than relying on requests' default user agent.
+DESKTOP_USER_AGENT = (
+    "Linux UPnP/1.0 Sonos/90.0-77070 (WDCR:Microsoft Windows NT 10.0.19045 64-bit)"
 )
+
+
+def strip_namespaces(root):
+    """Normalize provider element names once. Keep attributes such as xml:lang."""
+    for node in root.iter():
+        node.tag = node.tag.rpartition("}")[2]
+
+
+def _element_value(node):
+    """Convert a SMAPI result element without discarding nested metadata.
+
+    Third-party services are not consistent enough for a fixed schema at this
+    boundary. The conversion therefore preserves unknown fields and repeated
+    elements, and the public browse models normalize only the small set of
+    fields needed to navigate the result.
+    """
+    if len(node) == 0:
+        return node.text or ""
+
+    result = {}
+    for child in node:
+        name = child.tag
+        value = _element_value(child)
+        if name not in result:
+            result[name] = value
+            continue
+        if not isinstance(result[name], list):
+            result[name] = [result[name]]
+        result[name].append(value)
+    return result
+
+
+def _explicit_bool(value):
+    """Return a provider boolean only when it is explicitly represented."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        normalized = value.lower()
+        if normalized in ("true", "1"):
+            return True
+        if normalized in ("false", "0"):
+            return False
+    return None
+
+
+def _artwork_uri(record):
+    """Return the provider URI, preserving any template tokens."""
+    if not isinstance(record, Mapping):
+        return ""
+    for key in ("albumArtURI", "albumArtUri", "imageUrl", "logo", "album_art_uri"):
+        value = record.get(key)
+        if isinstance(value, str) and value:
+            return value
+
+    for key in (
+        "streamMetadata",
+        "trackMetadata",
+        "metadata",
+        "container",
+        "track",
+        "album",
+    ):
+        if key in record:
+            value = _artwork_uri(record[key])
+            if value:
+                return value
+    return ""
 
 
 def _normalize_media_record(node, provider_kind=None):
@@ -37,6 +105,28 @@ def result_node(root, action):
     if result is None:
         raise MusicServiceException(f"{action} response did not contain a result")
     return result
+
+
+def media_metadata(result, object_id):
+    """Normalize a getMediaMetadata result for :func:`smapi_item`."""
+    return {**_element_value(result), "id": object_id, "kind": "mediaMetadata"}
+
+
+def media_uri(result):
+    """Read the provider streaming URI from a getMediaURI result."""
+    return _element_value(result)
+
+
+def extended_text(result):
+    """Read the provider text body from a getExtendedMetadataText result."""
+    value = _element_value(result)
+    return value.strip() if isinstance(value, str) else value
+
+
+def last_update(result):
+    """Read the provider's opaque catalog and favorites version strings."""
+    value = _element_value(result)
+    return value if isinstance(value, dict) else {"value": value}
 
 
 def media_page(root, operation, requested_index, *, optional_search=False):
@@ -102,6 +192,32 @@ def _text_descriptor(descriptor):
     if descriptor.get("attributes"):
         entry["attributes"] = descriptor["attributes"]
     return entry
+
+
+def _action_record(node):
+    """Flatten one provider action, including its request details.
+
+    Every consumer reads the same keys whether or not the provider supplied
+    them, so no caller needs its own fallbacks.
+    """
+    record = _element_value(node)
+    action_type = record.get("actionType", "")
+    details = record.get(action_type + "Action") or {}
+    raw_headers = details.get("httpHeaders", {}).get("httpHeader", [])
+    if isinstance(raw_headers, dict):
+        raw_headers = [raw_headers]
+    return {
+        "id": record.get("id", ""),
+        "title": record.get("title", ""),
+        "action_type": action_type,
+        "url": details.get("url", ""),
+        "method": details.get("method", ""),
+        "headers": {pair["header"]: pair["value"] for pair in raw_headers},
+        "refresh_on_success": _explicit_bool(details.get("refreshOnSuccess")),
+        "success_message_id": record.get("successMessageStringId", ""),
+        "failure_message_id": record.get("failureMessageStringId", ""),
+        "show_in_browse": _explicit_bool(record.get("showInBrowse")),
+    }
 
 
 def device_identity(device):
@@ -267,6 +383,11 @@ def parse_extended_metadata(result):
 
     def add_relation(name, node):
         key = name[len("related") :].lower()
+        if key == "actions":
+            relations["actions"].extend(
+                _action_record(a) for a in node.findall("action")
+            )
+            return
         descriptor = _descriptor_record(node)
         relations.setdefault(key, []).append(descriptor)
         if key == "text":
