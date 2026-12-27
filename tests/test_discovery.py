@@ -2,8 +2,10 @@ import socket
 import select
 import ipaddress
 import ifaddr
+import pytest
 
 from collections import OrderedDict
+from pathlib import Path
 
 from unittest.mock import patch, MagicMock as Mock, call
 
@@ -54,21 +56,42 @@ class TestDiscover:
         # SoCo should be created with the IP address received
         config.SOCO_CLASS.assert_called_with(IP_ADDR)
 
-        # Now test include_invisible parameter. include_invisible=True should
-        # result in calling SoCo.all_zones etc
-        # Reset gethostbyname, to always return the same value
-        monkeypatch.setattr("socket.gethostbyname", Mock(return_value="192.168.1.15"))
-        config.SOCO_CLASS.return_value = Mock(all_zones="ALL", visible_zones="VISIBLE")
-        assert discover(include_invisible=True) == "ALL"
-        assert discover(include_invisible=False) == "VISIBLE"
+    def test_discover_timeout(self, monkeypatch):
+        """No SSDP reply means no player and no topology request."""
+        monkeypatch.setattr("socket.socket", Mock())
+        monkeypatch.setattr("select.select", Mock(return_value=([], [], [])))
+        monkeypatch.setattr("soco.config.SOCO_CLASS", Mock())
+        clock = Mock()
+        clock.time.side_effect = [0, 0, 2]
+        monkeypatch.setattr("soco.discovery.time", clock)
 
-        # If select does not return within timeout SoCo should not be called
-        # at all
-        # Simulate no data being returned within timeout
-        select.select.return_value = (0, 1, 1)
-        discover(timeout=1)
-        # Check no SoCo instance created
-        config.SOCO_CLASS.assert_not_called
+        assert discover(interface_addr=IP_ADDR, timeout=1) is None
+        config.SOCO_CLASS.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "fixture, hidden",
+        [
+            ("stereo.xml", {"192.168.1.102"}),
+            ("surrounds.xml", {"192.168.1.102", "192.168.1.103"}),
+        ],
+    )
+    def test_discover_bonded_players(self, moco, fixture, hidden):
+        """One SSDP reply is enough to discover the entire bonded room."""
+        # Anonymized GetZoneGroupState excerpts from Sonos 86.8. The stereo
+        # partner is a ZoneGroupMember, while surrounds are nested Satellites.
+        path = Path(__file__).parent / "data" / "discovery" / fixture
+        moco.zoneGroupTopology.GetZoneGroupState.return_value = {
+            "ZoneGroupState": path.read_text(encoding="utf-8")
+        }
+        with patch("socket.socket") as socket_factory, patch("select.select") as ready:
+            sock = socket_factory.return_value
+            sock.recvfrom.return_value = (b"SERVER: Sonos/86.8", (IP_ADDR, 1900))
+            ready.return_value = ([sock], [], [])
+            visible = discover(interface_addr=IP_ADDR)
+            zones = discover(interface_addr=IP_ADDR, include_invisible=True)
+
+        assert visible == {moco}
+        assert {zone.ip_address for zone in zones} == {IP_ADDR} | hidden
 
 
 def test_by_name():

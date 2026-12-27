@@ -1,0 +1,9 @@
+<ZoneGroupState>
+  <ZoneGroups>
+    <ZoneGroup Coordinator="RINCON_00000000000101400" ID="RINCON_00000000000101400:1">
+      <ZoneGroupMember UUID="RINCON_00000000000101400" ZoneName="Room" Location="http://192.168.1.101:1400/xml/device_description.xml" ChannelMapSet="RINCON_00000000000101400:LF;RINCON_00000000000201400:RF" />
+      <ZoneGroupMember UUID="RINCON_00000000000201400" ZoneName="Room" Location="http://192.168.1.102:1400/xml/device_description.xml" Invisible="1" ChannelMapSet="RINCON_00000000000101400:LF;RINCON_00000000000201400:RF" />
+    </ZoneGroup>
+  </ZoneGroups>
+  <VanishedDevices />
+</ZoneGroupState>
