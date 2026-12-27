@@ -1,5 +1,7 @@
 """Module to test the data structure classes with pytest."""
 
+import copy
+
 import pytest
 
 from soco import data_structures
@@ -14,7 +16,7 @@ def assert_xml_equal(left, right, explain=None):
     between elements
 
     Args
-         left (Element): an Elementtree.Element to compare
+         left (Element): an ElementTree.Element to compare
          right (Element): an Element to compare it with
 
     Raises
@@ -176,6 +178,25 @@ class TestDidlObject:
         assert didl_object.desc == "DUMMY"
         assert didl_object.item_class == "object"
 
+    @pytest.mark.parametrize(
+        "value, expected",
+        [("true", True), ("1", True), ("false", False), ("0", False)],
+    )
+    def test_didl_object_from_element_restricted(self, value, expected):
+        """Test that both the word and the numeric form of restricted are
+        parsed"""
+        elt = XML.fromstring(
+            self.didl_xml.replace('restricted="true"', f'restricted="{value}"')
+        )
+        didl_object = data_structures.DidlObject.from_element(elt)
+        assert didl_object.restricted is expected
+
+    def test_didl_object_from_element_missing_restricted(self):
+        """Test that a missing restricted attribute is read as True"""
+        elt = XML.fromstring(self.didl_xml.replace(' restricted="true"', ""))
+        didl_object = data_structures.DidlObject.from_element(elt)
+        assert didl_object.restricted is True
+
     def test_didl_object_from_element_unoff_subelement(self):
         """Test that for a DidlObject created from an element with an
         unofficial .# specified sub class, that the sub class is
@@ -242,7 +263,7 @@ class TestDidlObject:
             "desc": "dummy",
         }
         assert data_structures.DidlObject.from_dict(the_dict) == didl_object
-        # adding in an attibute not in _translation should make no difference
+        # adding in an attribute not in _translation should make no difference
         the_dict["creator"] = "another_creator"
         assert data_structures.DidlObject.from_dict(the_dict) != didl_object
         # round trip
@@ -268,6 +289,29 @@ class TestDidlObject:
             "resources": [resource.to_dict() for resource in resources_list],
         }
         assert data_structures.DidlObject.from_dict(the_dict) == didl_object
+
+    def test_didl_object_from_dict_keeps_input(self):
+        didl_object = data_structures.DidlObject(
+            title="a_title",
+            parent_id="pid",
+            item_id="iid",
+            resources=[data_structures.DidlResource("a%20uri", "a:protocol:info:xx")],
+        )
+        the_dict = didl_object.to_dict()
+        original = copy.deepcopy(the_dict)
+        assert data_structures.DidlObject.from_dict(the_dict) == didl_object
+        assert data_structures.DidlObject.from_dict(the_dict) == didl_object
+        assert the_dict == original
+
+    def test_didl_object_repr_and_str(self):
+        item = data_structures.DidlObject(
+            title="Caf\u00e9 title", parent_id="p", item_id="i"
+        )
+        expected = f"<DidlObject 'Caf? title' at {hex(id(item))}>"
+        assert repr(item) == expected
+        assert str(item) == expected
+        item.title = None
+        assert repr(item).startswith("<DidlObject '{'parent_id': 'p'")
 
     def test_didl_object_from_dict_resources_remove_nones(self):
         resources_list = [data_structures.DidlResource("a%20uri", "a:protocol:info:xx")]
@@ -323,7 +367,7 @@ class TestDidlObject:
             "desc": "RINCON_AssociatedZPUDN",
         }
         assert didl_object.to_dict() == the_dict
-        # adding in an attibute not in _translation should make no difference
+        # adding in an attribute not in _translation should make no difference
         didl_object.other = "other"
         assert didl_object.to_dict() == the_dict
         # but changing on the other should
@@ -392,6 +436,28 @@ class TestDidlObject:
         )[0]
         assert_xml_equal(elt2, elt)
 
+    def test_didl_object_to_element_skips_none(self):
+        """Test that an attribute set to None is not written as 'None'"""
+        track = data_structures.DidlMusicTrack(
+            title="a_title",
+            parent_id="pid",
+            item_id="iid",
+            artist="an_artist",
+            album=None,
+        )
+        elt = track.to_element()
+        assert elt.find("upnp:artist").text == "an_artist"
+        assert elt.find("upnp:album") is None
+        # to_dict() still includes the attribute, as before
+        assert track.to_dict()["album"] is None
+
+    def test_didl_object_to_element_keeps_falsy(self):
+        """Test that a set but falsy attribute is still written"""
+        track = data_structures.DidlMusicTrack(
+            title="a_title", parent_id="pid", item_id="iid", original_track_number=0
+        )
+        assert track.to_element().find("upnp:originalTrackNumber").text == "0"
+
 
 # There is an overview of all observed classes, whether they are in or
 # out of base DIDL in official_and_extended_didl_classes.txt
@@ -424,6 +490,15 @@ def test_didl_class_to_soco_class_none_raises():
     assert "None" in str(excinfo.value)
 
 
+@pytest.mark.parametrize(
+    "bad_class",
+    ["", "object.", "object..custom", "object.item..sonos-favorite"],
+)
+def test_form_name_rejects_empty_segments(bad_class):
+    with pytest.raises(DIDLMetadataError):
+        data_structures.form_name(bad_class)
+
+
 class TestDidlFavorite:
     """Testing the DidlFavorite class and its 'reference' property."""
 
@@ -449,6 +524,86 @@ class TestDidlFavorite:
         return data_structures.DidlFavorite(
             title="a_favorite", parent_id="pid", item_id="iid", **kwargs
         )
+
+    def test_play_mode_roundtrip(self):
+        """Preserve the speaker's playmode text without interpreting it."""
+        favorite = self.make_favorite(play_mode="SHUFFLE")
+        didl = data_structures.to_didl_string(favorite)
+        assert "<r:playmode>SHUFFLE</r:playmode>" in didl
+        (parsed,) = data_structures.from_didl_string(didl)
+        assert parsed.play_mode == "SHUFFLE"
+        assert parsed.to_dict()["play_mode"] == "SHUFFLE"
+
+    @pytest.mark.parametrize(
+        "uri,queueable",
+        [
+            ("x-rincon-mp3radio://example.com/stream", False),
+            ("x-sonosapi-stream:s123?sid=333&flags=8224&sn=7", False),
+            ("x-sonosapi-radio:station", False),
+            ("x-sonosapi-hls:live", False),
+            ("x-rincon-stream:line-in", False),
+            ("x-sonos-htastream:tv", False),
+            ("x-rincon-buzzer:0", False),
+            ("hls-radio:live", False),
+            ("hls-aac:live", False),
+            ("x-sonosapi-hls-static:track", True),
+            ("x-sonos-http:song", True),
+            ("x-rincon-cpcontainer:album", True),
+        ],
+    )
+    def test_playback_by_uri(self, uri, queueable):
+        favorite = self.make_favorite(
+            type="instantPlay", resource_meta_data=self.reference_didl
+        )
+        favorite.set_uri(uri, protocol_info="a:b:c:d")
+        assert favorite.is_playable
+        assert favorite.is_queueable is queueable
+
+    @pytest.mark.parametrize("kind", ["audioBook", "audioBook.chapter"])
+    def test_audiobook_plays_directly(self, kind):
+        metadata = self.reference_didl.replace("musicTrack", kind)
+        favorite = self.make_favorite(resource_meta_data=metadata)
+        favorite.set_uri("x-sonos-http:book", protocol_info="a:b:c:d")
+        assert favorite.is_playable
+        assert not favorite.is_queueable
+
+    @pytest.mark.parametrize("scheme", ["http", "https", "aac"])
+    def test_broadcast_plays_directly_with_any_scheme(self, scheme):
+        metadata = self.reference_didl.replace("musicTrack", "audioBroadcast")
+        favorite = self.make_favorite(resource_meta_data=metadata)
+        favorite.set_uri(f"{scheme}://example.com/live", protocol_info="a:b:c:d")
+        assert favorite.is_playable
+        assert not favorite.is_queueable
+
+    def test_shortcut_is_not_queueable(self):
+        favorite = self.make_favorite(
+            type="shortcut", resource_meta_data=self.reference_didl
+        )
+        assert not favorite.is_playable
+        assert not favorite.is_queueable
+        favorite.set_uri("x-rincon-cpcontainer:artist", protocol_info="a:b:c:d")
+        assert not favorite.is_playable
+        assert not favorite.is_queueable
+
+    @pytest.mark.parametrize("uri", [None, "", "missing-scheme", "x-sonos-http: "])
+    def test_unusable_resource(self, uri):
+        favorite = self.make_favorite(type="instantPlay")
+        if uri is not None:
+            favorite.set_uri(uri, protocol_info="a:b:c:d")
+        assert not favorite.is_playable
+        assert not favorite.is_queueable
+
+    def test_queueable_without_type(self):
+        favorite = self.make_favorite(resource_meta_data=self.reference_didl)
+        favorite.set_uri("x-file-cifs://library/song.mp3", protocol_info="a:b:c:d")
+        assert favorite.is_playable
+        assert favorite.is_queueable
+
+    def test_queueable_missing_metadata(self):
+        favorite = self.make_favorite()
+        favorite.set_uri("x-sonos-http:song", protocol_info="a:b:c:d")
+        with pytest.raises(DIDLMetadataError):
+            _ = favorite.is_queueable
 
     def test_reference_returns_referenced_object(self):
         favorite = self.make_favorite(
@@ -504,3 +659,161 @@ def test_didl_class_to_soco_class_generated_class_has_docstring():
     assert soco_class.__doc__ == f"Class that represents a {didl_class}"
     # The module docstring must not have leaked in as a namespace key.
     assert data_structures.__doc__ not in soco_class.__dict__
+
+
+@pytest.mark.parametrize(
+    "list_class, extra_args",
+    [
+        (data_structures.ListOfMusicInfoItems, ()),
+        (data_structures.Queue, ()),
+        (data_structures.SearchResult, ("tracks",)),
+    ],
+)
+def test_list_of_music_info_items_indexing(list_class, extra_args):
+    """Test that result lists support normal indexing and slicing"""
+    items = ["a", "b", "c", "d"]
+    if extra_args:
+        result = list_class(items, *extra_args, 4, 4, 1)
+    else:
+        result = list_class(items, 4, 4, 1)
+    assert isinstance(result, list)
+    assert result[0] == "a"
+    assert result[-1] == "d"
+    assert result[1:3] == ["b", "c"]
+    assert result[::-1] == ["d", "c", "b", "a"]
+    assert result[:] == items
+    with pytest.raises(IndexError):
+        result[4]  # pylint: disable=pointless-statement
+
+
+def test_list_of_music_info_items_legacy_metadata_access():
+    """Test that the deprecated dict-style metadata access still works"""
+    result = data_structures.SearchResult(["a", "b"], "tracks", 2, 5, 1)
+    with pytest.warns(UserWarning):
+        assert result["total_matches"] == 5
+    with pytest.warns(UserWarning):
+        assert result["search_type"] == "tracks"
+    with pytest.warns(UserWarning):
+        assert result["item_list"] == ["a", "b"]
+
+
+def test_from_didl_string_import_locations():
+    """from_didl_string lives in data_structures, and the old
+    data_structures_entry import still gives the same function."""
+    from soco import data_structures_entry
+
+    assert data_structures_entry.from_didl_string is data_structures.from_didl_string
+
+
+def test_parsed_didl_objects_are_independent():
+    xml = (
+        '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
+        '<item id="SQ:1/1" parentID="SQ:1" restricted="true">'
+        "<dc:title>Original title</dc:title>"
+        "<upnp:class>object.item.audioItem.musicTrack</upnp:class>"
+        "<upnp:albumArtURI>/getaa?u=original</upnp:albumArtURI>"
+        '<res protocolInfo="http-get:*:audio/mpeg:*">http://example.com/track.mp3</res>'
+        "</item></DIDL-Lite>"
+    )
+    from soco.data_structures_entry import from_didl_string
+
+    from_didl_string.cache_clear()
+    first = data_structures.from_didl_string(xml)
+    first[0].title = "Changed title"
+    first[0].album_art_uri = "/getaa?u=changed"
+    first[0].resources[0].uri = "http://example.com/changed.mp3"
+
+    second = data_structures.from_didl_string(xml)
+    cache_info = from_didl_string.cache_info()
+    assert cache_info.hits == 1
+    assert cache_info.misses == 1
+    assert cache_info.currsize == 1
+    assert data_structures.from_didl_string.cache_info() == cache_info
+    assert second[0].title == "Original title"
+    assert second[0].album_art_uri == "/getaa?u=original"
+    assert second[0].resources[0].uri == "http://example.com/track.mp3"
+    first.clear()
+    assert len(data_structures.from_didl_string(xml)) == 1
+    data_structures.from_didl_string.cache_clear()
+    cache_info = from_didl_string.cache_info()
+    assert cache_info.hits == cache_info.misses == cache_info.currsize == 0
+
+
+def test_playlist_multiple_artwork():
+    xml = (
+        '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
+        '<container id="SQ:1" parentID="SQ:" restricted="false">'
+        "<dc:title>Playlist</dc:title>"
+        '<res protocolInfo="x-rincon-playlist:*:*:*">file:///jffs/settings/savedqueues.rsq#1</res>'
+        "<upnp:class>object.container.playlistContainer</upnp:class>"
+        "<upnp:albumArtURI>/getaa?u=1</upnp:albumArtURI>"
+        "<upnp:albumArtURI>/getaa?u=2</upnp:albumArtURI>"
+        "<upnp:albumArtURI>/getaa?u=1</upnp:albumArtURI>"
+        "</container></DIDL-Lite>"
+    )
+    playlist = data_structures.from_didl_string(xml)[0]
+    artwork = ["/getaa?u=1", "/getaa?u=2", "/getaa?u=1"]
+    assert playlist.album_art_uri == artwork[0]
+    assert playlist.album_art_uris == artwork
+    cls = data_structures.DidlPlaylistContainer
+    assert cls.from_dict(playlist.to_dict()) == playlist
+    restored = data_structures.from_didl_string(
+        data_structures.to_didl_string(playlist)
+    )[0]
+    assert restored.album_art_uris == artwork
+    assert restored.album_art_uri == artwork[0]
+
+    playlist.album_art_uri = "/getaa?u=3"
+    assert playlist.album_art_uris == ["/getaa?u=3", *artwork[1:]]
+    playlist.album_art_uris[0] = "/getaa?u=4"
+    assert playlist.album_art_uri == "/getaa?u=4"
+    playlist.to_dict()["album_art_uris"].clear()
+    assert len(playlist.album_art_uris) == 3
+    assert data_structures.from_didl_string(xml)[0].album_art_uris == artwork
+
+    playlist.album_art_uri = None
+    assert playlist.album_art_uri is None
+    assert playlist.to_dict()["album_art_uri"] is None
+    assert cls.from_dict(playlist.to_dict()) == playlist
+
+    legacy = cls("Playlist", "SQ:", "SQ:1", album_art_uri="/getaa?u=1")
+    assert legacy.album_art_uris == ["/getaa?u=1"]
+    empty = cls("Playlist", "SQ:", "SQ:1")
+    assert not hasattr(empty, "album_art_uri")
+    assert "album_art_uri" not in empty.to_dict()
+
+
+def test_playlist_empty_artwork_list_roundtrip():
+    cls = data_structures.DidlPlaylistContainer
+    playlist = cls("Playlist", "SQ:", "SQ:1", album_art_uris=[])
+    assert cls.from_dict(playlist.to_dict()).album_art_uris == []
+
+
+def test_unrelated_metadata_remains_scalar():
+    xml = (
+        '<item xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+        'id="1" parentID="0" restricted="true">'
+        "<dc:title>Track</dc:title>"
+        "<upnp:class>object.item.audioItem.musicTrack</upnp:class>"
+        "<upnp:albumArtURI>/getaa?u=1</upnp:albumArtURI>"
+        "<upnp:albumArtURI>/getaa?u=2</upnp:albumArtURI></item>"
+    )
+    track = data_structures.DidlMusicTrack.from_element(XML.fromstring(xml))
+    assert track.album_art_uri == "/getaa?u=1"
+    assert "album_art_uris" not in track.to_dict()
+
+
+def test_audio_line_in_didl_round_trip():
+    """A line-in item can be parsed back from its own DIDL-Lite string."""
+    line_in = data_structures.DidlAudioLineIn(
+        title="Line-In", parent_id="AI:", item_id="AI:0"
+    )
+    parsed = data_structures.from_didl_string(data_structures.to_didl_string(line_in))
+    assert parsed == [line_in]
+    assert parsed[0].title == "Line-In"

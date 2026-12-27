@@ -1,6 +1,7 @@
 """Provides handling for ZoneGroupState information.
 
 ZoneGroupState XML payloads are received from both:
+
 * zoneGroupTopology.GetZoneGroupState()['ZoneGroupState']
 * zoneGroupTopology subscription event callbacks
 
@@ -276,14 +277,16 @@ class ZoneGroupState:
 
         elif config.EVENTS_MODULE.__name__ == "soco.events_asyncio":
             _LOG.debug("Updating ZGS using 'events_asyncio' module")
-            # Explicit asyncio event loop control required for Python 3.6
+            # Run on a dedicated event loop, closed and detached afterwards
             loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            loop.run_until_complete(ZoneGroupState.update_zgs_by_event_asyncio(speaker))
-            asyncio.set_event_loop(None)
-            loop.close()
-            # From Python 3.7, we can just use the single statement:
-            # asyncio.run(ZoneGroupState.update_zgs_events_asyncio(speaker))
+            try:
+                asyncio.set_event_loop(loop)
+                loop.run_until_complete(
+                    ZoneGroupState.update_zgs_by_event_asyncio(speaker)
+                )
+            finally:
+                asyncio.set_event_loop(None)
+                loop.close()
 
         elif config.EVENTS_MODULE.__name__ == "soco.events_twisted":
             # Future: Insert code here to handle the 'events_twisted' case
@@ -306,8 +309,10 @@ class ZoneGroupState:
         '_update_cache_on_event' hook before it reaches the event queue.
         """
         sub = speaker.zoneGroupTopology.subscribe()
-        sub.events.get(timeout=1.0)
-        sub.unsubscribe()
+        try:
+            sub.events.get(timeout=1.0)
+        finally:
+            sub.unsubscribe()
 
     @staticmethod
     async def update_zgs_by_event_asyncio(speaker):
@@ -319,13 +324,19 @@ class ZoneGroupState:
         from . import events_asyncio  # pylint: disable=C0415
 
         event_listener_is_running = events_asyncio.event_listener.is_running
-        sub = await speaker.zoneGroupTopology.subscribe()
-        await asyncio.sleep(0.25)
-        await sub.unsubscribe()
-        if not event_listener_is_running:
-            # The event listener was started as a result of our
-            # subscribe() call, so stop it
-            await events_asyncio.event_listener.async_stop()
+        sub = None
+        try:
+            sub = await speaker.zoneGroupTopology.subscribe()
+            await asyncio.sleep(0.25)
+        finally:
+            try:
+                if sub is not None:
+                    await sub.unsubscribe()
+            finally:
+                if not event_listener_is_running:
+                    # The event listener was started as a result of our
+                    # subscribe() call, so stop it
+                    await events_asyncio.event_listener.async_stop()
 
     def process_payload(self, payload, source, source_ip):
         """Update using the provided XML payload."""
@@ -449,8 +460,9 @@ class ZoneGroupState:
                     satellite = self.parse_zone_group_member(satellite_element)
                     satellite._is_satellite = True
                     satellite._satellite_parent = zone
-                    # Assume a satellite can't be a bridge or coordinator, so
-                    # no need to check.
+                    # A satellite can't be a coordinator, but it may have been
+                    # one before it was bonded. Assume it can't be a bridge.
+                    satellite._is_coordinator = False
                     members.add(satellite)
             self.groups.add(ZoneGroup(group_uid, group_coordinator, members))
 

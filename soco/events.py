@@ -1,6 +1,6 @@
 # pylint: disable=not-context-manager
 
-# NOTE: The pylint not-content-manager warning is disabled pending the fix of
+# NOTE: The pylint not-context-manager warning is disabled pending the fix of
 # a bug in pylint. See https://github.com/PyCQA/pylint/issues/782
 
 
@@ -9,7 +9,7 @@
 The `Subscription` class from this module will be used in
 :py:mod:`soco.services` unless `config.EVENTS_MODULE` is set to
 point to :py:mod:`soco.events_twisted`, in which case
-:py:mod:`soco.events_twisted.Subscription` will be used.  See the
+:py:class:`soco.events_twisted.Subscription` will be used.  See the
 Example in :py:mod:`soco.events_twisted`.
 
 Example:
@@ -56,12 +56,11 @@ import socketserver
 import threading
 
 from http.server import BaseHTTPRequestHandler
-from urllib.error import URLError
 from urllib.request import urlopen
 
 import requests
 
-# Event is imported so that 'from events import Events' still works
+# Event is imported so that 'from events import Event' still works
 # pylint: disable=unused-import
 from .events_base import Event  # noqa: F401
 
@@ -75,6 +74,10 @@ from .events_base import (
 from .exceptions import SoCoException
 
 log = logging.getLogger(__name__)  # pylint: disable=C0103
+
+# Seconds to wait for the dummy request that wakes the event server when
+# stopping it, so that stopping can never block indefinitely.
+STOP_LISTENING_TIMEOUT = 1
 
 
 class EventServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
@@ -128,14 +131,13 @@ class EventServerThread(threading.Thread):
     def __init__(self, server):
         """
         Args:
-            address (tuple): The (ip, port) address on which the server
-                should listen.
+            server (EventServer): The server which will handle the
+                event requests.
         """
         super().__init__()
         #: `threading.Event`: Used to signal that the server should stop.
         self.stop_flag = threading.Event()
-        #: `tuple`: The (ip, port) address on which the server is
-        #: configured to listen.
+        #: `EventServer`: The server which will handle the event requests.
         self.server = server
 
     def run(self):
@@ -219,10 +221,14 @@ class EventListener(EventListenerBase):
         # Send a dummy request in case the http server is currently listening
         try:
             # pylint: disable=R1732
-            urlopen(f"http://{address[0]}:{address[1]}/")
-        except URLError:
+            urlopen(
+                f"http://{address[0]}:{address[1]}/",
+                timeout=STOP_LISTENING_TIMEOUT,
+            )
+        except OSError:
             # If the server is already shut down, we receive a socket error,
-            # which we ignore.
+            # and if it doesn't respond in time, a timeout. Both are ignored.
+            # (URLError and socket timeouts are both subclasses of OSError.)
             pass
         # wait for the thread to finish, with a timeout of one second
         # to ensure the main thread does not hang
@@ -305,7 +311,7 @@ class Subscription(SubscriptionBase):
                 request should be made. If None (the default), use the timeout
                 requested on subscription.
             is_autorenew (bool, optional): Whether this is an autorenewal.
-                Default 'False'.
+                Default `False`.
             strict (bool, optional): If True and an Exception occurs during
                 execution, the Exception will be raised or, if False, the
                 Exception will be logged and the Subscription instance will be
@@ -394,10 +400,10 @@ class Subscription(SubscriptionBase):
             if method != "UNSUBSCRIBE":
                 raise
 
-        # Ignore "412 Client Error: Precondition Failed for url:" from
-        # rebooted speakers. The reboot will have unsubscribed us which is
-        # what we are trying to do.
-        if response and response.status_code != 412:
+        # Ignore error responses to unsubscribe, such as "412 Client Error:
+        # Precondition Failed for url:" from rebooted speakers. The reboot
+        # will have unsubscribed us which is what we are trying to do.
+        if method != "UNSUBSCRIBE":
             response.raise_for_status()
 
         if response and success:
@@ -405,12 +411,11 @@ class Subscription(SubscriptionBase):
         if unconditional:
             unconditional()
 
-    # pylint: disable=inconsistent-return-statements
     def _wrap(self, method, strict, *args, **kwargs):
         """This is a wrapper for `Subscription.subscribe`, `Subscription.renew`
         and `Subscription.unsubscribe` which:
 
-            * Returns the`Subscription` instance.
+            * Returns the `Subscription` instance.
             * If an Exception has occurred:
 
                 * Cancels the Subscription (unless the Exception was caused by
@@ -476,11 +481,10 @@ class Subscription(SubscriptionBase):
                 else:
                     raise  # pylint: disable=raising-bad-type
 
-            else:
-                # Return the Subscription to the function that
-                # called subscribe, renew or unsubscribe (unless an
-                # Exception occurred and it was reraised above)
-                return self  # pylint: disable=lost-exception
+            # Return the Subscription to the function that
+            # called subscribe, renew or unsubscribe (unless an
+            # Exception occurred and it was reraised above)
+            return self
 
 
 subscriptions_map = SubscriptionsMap()  # pylint: disable=C0103

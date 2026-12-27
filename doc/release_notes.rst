@@ -1,7 +1,7 @@
 :orphan:
 
 ..
-    This file is kept for backwards compatability, as there might be links to
+    This file is kept for backwards compatibility, as there might be links to
     it. It just links to the new per-version overview that was added in
     https://github.com/SoCo/SoCo/pull/259
 

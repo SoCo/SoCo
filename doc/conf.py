@@ -15,9 +15,16 @@
 import datetime
 import os
 import sys
+import warnings
 
 sys.path.insert(0, os.path.abspath(".."))
 import soco  # noqa: E402
+
+# The deprecated soco.ms_data_structures module is still documented, so don't
+# report its deprecation warning when autodoc imports it.
+warnings.filterwarnings(
+    "ignore", message="The soco.ms_data_structures module is deprecated"
+)
 
 # If extensions (or modules to document with autodoc) are in another directory,
 # add these directories to sys.path here. If the directory is relative to the
@@ -60,7 +67,7 @@ master_doc = "index"
 # General information about the project.
 project = "SoCo"
 copyright = f"2015-{datetime.date.today().year}, The SoCo Team"
-author = "`The SoCo Team"
+author = "The SoCo Team"
 
 # The version info for the project you're documenting, acts as replacement for
 # |version| and |release|, also used in various other places throughout the
@@ -265,7 +272,7 @@ latex_elements = {
 # (source start file, target name, title,
 #  author, documentclass [howto, manual, or own class]).
 latex_documents = [
-    (master_doc, "soco.tex", "soco Documentation", "Author", "manual"),
+    (master_doc, "soco.tex", "soco Documentation", author, "manual"),
 ]
 
 # The name of an image file (relative to this directory) to place at the top of
@@ -370,7 +377,7 @@ epub_copyright = copyright
 # The format is a list of tuples containing the path and title.
 # epub_pre_files = []
 
-# HTML files shat should be inserted after the pages created by sphinx.
+# HTML files that should be inserted after the pages created by sphinx.
 # The format is a list of tuples containing the path and title.
 # epub_post_files = []
 

@@ -95,7 +95,7 @@ Improvements
   <https://github.com/SoCo/SoCo/pull/163>`_)
 
 
-Backwards Compatability
+Backwards Compatibility
 =======================
 
 * Queue related use 0-based indexing consistently (`#103

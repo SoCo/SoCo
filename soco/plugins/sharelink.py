@@ -1,6 +1,7 @@
 """ShareLink Plugin."""
 
 import re
+from xml.sax.saxutils import escape
 
 from ..plugins import SoCoPlugin
 from ..exceptions import SoCoException
@@ -156,8 +157,9 @@ class AppleMusicShare(ShareClass):
 
     def canonical_uri(self, uri):
         # https://music.apple.com/dk/album/black-velvet/217502930?i=217503142
+        # https://music.apple.com/dk/album/black-velvet/217502930?l=en&i=217503142
         match = re.search(
-            r"https://music\.apple\.com/\w+/album/[^/]+/\d+\?i=(\d+)", uri
+            r"https://music\.apple\.com/\w+/album/[^/]+/\d+\?(?:[^#]*&)?i=(\d+)", uri
         )
         if match:
             return "song:" + match.group(1)
@@ -264,7 +266,7 @@ class ShareLinkPlugin(SoCoPlugin):
 
                 metadata = metadata_template.format(
                     item_id=magic[share_type]["key"] + encoded_uri,
-                    title=dc_title,
+                    title=escape("" if dc_title is None else str(dc_title)),
                     item_class=magic[share_type]["class"],
                     sn=service.service_number(),
                 )

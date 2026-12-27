@@ -1,5 +1,6 @@
 """Test for music_services/data_structures"""
 
+import copy
 from collections import OrderedDict
 import pytest
 from unittest.mock import PropertyMock, Mock, patch
@@ -173,7 +174,7 @@ def test_get_class():
     assert cls.__name__ == "MSTrack"
     assert issubclass(cls, data_structures.MediaMetadata)
 
-    # Test core functionality for base class Mediacolection
+    # Test core functionality for base class MediaCollection
     cls = data_structures.get_class("MediaCollectionArtist")
     assert cls.__name__ == "MSArtist"
     assert issubclass(cls, data_structures.MediaCollection)
@@ -196,7 +197,8 @@ def test_parse_response(response, correct):
 
     # Check the search result metadata
     response_data = response[correct["type"]]
-    assert results.number_returned == response_data["count"]
+    assert results.number_returned == int(response_data["count"])
+    assert results.total_matches == int(response_data["total"])
     assert results.search_type == "albums"
 
     # Check the result
@@ -295,7 +297,7 @@ class TestMetadataDictBase:
 
     def test_init(self):
         """Test normal __init__ functionality; metadata stored and camel case
-        names coverted
+        names converted
 
         """
         metadata_dict = {
@@ -311,7 +313,7 @@ class TestMetadataDictBase:
         conversion_mock = Mock()
         conversion_mock.return_value = 47
 
-        # MetadataDictBase is meant to ve overwritten, to supply
+        # MetadataDictBase is meant to be overwritten, to supply
         # valid_fields and conversion functions
         class MyClass(data_structures.MetadataDictBase):
             _types = {"trackDuration": conversion_mock}
@@ -368,7 +370,7 @@ class TestMusicServiceItem:
     @patch("soco.music_services.data_structures.form_uri")
     @patch("soco.music_services.data_structures.DidlResource")
     def test_from_music_service(self, didl_resource, form_uri, music_service_init):
-        """Test th from music service class method"""
+        """Test the from music service class method"""
         # Setup mock music service with mocked desc property
         ms = Mock()
         desc = PropertyMock(return_value="fake_desc")
@@ -403,6 +405,16 @@ class TestMusicServiceItem:
             "fake_id", "desc", "ressources", "uri", content_dict
         )
         assert item.__str__() == '<MusicServiceItem title="fake title">'
+
+    def test_copy(self):
+        """A copy keeps the metadata"""
+        content_dict = {"title": "fake title"}
+        item = data_structures.MusicServiceItem(
+            "fake_id", "desc", "ressources", "uri", content_dict
+        )
+        duplicate = copy.copy(item)
+        assert duplicate.metadata == {"title": "fake title"}
+        assert duplicate.title == "fake title"
 
     @patch("soco.music_services.data_structures.DidlItem.to_element")
     def test_to_element(self, didl_item_to_element):

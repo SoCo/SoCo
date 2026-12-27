@@ -1,24 +1,23 @@
-# Disable while we have Python 2.x compatability
-# pylint: disable=useless-object-inheritance
-
 """Functionality to support saving and restoring the current Sonos state.
 
 This is useful for scenarios such as when you want to switch to radio
 or an announcement and then back again to what was playing previously.
 
 Warning:
-    Sonos has introduced control via Amazon Alexa. A new cloud queue is
-    created and at present there appears no way to restart this
-    queue from snapshot. Currently if a cloud queue was playing it will
-    not restart.
+    Some sources cannot be restarted from a snapshot: cloud queues (for
+    example started by Amazon Alexa), and sources controlled from outside
+    Sonos, such as Spotify Connect or AirPlay (``x-sonos-vli`` URIs). If
+    one of these was playing, restoring leaves playback halted unless
+    the source is still selected, in which case it is resumed.
 
 Warning:
-    This class is designed to be created used and destroyed. It is not
+    This class is designed to be created, used and destroyed. It is not
     designed to be reused or long lived. The init sets up defaults for
     one use.
 """
 
-from .exceptions import SoCoSlaveException
+from .data_structures import playlist_track_from_queue
+from .exceptions import SoCoException, SoCoSlaveException, SoCoUPnPException
 
 
 class Snapshot:
@@ -46,9 +45,11 @@ class Snapshot:
                 Defaults to `False`.
 
         Warning:
-            It is strongly advised that you do not snapshot the queue unless
-            you really need to as it takes a very long time to restore large
-            queues as it is done one track at a time.
+            Restoring replaces a changed queue in batches of up to 16 tracks.
+            If shuffle was enabled when the queue was snapshotted, the saved
+            shuffled order becomes the underlying order when rebuilding the
+            queue. The original unshuffled order is not preserved, and the
+            speaker may generate a new shuffle order.
         """
         # The device that will be snapshotted
         self.device = device
@@ -59,6 +60,7 @@ class Snapshot:
         self.is_coordinator = False
         self.is_playing_queue = False
         self.is_playing_cloud_queue = False
+        self.is_playing_external_source = False
 
         self.volume = None
         self.mute = None
@@ -77,7 +79,10 @@ class Snapshot:
 
         # For all coordinator zones
         self.transport_state = None
+        # Whether play should be resumed at the end of the restore
+        self._resume_playback = True
 
+        self._queue_update_id = None
         self.queue = None
         # Only set the queue as a list if we are going to save it
         if snapshot_queue:
@@ -99,15 +104,22 @@ class Snapshot:
         self.media_uri = media_info["CurrentURI"]
         # Extract source from media uri - below some media URI value examples:
         #  'x-rincon-queue:RINCON_000E5859E49601400#0'
-        #       - playing a local queue always #0 for local queue)
+        #       - playing a local queue (always #0 for local queue)
         #
         #  'x-rincon-queue:RINCON_000E5859E49601400#6'
-        #       - playing a cloud queue where #x changes with each queue)
+        #       - playing a cloud queue (where #x changes with each queue)
         #
         #  -'x-rincon:RINCON_000E5859E49601400'
         #       - a slave player pointing to coordinator player
+        #
+        #  'x-sonos-vli:RINCON_000E5859E49601400:2,spotify:...'
+        #       - a source controlled from outside Sonos, e.g. Spotify
+        #         Connect or AirPlay
 
-        if self.media_uri.split(":")[0] == "x-rincon-queue":
+        scheme = self.media_uri.split(":")[0]
+        if scheme == "x-sonos-vli":
+            self.is_playing_external_source = True
+        elif scheme == "x-rincon-queue":
             # The pylint error below is a false positive, see about removing it
             # in the future
             # pylint: disable=simplifiable-if-statement
@@ -157,7 +169,7 @@ class Snapshot:
             if transport_info is not None:
                 self.transport_state = transport_info["current_transport_state"]
 
-        # Save of the current queue if we need to
+        # Save the current queue if we need to
         self._save_queue()
 
         # return if device is a coordinator (helps usage)
@@ -180,12 +192,31 @@ class Snapshot:
             self._restore_volume(fade)
 
         # Now everything is set, see if we need to be playing, stopped
-        # or paused ( only for coordinators)
+        # or paused (only for coordinators)
         if self.is_coordinator:
-            if self.transport_state == "PLAYING":
+            if self.transport_state == "PLAYING" and self._resume_playback:
                 self.device.play()
             elif self.transport_state == "STOPPED":
                 self.device.stop()
+
+    def _pause_or_stop(self):
+        """Pause playback, falling back to stopping it.
+
+        Pausing raises UPnP error 701 (transition not available) if playback
+        has stopped since the transport state was read, or if what is playing
+        can't be paused. In that case, stop instead. If stopping is not
+        available either, there is nothing playing that needs to be halted.
+        """
+        try:
+            self.device.pause()
+        except SoCoUPnPException as error:
+            if error.error_code != "701":
+                raise
+            try:
+                self.device.stop()
+            except SoCoUPnPException as stop_error:
+                if stop_error.error_code != "701":
+                    raise
 
     def _restore_coordinator(self):
         """Do the coordinator-only part of the restore."""
@@ -195,39 +226,33 @@ class Snapshot:
         transport_info = self.device.get_current_transport_info()
         if transport_info is not None:
             if transport_info["current_transport_state"] == "PLAYING":
-                self.device.pause()
+                self._pause_or_stop()
 
-        # Check if the queue should be restored
-        self._restore_queue()
-
-        # Reinstate what was playing
-
-        if self.is_playing_queue and self.playlist_position > 0:
-            # was playing from playlist
-
-            if self.playlist_position is not None:
-                # The position in the playlist returned by
-                # get_current_track_info starts at 1, but when
-                # playing from playlist, the index starts at 0
-                # if position > 0:
-                self.playlist_position -= 1
-                self.device.play_from_queue(self.playlist_position, False)
-
-            if self.track_position is not None:
-                if self.track_position != "":
+        restore_track = self.is_playing_queue and self.playlist_position
+        try:
+            self._restore_queue()
+            if restore_track:
+                # The reported position is 1-based, play_from_queue is 0-based.
+                self.device.play_from_queue(self.playlist_position - 1, False)
+                if self.track_position:
                     self.device.seek(self.track_position)
+        finally:
+            if restore_track:
+                self.device.play_mode = self.play_mode
 
-            # reinstate track, position, play mode, cross fade
-            # Need to make sure there is a proper track selected first
-            self.device.play_mode = self.play_mode
+        if restore_track:
             # cross_fade is None if it could not be read during the snapshot
             if self.cross_fade is not None:
                 self.device.cross_fade = self.cross_fade
 
-        elif self.is_playing_cloud_queue:
-            # was playing a cloud queue started by Alexa
-            # No way yet to re-start this so prevent it throwing an error!
-            pass
+        elif self.is_playing_cloud_queue or self.is_playing_external_source:
+            # Was playing a cloud queue (e.g. started by Alexa) or a source
+            # controlled from outside Sonos (e.g. Spotify Connect), which
+            # can't be reinstated from its URI. If it is still selected, it
+            # can be resumed. If something else (e.g. an alert) has replaced
+            # it, playing would only repeat that, so leave playback halted.
+            media_info = self.device.avTransport.GetMediaInfo([("InstanceID", 0)])
+            self._resume_playback = media_info["CurrentURI"] == self.media_uri
 
         else:
             # was playing a stream (radio station, file, or nothing)
@@ -245,9 +270,9 @@ class Snapshot:
         self.device.mute = self.mute
 
         # Can only change volume on device with fixed volume set to False
-        # otherwise get uPnP error, so check first. Before issuing a network
+        # otherwise get UPnP error, so check first. Before issuing a network
         # command to check, fixed volume always has volume set to 100.
-        # So only checked fixed volume if volume is 100.
+        # So only check fixed volume if volume is 100.
         if self.volume == 100:
             fixed_vol = self.device.fixed_volume
         else:
@@ -269,42 +294,46 @@ class Snapshot:
                 self.device.volume = self.volume
 
     def _save_queue(self):
-        """Save the current state of the queue."""
-        if self.queue is not None:
-            # Maximum batch is 486, anything larger will still only
-            # return 486
-            batch_size = 400
-            total = 0
-            num_return = batch_size
+        """Save every page from a single queue revision."""
+        if self.queue is None:
+            return
 
-            # Need to get all the tracks in batches, but Only get the next
-            # batch if all the items requested were in the last batch
-            while num_return == batch_size:
-                queue_items = self.device.get_queue(total, batch_size)
-                # Check how many entries were returned
-                num_return = len(queue_items)
-                # Make sure the queue is not empty
-                if num_return > 0:
-                    self.queue.append(queue_items)
-                # Update the total that have been processed
-                total = total + num_return
+        start = 0
+        while True:
+            page = self.device.get_queue(start, 400)
+            if start and page.update_id != self._queue_update_id:
+                raise SoCoException("Queue changed while reading snapshot")
+            self._queue_update_id = page.update_id
+            if page:
+                self.queue.append(page)
+            start += len(page)
+            if start >= page.total_matches:
+                return
+            if not page:
+                raise SoCoException("Incomplete queue returned by speaker")
 
     def _restore_queue(self):
-        """Restore the previous state of the queue.
+        """Leave an unchanged queue intact, otherwise rebuild it in batches."""
+        if self.queue is None:
+            return
+        if self._queue_update_id is not None:
+            if self.device.get_queue_info()["update_id"] == self._queue_update_id:
+                return
 
-        Note:
-            The restore currently adds the items back into the queue
-            using the URI, for items the Sonos system already knows about
-            this is OK, but for other items, they may be missing some of
-            their metadata as it will not be automatically picked up.
-        """
-        if self.queue is not None:
-            # Clear the queue so that it can be reset
-            self.device.clear_queue()
-            # Now loop around all the queue entries adding them
-            for queue_group in self.queue:
-                for queue_item in queue_group:
-                    self.device.add_uri_to_queue(queue_item.get_uri())
+        # Keep the saved track at its browsed position until the seek.
+        if (
+            self.is_playing_queue
+            and self.playlist_position
+            and self.queue
+            and self.device.shuffle
+        ):
+            self.device.play_mode = "NORMAL"
+        self.device.clear_queue()
+        for page in self.queue:
+            # The batch parser accepts the same metadata as saved playlists.
+            self.device.add_multiple_to_queue(
+                [playlist_track_from_queue(item, "SQ:0") for item in page]
+            )
 
     def __enter__(self):
         self.snapshot()

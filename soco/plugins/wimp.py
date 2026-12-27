@@ -4,25 +4,35 @@
 
 import locale
 import socket
+import warnings
 
 import requests
 
 from ..exceptions import SoCoUPnPException, UnknownXMLStructure
-from ..ms_data_structures import (
-    MSAlbum,
-    MSAlbumList,
-    MSArtist,
-    MSArtistTracklist,
-    MSCollection,
-    MSFavorites,
-    MSPlaylist,
-    MSTrack,
-    get_ms_item,
-)
 from ..services import MusicServices
 from ..utils import really_utf8
 from ..xml import XML
 from .__init__ import SoCoPlugin
+
+# This plugin still depends on the deprecated ms_data_structures module, so
+# don't show its deprecation warning to users of the plugin
+with warnings.catch_warnings():
+    warnings.filterwarnings(
+        "ignore",
+        message="The soco.ms_data_structures module is deprecated",
+        category=UserWarning,
+    )
+    from ..ms_data_structures import (
+        MSAlbum,
+        MSAlbumList,
+        MSArtist,
+        MSArtistTracklist,
+        MSCollection,
+        MSFavorites,
+        MSPlaylist,
+        MSTrack,
+        get_ms_item,
+    )
 
 __all__ = ["Wimp"]
 
@@ -30,6 +40,8 @@ __all__ = ["Wimp"]
 def _post(url, headers, body, retries=3, timeout=3.0):
     """Try 3 times to request the content.
 
+    :param url: The URL to post to
+    :type url: str
     :param headers: The HTTP headers
     :type headers: dict
     :param body: The body of the HTTP post
@@ -46,7 +58,7 @@ def _post(url, headers, body, retries=3, timeout=3.0):
         try:
             out = requests.post(url, headers=headers, data=body, timeout=timeout)
         # Due to a bug in requests, the post command will sometimes fail to
-        # properly wrap a socket.timeout exception in requests own exception.
+        # properly wrap a socket.timeout exception in requests' own exception.
         # See https://github.com/kennethreitz/requests/issues/2045
         # Until this is fixed, we need to catch both types of exceptions
         except (requests.exceptions.Timeout, socket.timeout) as exception:
@@ -65,13 +77,13 @@ def _ns_tag(ns_id, tag):
         variable NS
     :type ns_id: str
     :param tag: The tag
-    :type str: str
+    :type tag: str
     """
     return "{{{}}}{}".format(NS[ns_id], tag)
 
 
 def _get_header(soap_action):
-    """Return the HTTP for SOAP Action.
+    """Return the HTTP header for SOAP Action.
 
     :param soap_action: The soap action to include in the header. Can be either
         'search' or 'get_metadata'
@@ -104,7 +116,7 @@ class Wimp(SoCoPlugin):
         There is an (apparent) in-consistency in the use of one data
         type from the Wimp service. When searching for playlists, the XML
         returned by the Wimp server indicates, that the type is an 'album
-        list', and it thus suggest, that this type is used for a list of
+        list', and it thus suggests, that this type is used for a list of
         tracks (as expected for a playlist), and this data type is reported
         to be playable. However, when browsing the music tree, the Wimp
         server will return items of 'album list' type, but in this case it
@@ -129,7 +141,7 @@ class Wimp(SoCoPlugin):
 
         :param soco: The soco instance to retrieve the session ID for the music
             service
-        :type: :py:class:`soco.SoCo`
+        :type soco: :py:class:`soco.SoCo`
         :param username: The username for the music service
         :type username: str
         :param retries: The number of times to retry before giving up
@@ -145,7 +157,7 @@ class Wimp(SoCoPlugin):
             If you are using a phone number as the username and are
             experiencing problems connecting, then try to prepend the area
             code (no + or 00). I.e. if your phone number is 12345678 and you
-            are from denmark, then use 4512345678. This must be set up the
+            are from Denmark, then use 4512345678. This must be set up the
             same way in the Sonos device.  For details see `here
             <https://wimp.zendesk.com/hc/da/articles/204311810-Hvorfor-kan
             -jeg-ikke-logge-p%C3%A5-WiMP-med-min-Sonos-n%C3%A5r-jeg-har-et
@@ -273,8 +285,8 @@ class Wimp(SoCoPlugin):
     def browse(self, ms_item=None):
         """Return the sub-elements of item or of the root if item is None
 
-        :param item: Instance of sub-class of
-            :py:class:`soco.data_structures.MusicServiceItem`. This object must
+        :param ms_item: Instance of sub-class of
+            :py:class:`soco.ms_data_structures.MusicServiceItem`. This object must
             have item_id, service_id and extended_id properties
 
         Note:
@@ -283,8 +295,8 @@ class Wimp(SoCoPlugin):
         Note:
             This plugin cannot yet set the parent ID of the results
             correctly when browsing
-            :py:class:`soco.data_structures.MSFavorites` and
-            :py:class:`soco.data_structures.MSCollection` elements.
+            :py:class:`soco.ms_data_structures.MSFavorites` and
+            :py:class:`soco.ms_data_structures.MSCollection` elements.
 
         """
         # Check for correct service
@@ -338,9 +350,9 @@ class Wimp(SoCoPlugin):
 
         :param item_id: The ID of the music library item
         :type item_id: str
-        :param cls: The class of the music service item
-        :type cls: Sub-class of
-            :py:class:`soco.data_structures.MusicServiceItem`
+        :param item_class: The class of the music service item
+        :type item_class: Sub-class of
+            :py:class:`soco.ms_data_structures.MusicServiceItem`
 
         The extended id can be something like 00030020trackid_22757082
         where the id is just trackid_22757082. For classes where the prefix is
@@ -359,7 +371,7 @@ class Wimp(SoCoPlugin):
         :type item_content: dict
         :param item_class: The class of the item
         :type item_class: Sub-class of
-            :py:class:`soco.data_structures.MusicServiceItem`
+            :py:class:`soco.ms_data_structures.MusicServiceItem`
         """
         extension = None
         if "mime_type" in item_content:
@@ -425,8 +437,8 @@ class Wimp(SoCoPlugin):
          </s:Body>
 
         .. note:: The XML contains index and count, but the service does not
-        seem to respect them, so therefore they have not been included as
-        arguments.
+            seem to respect them, so therefore they have not been included as
+            arguments.
         """
         xml = self._base_body()
 
@@ -498,7 +510,7 @@ SOAP_ACTION = {
     "search": '"http://www.sonos.com/Services/1.1#search"',
 }
 # Note UPnP exception 802 while trying to add a Wimp track indicates that these
-# are tracks that not available in Wimp. Do something with that.
+# are tracks that are not available in Wimp. Do something with that.
 EXCEPTION_STR_TO_CODE = {"unknown": 20000, "ItemNotFound": 20001}
 SEARCH_PREFIX = "00020064{search_type}:{search}"
 ID_PREFIX = {

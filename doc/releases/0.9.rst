@@ -70,7 +70,7 @@ Improvements
 * Event-subscriptions can be auto-renewed (`#179
   <https://github.com/SoCo/SoCo/pull/179>`_)
 
-* The ``SoCo`` class can replaced by a custom implementation (`#180
+* The ``SoCo`` class can be replaced by a custom implementation (`#180
   <https://github.com/SoCo/SoCo/pull/180>`_)
 
 * The cache can be globally disabled (`#180
@@ -90,7 +90,7 @@ Improvements
   size with ``queue.total_matches``.
 
 
-Backwards Compatability
+Backwards Compatibility
 =======================
 
 * Music library methods return container objects instead of dicts and lists (see

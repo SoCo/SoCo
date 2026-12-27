@@ -25,7 +25,7 @@ For SoCo developers
 * **Added unit testing framework:** A unit testing framework has been
   added to *SoCo* and unit tests has been written for 30% of the
   methods in the ``SoCo`` class. Please consider supplementing any new
-  functionality with the appropriate unit tests and fell free to write
+  functionality with the appropriate unit tests and feel free to write
   unit tests for any of the methods that are still missing.
 
 Coming next

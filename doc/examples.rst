@@ -3,10 +3,10 @@
 Examples
 ========
 
-This page contains collection of small examples to show of the features of
+This page contains a collection of small examples to show off the features of
 *SoCo* and hopefully get you well started with the library.
 
-All examples are shown as if entered in the Python interpreter (as apposed to
+All examples are shown as if entered in the Python interpreter (as opposed to
 executed from a file) because that makes it easy to incorporate output in the
 code listings.
 
@@ -213,11 +213,11 @@ Getting the queue is done with the :meth:`~soco.core.SoCo.get_queue` method::
 
   >>> queue = device.get_queue()
   >>> queue
-  Queue(items=[<DidlMusicTrack 'b'Blackened'' at 0x7f2237006dd8>, ..., <DidlMusicTrack 'b'Dyers Eve'' at 0x7f2237006828>])
+  Queue(items=[<DidlMusicTrack 'Blackened' at 0x7f2237006dd8>, ..., <DidlMusicTrack 'Dyers Eve' at 0x7f2237006828>])
 
 The returned :class:`~soco.data_structures.Queue` object is a sequence
 of items from the queue, meaning that it can be iterated over and its
-length aquired with :func:`len`::
+length acquired with :func:`len`::
 
   >>> len(queue)
   9
@@ -253,6 +253,63 @@ Clearing the queue is done with the
   >>> queue = device.get_queue()
   >>> len(queue)
   0
+
+.. _examples_favorites:
+
+Adding, playing and removing favorites
+--------------------------------------
+
+Use :meth:`~soco.favorites.Favorites.get` to browse Sonos Favorites.
+The speaker filters by category before applying the requested page size::
+
+  >>> favorites = device.favorites.get(complete_result=True)
+  >>> stations = device.favorites.get(category="stations", max_items=10)
+
+The same filter is available on
+:meth:`~soco.music_library.MusicLibrary.get_sonos_favorites`. Categories
+can overlap. For example, an album can also be a browse-only shortcut.
+
+Use :meth:`~soco.favorites.Favorites.add` to add a music library item to
+Sonos Favorites. For example, assuming the library contains an album with
+at least one track::
+
+  >>> album = device.music_library.get_albums(max_items=1)[0]
+  >>> track = device.music_library.browse(album, max_items=1)[0]
+  >>> favorite = device.favorites.add(track)
+
+A custom internet radio stream can also be added as a favorite using a
+:class:`~soco.data_structures.DidlAudioBroadcast`.
+Replace the example stream URL with your own::
+
+  >>> from soco.data_structures import DidlAudioBroadcast, DidlResource
+  >>> station = DidlAudioBroadcast(
+  ...     title="My Station",
+  ...     parent_id="R:0/0",
+  ...     item_id="R:0/0/my-station",
+  ...     resources=[
+  ...         DidlResource(
+  ...             uri="x-rincon-mp3radio://https://example.com/stream.mp3",
+  ...             protocol_info="x-rincon-mp3radio:*:*:*",
+  ...         )
+  ...     ],
+  ... )
+  >>> favorite = device.favorites.add(station)
+
+The station is stored in Sonos Favorites, not the legacy My Radio Stations
+container. To queue a track or album, play a stream directly, or skip a
+browse-only shortcut, use the favorite's playback properties::
+
+  >>> if favorite.is_queueable:
+  ...     device.add_to_queue(favorite.reference)
+  ... elif favorite.is_playable:
+  ...     device.play_uri(favorite.get_uri(), meta=favorite.resource_meta_data)
+
+Adding a favorite to the queue leaves playback unchanged. To start it, pass
+the position returned by ``add_to_queue`` minus one to ``play_from_queue``.
+
+To remove a favorite, use :meth:`~soco.favorites.Favorites.remove`::
+
+  >>> device.favorites.remove(favorite)
 
 Listing and deleting music library shares
 -----------------------------------------

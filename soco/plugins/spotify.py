@@ -7,7 +7,7 @@ forewarn of the deprecation.
 
 Please consider moving to the new general music services code (in
 soco.music_services.music_service), that makes it possible to
-retrived information about the available media from all music
+retrieve information about the available media from all music
 services. A short intro for how to use the new code is available
 in the API documentation:
 
@@ -17,7 +17,7 @@ soco.music_services.music_service.html
 and for some information about how to add items from the music
 services to the queue, see this gist:
 
- * https://gist.github.com/lawrenceakka/2d21dca590b4fa7e3af2"
+ * https://gist.github.com/lawrenceakka/2d21dca590b4fa7e3af2
 
 This deprecation notification will be deleted for the second release
 after 0.12.

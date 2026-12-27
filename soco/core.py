@@ -4,6 +4,7 @@ the main entry to the SoCo functionality
 """
 
 import datetime
+import ipaddress
 import logging
 import re
 import socket
@@ -11,7 +12,6 @@ from functools import wraps
 import urllib.parse
 from xml.sax.saxutils import escape
 from xml.parsers.expat import ExpatError
-import warnings
 import xmltodict
 
 
@@ -26,15 +26,20 @@ from .data_structures import (
     DidlPlaylistContainer,
     DidlResource,
     Queue,
+    playlist_track_from_queue,
     to_didl_string,
 )
 from .data_structures_entry import from_didl_string
+from .device_features import get_device_features
 from .exceptions import (
+    DIDLMetadataError,
     SoCoSlaveException,
     SoCoUPnPException,
     NotSupportedException,
     SoCoNotVisibleException,
+    SoCoException,
 )
+from . import update
 from .favorites import Favorites
 from .music_library import MusicLibrary
 from .services import (
@@ -48,10 +53,15 @@ from .services import (
     MusicServices,
     AudioIn,
     GroupRenderingControl,
+    GroupManagement,
+    QPlay,
+    MS_ConnectionManager,
+    MR_ConnectionManager,
+    Queue as QueueService,
+    VirtualLineIn,
 )
 from .utils import (
     camel_to_underscore,
-    deprecated,
     really_utf8,
 )
 from .xml import XML
@@ -85,7 +95,72 @@ AUDIO_INPUT_FORMATS = {
 }
 
 
+# The low 16 bits of HTAudioIn identify the native stream format.
+_AUDIO_INPUT_CODECS = {
+    2: "PCM",
+    # PCM that carries no audio, labelled as in AUDIO_INPUT_FORMATS
+    22: "PCM",
+    56: "Dolby",
+    57: "Dolby",
+    58: "Dolby Digital Plus",
+    59: "Dolby Atmos (DD+)",
+    60: "Dolby TrueHD",
+    61: "Dolby Atmos (TrueHD)",
+    62: "Dolby Multichannel PCM",
+    63: "Dolby Atmos (MAT)",
+    64: "MPEG AAC",
+    65: "DTS",
+    66: "DTS",
+    67: "DTS",
+}
+
+
+def _decode_audio_input_format(format_code):
+    """Decode a packed native home theater input format."""
+    # Keep the existing format labels, including legacy unencoded values.
+    if format_code in AUDIO_INPUT_FORMATS:
+        return AUDIO_INPUT_FORMATS[format_code]
+
+    codec = format_code & 0xFFFF
+    ground_channels = format_code >> 24
+    lfe_channels = (format_code >> 20) & 0xF
+    height_channels = (format_code >> 16) & 0xF
+
+    # Native firmware identifies these as non-audio input states.
+    if codec in (0, 19, 20, 21):
+        return "No input" if codec in (0, 21) else "No audio"
+    if codec == 1 or 23 <= codec <= 55:
+        return "Unsupported"
+
+    if codec not in _AUDIO_INPUT_CODECS:
+        message = f"Unknown audio input format: {format_code}"
+        _LOG.debug(message)
+        return message
+
+    label = _AUDIO_INPUT_CODECS[codec]
+    if codec in (2, 22) and ground_channels + lfe_channels + height_channels > 2:
+        label = "Multichannel PCM"
+    suffix = " no audio" if codec == 22 else ""
+
+    if not (ground_channels or lfe_channels or height_channels):
+        return label + suffix
+
+    channels = f"{ground_channels}.{lfe_channels}"
+    if height_channels:
+        channels = f"{channels}.{height_channels}"
+    return f"{label} {channels}{suffix}"
+
+
 _LOG = logging.getLogger(__name__)
+
+
+def _is_ipv6_address(address):
+    """Return whether ``address`` is a valid IPv6 address string."""
+    try:
+        ipaddress.IPv6Address(address)
+    except ValueError:
+        return False
+    return True
 
 
 def _create_uri_didl_item(uri, title, mime_type):
@@ -110,8 +185,8 @@ class _ArgsSingleton(type):
 
     For example:
 
-    >>> class ArgsSingletonBase(object):
-    ...     __metaclass__ = _ArgsSingleton
+    >>> class ArgsSingletonBase(metaclass=_ArgsSingleton):
+    ...     pass
     ...
     >>> class First(ArgsSingletonBase):
     ...     _class_group = "greeting"
@@ -147,15 +222,8 @@ class _ArgsSingleton(type):
         return cls._instances[key][instance_key]
 
 
-class _SocoSingletonBase(  # pylint: disable=no-init
-    _ArgsSingleton("ArgsSingletonMeta", (object,), {})
-):
-    """The base class for the SoCo class.
-
-    Uses a Python 2 and 3 compatible method of declaring a metaclass. See, eg,
-    here: http://www.artima.com/weblogs/viewpost.jsp?thread=236234 and
-    here: http://mikewatkins.ca/2008/11/29/python-2-and-3-metaclasses/
-    """
+class _SocoSingletonBase(metaclass=_ArgsSingleton):
+    """The base class for the SoCo class."""
 
 
 def only_on_master(function):
@@ -180,7 +248,7 @@ def only_on_soundbars(function):
 
     @wraps(function)
     def inner_function(self, *args, **kwargs):
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             raise NotSupportedException(
                 "The device is not a soundbar and doesn't support %s."
                 % function.__name__
@@ -257,12 +325,17 @@ class SoCo(_SocoSingletonBase):
         player_name
         uid
         household_id
+        muse_household_id
+        customer_id
         is_visible
         is_bridge
         is_coordinator
+        features
+        is_home_theater_source
         is_soundbar
         is_satellite
         has_satellites
+        supports_sub_crossover
         sub_crossover
         sub_enabled
         sub_gain
@@ -283,7 +356,6 @@ class SoCo(_SocoSingletonBase):
         soundbar_audio_input_format
         supports_fixed_volume
         fixed_volume
-        soundbar_audio_input_format
         soundbar_audio_input_format_code
         trueplay
         status_light
@@ -291,7 +363,7 @@ class SoCo(_SocoSingletonBase):
         voice_service_configured
         mic_enabled
 
-    ..  rubric:: Playlists and Favorites
+    ..  rubric:: Playlists
     ..  autosummary::
 
         get_sonos_playlists
@@ -304,9 +376,6 @@ class SoCo(_SocoSingletonBase):
         move_in_sonos_playlist
         remove_from_sonos_playlist
         get_sonos_playlist_by_attr
-        get_favorite_radio_shows
-        get_favorite_radio_stations
-        get_sonos_favorites
 
     ..  rubric:: Miscellaneous
     ..  autosummary::
@@ -365,6 +434,10 @@ class SoCo(_SocoSingletonBase):
         try:
             socket.inet_aton(ip_address)
         except OSError as error:
+            if _is_ipv6_address(ip_address):
+                raise ValueError(
+                    f"SoCo does not support IPv6 addresses: {ip_address}"
+                ) from error
             raise ValueError("Not a valid IP address string") from error
         #: The speaker's ip address
         self.ip_address = ip_address
@@ -376,6 +449,12 @@ class SoCo(_SocoSingletonBase):
 
         # The services which we use
         # pylint: disable=invalid-name
+        self.groupManagement = GroupManagement(self)
+        self.qPlay = QPlay(self)
+        self.msConnectionManager = MS_ConnectionManager(self)
+        self.mrConnectionManager = MR_ConnectionManager(self)
+        self.queue = QueueService(self)
+        self.virtualLineIn = VirtualLineIn(self)
         self.avTransport = AVTransport(self)
         self.contentDirectory = ContentDirectory(self)
         self.deviceProperties = DeviceProperties(self)
@@ -392,6 +471,7 @@ class SoCo(_SocoSingletonBase):
         self.favorites = Favorites(self)
 
         # Some private attributes
+        self._features = None
         self._boot_seqnum = None
         self._channel_map = None
         self._ht_sat_chan_map = None
@@ -401,12 +481,13 @@ class SoCo(_SocoSingletonBase):
         self._has_satellites = False
         self._satellite_parent = None
         self._channel = None
-        self._is_soundbar = None
         self._voice_config_state = None
         self._mic_enabled = None
         self._player_name = None
         self._uid = None
         self._household_id = None
+        self._muse_household_id = None
+        self._customer_id = None
 
         _LOG.debug("Created SoCo instance for ip: %s", ip_address)
 
@@ -493,6 +574,43 @@ class SoCo(_SocoSingletonBase):
         return self._household_id
 
     @property
+    def muse_household_id(self):
+        """str: A unique cloud identifier for all players in a household.
+
+        The Muse HouseholdID is a superset of the Household ID, as it contains
+        the Household ID along with a period and an additional 20 characters.
+
+        Looks like: ``'Sonos_asahHKgjgJGjgjGjggjJgjJG34.MrEV2m1PksLuGfH03njh'``
+        """
+        if self._muse_household_id is None:
+            self._muse_household_id = (
+                self.zoneGroupTopology.GetZoneGroupAttributes().get(
+                    "CurrentMuseHouseholdId"
+                )
+            )
+        return self._muse_household_id
+
+    @property
+    def customer_id(self):
+        """str: A unique identifier of the system owner of household.
+
+        Also known as the ``sonos_account_id`` or simply ``account_id``.
+
+        Privacy Note: This value is the identity of the owner's Sonos Account.
+        Treat it as private and do not include it in logs or bug reports.
+
+        SoCo debug logs include raw response. The ``customer_id`` will
+        appear in the logs if debug logging is enabled.
+
+        Looks like: ``'198765432'``
+        """
+        if self._customer_id is None:
+            self._customer_id = self.systemProperties.GetString(
+                [("VariableName", "R_CustomerID")]
+            )["StringValue"]
+        return self._customer_id
+
+    @property
     def is_visible(self):
         """bool: Is this zone visible?
 
@@ -545,10 +663,9 @@ class SoCo(_SocoSingletonBase):
 
     @property
     def is_subwoofer(self):
-        """bool: Is this zone a subwoofer?"""
-        if self.channel == "SW":
-            return True
-        return False
+        """bool: Is this player a Sonos Sub?"""
+        # Check the topology first: it avoids fetching the device description.
+        return self.channel == "SW" or bool(self.features["SUB"])
 
     @property
     def has_subwoofer(self):
@@ -557,14 +674,10 @@ class SoCo(_SocoSingletonBase):
         Only provides reliable results when called on the soundbar
         or subwoofer devices if configured in a home theater setup.
 
-        Sonos Amp devices support a directly-connected 3rd party subwoofer
-        connected over RCA. This property is always enabled for those devices.
+        Players with a wired subwoofer output always report True,
+        regardless of whether a subwoofer is connected.
         """
-        if not self.speaker_info:
-            self.get_speaker_info()
-
-        model_name = self.speaker_info["model_name"].lower()
-        if model_name.endswith("sonos amp"):
+        if self._feature_or_model("SUB_OUT", "sonos amp"):
             return True
 
         self.zone_group_state.poll(self)
@@ -591,16 +704,33 @@ class SoCo(_SocoSingletonBase):
         return self._channel
 
     @property
+    def features(self):
+        """dict: Named feature flags from the device description.
+
+        True or False indicates whether a reported flag is set. None
+        indicates the corresponding feature word is missing or invalid.
+        Refresh with :meth:`get_speaker_info` using ``refresh=True``.
+        """
+        if self._features is None:
+            self.get_speaker_info(refresh=bool(self.speaker_info))
+        return self._features.copy()
+
+    def _feature_or_model(self, feature, models):
+        """Use the feature flag, or a legacy model check when unavailable."""
+        supported = self.features[feature]
+        if supported is not None:
+            return supported
+        return (self.speaker_info.get("model_name") or "").lower().endswith(models)
+
+    @property
+    def is_home_theater_source(self):
+        """bool: Is this player a home theater source (including Amp)?"""
+        return self._feature_or_model("HT_SOURCE", SOUNDBARS)
+
+    @property
     def is_soundbar(self):
-        """bool: Is this zone a soundbar (i.e. has night mode etc.)?"""
-        if self._is_soundbar is None:
-            if not self.speaker_info:
-                self.get_speaker_info()
-
-            model_name = self.speaker_info["model_name"].lower()
-            self._is_soundbar = any(model_name.endswith(s) for s in SOUNDBARS)
-
-        return self._is_soundbar
+        """bool: Is this a home theater source (historically including Amp)?"""
+        return self.is_home_theater_source
 
     @property
     def is_arc_ultra_soundbar(self):
@@ -621,6 +751,17 @@ class SoCo(_SocoSingletonBase):
             self.get_speaker_info()
 
         return self.speaker_info["model_name"].lower().endswith(ULTRA_SOUNDBARS)
+
+    @property
+    def supports_multilevel_speech_enhancement(self):
+        """bool: Supports a separate speech enhancement switch and level.
+
+        Sonos controllers identify this support by hardware model number.
+        The presence of the EQ fields alone does not establish support.
+        """
+        if not self.speaker_info:
+            self.get_speaker_info()
+        return self.speaker_info.get("model_number") in ("S45", "S59")
 
     @property
     def play_mode(self):
@@ -891,12 +1032,12 @@ class SoCo(_SocoSingletonBase):
            If you have information on these please add to this doc string.
 
         .. note:: A change in Sonos® (as of at least version 6.4.2)
-           means that the devices no longer accepts ordinary ``http:``
+           means that the devices no longer accept ordinary ``http:``
            and ``https:`` URIs for radio stations. This method has the
-           option to replaces these prefixes with the one that Sonos®
+           option to replace these prefixes with the one that Sonos®
            expects: ``x-rincon-mp3radio:`` by using the
            "force_radio=True" parameter.  A few streams may fail if
-           not forced to to Radio format.
+           not forced to Radio format.
 
         """
         if mime_type and force_radio:
@@ -936,7 +1077,13 @@ class SoCo(_SocoSingletonBase):
 
     @only_on_master
     def pause(self):
-        """Pause the currently playing track."""
+        """Pause the currently playing track.
+
+        Raises:
+            SoCoUPnPException: UPnP Error 701 (Transition not available) if
+                there is nothing to pause, e.g. the speaker is stopped. See
+                :ref:`upnp_errors`.
+        """
         self.avTransport.Pause([("InstanceID", 0), ("Speed", 1)])
 
     @only_on_master
@@ -1070,6 +1217,35 @@ class SoCo(_SocoSingletonBase):
         )
 
     @property
+    def volume_limit(self):
+        """int: The speaker's volume limit as a percentage.
+
+        An integer between 1 and 100, where 100 means no limit.
+
+        The limit applies to the whole room, so on a bonded set (such as a
+        stereo pair) setting it on one speaker sets it for all of them. It
+        does not change the values reported by `volume`.
+        """
+        response = self.renderingControl.GetEQ(
+            [("InstanceID", 0), ("EQType", "VolumeScalingFactor")]
+        )
+        return int(response["CurrentValue"])
+
+    @volume_limit.setter
+    def volume_limit(self, limit):
+        """Set the speaker's volume limit (1 to 100)."""
+        if not 1 <= limit <= 100:
+            raise ValueError("Value must be [1, 100]")
+
+        self.renderingControl.SetEQ(
+            [
+                ("InstanceID", 0),
+                ("EQType", "VolumeScalingFactor"),
+                ("DesiredValue", int(limit)),
+            ]
+        )
+
+    @property
     def bass(self):
         """int: The speaker's bass EQ.
 
@@ -1146,6 +1322,36 @@ class SoCo(_SocoSingletonBase):
             ]
         )
 
+    def reset_basic_eq(self):
+        """Reset bass, treble, loudness and left/right balance to defaults.
+
+        The reset applies to the whole room, so on a bonded set (such as a
+        stereo pair) it resets all of its speakers.
+
+        Returns:
+            dict: The values after the reset, in the same form as the
+            corresponding properties, e.g. ``{"bass": 0, "treble": 0,
+            "loudness": True, "balance": (100, 100)}``.
+        """
+        response = self.renderingControl.ResetBasicEQ([("InstanceID", 0)])
+        return {
+            "bass": int(response["Bass"]),
+            "treble": int(response["Treble"]),
+            "loudness": response["Loudness"] == "1",
+            "balance": (int(response["LeftVolume"]), int(response["RightVolume"])),
+        }
+
+    def reset_extended_eq(self, eq_type):
+        """Reset an extended EQ category to defaults.
+
+        Categories include ``Sub``, ``HT_Dialog``, ``HT_Surround`` and
+        ``HT_HeightChannel``. Supported categories depend on the speaker.
+
+        Raises:
+            SoCoUPnPException: if the speaker does not support ``eq_type``.
+        """
+        self.renderingControl.ResetExtEQ([("InstanceID", 0), ("EQType", eq_type)])
+
     @property
     def surround_enabled(self):
         """bool: Reports if the home theater surround speakers are enabled.
@@ -1154,7 +1360,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1179,13 +1385,18 @@ class SoCo(_SocoSingletonBase):
         )
 
     @property
+    def supports_sub_crossover(self):
+        """bool: Does this player support tunable subwoofer crossover?"""
+        return self._feature_or_model("TUNABLE_CROSSOVER", "sonos amp")
+
+    @property
     def sub_crossover(self):
         """int: Reports the current subwoofer crossover frequency in Hz.
 
-        Only supported on Amp devices.
+        Only supported on players with tunable crossover. A Sub can report
+        0, which is outside the usual 50-110 Hz range.
         """
-        model_name = self.speaker_info["model_name"].lower()
-        if not model_name.endswith("sonos amp"):
+        if not self.supports_sub_crossover:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1195,19 +1406,19 @@ class SoCo(_SocoSingletonBase):
 
     @sub_crossover.setter
     def sub_crossover(self, frequency):
-        """Set the subwoofer crossover frequency. Only supported on Amp devices.
+        """Set the subwoofer crossover frequency on a supported player.
 
         :param frequency: Desired subwoofer crossover frequency in Hz
+            (50 to 110), or 0 to restore the value that a Sub can report
         :type frequency: int
         """
-        model_name = self.speaker_info["model_name"].lower()
-        if not model_name.endswith("sonos amp"):
+        if not self.supports_sub_crossover:
             message = "Subwoofer crossover not supported on this device."
             raise NotSupportedException(message)
 
-        if not 50 <= frequency <= 110:
+        if frequency != 0 and not 50 <= frequency <= 110:
             raise ValueError(
-                "Invalid value, must be integer between 50 and 110 inclusive"
+                "Invalid value, must be 0 or an integer between 50 and 110 inclusive"
             )
 
         self.renderingControl.SetEQ(
@@ -1337,7 +1548,7 @@ class SoCo(_SocoSingletonBase):
 
         Returns the current value or None if not supported.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1355,7 +1566,7 @@ class SoCo(_SocoSingletonBase):
         :raises NotSupportedException: If device does not support audio delay.
         :raises ValueError: If provided delay is not an acceptable value.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             message = "This device does not support audio delay"
             raise NotSupportedException(message)
 
@@ -1376,7 +1587,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1408,7 +1619,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1443,7 +1654,7 @@ class SoCo(_SocoSingletonBase):
 
         Note: does not apply to TV playback.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1482,7 +1693,7 @@ class SoCo(_SocoSingletonBase):
     def surround_volume_tv(self):
         """Get the relative volume for surround speakers in TV
         playback mode. Ranges from -15 to +15."""
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1522,7 +1733,7 @@ class SoCo(_SocoSingletonBase):
         """Return the relative volume for surround speakers in music mode,
         in the range -15 to +15.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1572,7 +1783,7 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.is_ultra_soundbar:
+        if not self.supports_multilevel_speech_enhancement:
             return None
 
         response = self.renderingControl.GetEQ(
@@ -1584,15 +1795,14 @@ class SoCo(_SocoSingletonBase):
     def speech_enhance_enabled(self, speech_mode):
         """Switch on/off the Ultra soundbar speech enhancement.
 
-        :param speech_mode: Enable or disable dialog mode
+        :param speech_mode: Enable or disable speech enhancement
         :type speech_mode: bool
         :raises NotSupportedException: If the device does not support
         speech enhancement.
         """
-        if not self.is_ultra_soundbar:
+        if not self.supports_multilevel_speech_enhancement:
             raise NotSupportedException(
-                "The device is not an Ultra soundbar and doesn't support "
-                "speech_enhance_enabled."
+                "The device does not support speech_enhance_enabled."
             )
         self.renderingControl.SetEQ(
             [
@@ -1603,13 +1813,56 @@ class SoCo(_SocoSingletonBase):
         )
 
     @property
+    def speech_enhance_level(self):
+        """int: The Ultra soundbar speech enhancement level.
+
+        Ranges from 0 (off) to 4 (max). None if not supported.
+
+        Unlike `dialog_level`, which returns a bool, this returns the raw
+        ``DialogLevel`` value so levels above 1 are preserved.
+        Note that setting `dialog_mode` or `dialog_level` to True sets
+        this level to 1.
+        """
+        if not self.supports_multilevel_speech_enhancement:
+            return None
+
+        response = self.renderingControl.GetEQ(
+            [("InstanceID", 0), ("EQType", "DialogLevel")]
+        )
+        return int(response["CurrentValue"])
+
+    @speech_enhance_level.setter
+    def speech_enhance_level(self, level):
+        """Set the Ultra soundbar speech enhancement level.
+
+        :param level: Speech enhancement level, 0 (off) to 4 (max)
+        :type level: int
+        :raises NotSupportedException: If the device does not support
+        speech enhancement levels.
+        :raises ValueError: If the level is out of range.
+        """
+        if not self.supports_multilevel_speech_enhancement:
+            raise NotSupportedException(
+                "The device does not support speech_enhance_level."
+            )
+        if not 0 <= level <= 4:
+            raise ValueError("Value must be [0, 4]")
+        self.renderingControl.SetEQ(
+            [
+                ("InstanceID", 0),
+                ("EQType", "DialogLevel"),
+                ("DesiredValue", level),
+            ]
+        )
+
+    @property
     def trueplay(self):
         """bool: Whether Trueplay is enabled on this device.
         True if on, False if off.
 
         Devices that do not support Trueplay, or which do not have
         a current Trueplay calibration, will return `None` on getting
-        the property, and  raise a `NotSupportedException` when
+        the property, and raise a `NotSupportedException` when
         setting the property.
 
         Can only be set on visible devices. Attempting to set on non-visible
@@ -1623,7 +1876,7 @@ class SoCo(_SocoSingletonBase):
 
     @trueplay.setter
     def trueplay(self, trueplay):
-        """Toggle the device's TruePlay setting. Only available to
+        """Toggle the device's Trueplay setting. Only available to
         Sonos speakers, not the Connect, Amp, etc., and only available to
         speakers that have a current Trueplay calibration.
 
@@ -1660,7 +1913,7 @@ class SoCo(_SocoSingletonBase):
         See also :func:`soundbar_audio_input_format` for obtaining a
         human-readable description of the format.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         response = self.deviceProperties.GetZoneInfo()
@@ -1677,17 +1930,12 @@ class SoCo(_SocoSingletonBase):
 
         See also :func:`soundbar_audio_input_format_code` for the raw value.
         """
-        if not self.is_soundbar:
+        if not self.is_home_theater_source:
             return None
 
         format_code = self.soundbar_audio_input_format_code
 
-        if format_code not in AUDIO_INPUT_FORMATS:
-            error_message = f"Unknown audio input format: {format_code}"
-            logging.debug(error_message)
-            return error_message
-
-        return AUDIO_INPUT_FORMATS[format_code]
+        return _decode_audio_input_format(format_code)
 
     @property
     def supports_fixed_volume(self):
@@ -1735,7 +1983,7 @@ class SoCo(_SocoSingletonBase):
 
     @property
     def zone_group_state(self):
-        """Return the assocated ZoneGroupState instance."""
+        """Return the associated ZoneGroupState instance."""
         zgs = self.zone_group_states.get(self.household_id)
         if not zgs:
             zgs = self.zone_group_states[self.household_id] = ZoneGroupState()
@@ -1781,21 +2029,26 @@ class SoCo(_SocoSingletonBase):
         return self.zone_group_state.get_visible_zones(self)
 
     def partymode(self):
-        """Put all the speakers in the network in the same group, a.k.a Party
+        """Put all the speakers in the network in the same group, a.k.a. Party
         Mode.
 
         This blog shows the initial research responsible for this:
         http://blog.travelmarx.com/2010/06/exploring-sonos-via-upnp.html
 
-        The trick seems to be (only tested on a two-speaker setup) to tell each
-        speaker which to join. There's probably a bit more to it if multiple
-        groups have been defined.
-        Args:
-            kwargs: additional arguments such as timeout.
+        Every visible zone that is not already in this zone's group is told to
+        join the group's coordinator. Zones that are already in the group are
+        left alone, so calling this when all zones are already grouped does
+        nothing.
         """
-        # Tell every other visible zone to join this one
-        # pylint: disable = expression-not-assigned
-        [zone.join(self) for zone in self.visible_zones if zone is not self]
+        group = self.group
+        if group is None:
+            # A stereo pair slave has no group of its own
+            coordinator, members = self, {self}
+        else:
+            coordinator, members = group.coordinator, group.members
+        for zone in self.visible_zones:
+            if zone not in members:
+                zone.join(coordinator)
 
     def join(self, master, **kwargs):
         """Join this speaker to another "master" speaker."""
@@ -1814,8 +2067,9 @@ class SoCo(_SocoSingletonBase):
         """Remove this speaker from a group.
 
         Seems to work ok even if you remove what was previously the group
-        master from it's own group. If the speaker was not in a group also
+        master from its own group. If the speaker was not in a group also
         returns ok.
+
         Args:
             kwargs: additional arguments such as timeout.
         """
@@ -1878,7 +2132,7 @@ class SoCo(_SocoSingletonBase):
         Args:
             channel_map (str): The channel mapping string.
         """
-        self.deviceProperties.AddHTSatellite([("ChannelMapSet", channel_map)])
+        self.deviceProperties.AddHTSatellite([("HTSatChanMapSet", channel_map)])
 
     @only_on_soundbars
     def add_satellite_speakers(self, left_rear, right_rear):
@@ -1932,6 +2186,120 @@ class SoCo(_SocoSingletonBase):
         )
 
     @property
+    def line_in_level(self):
+        """tuple: Left and right line-in gain levels.
+
+        Each level is an integer from 0 to 12. Setting a level outside that
+        range raises `ValueError`.
+
+        Only players with a line-in input support this. On other players
+        the request fails, for example with a connection error or an
+        `UnknownSoCoException`.
+        """
+        response = self.audioIn.GetLineInLevel()
+        return (
+            int(response["CurrentLeftLineInLevel"]),
+            int(response["CurrentRightLineInLevel"]),
+        )
+
+    @line_in_level.setter
+    def line_in_level(self, levels):
+        """Set the left and right line-in gain levels (0 to 12)."""
+        left, right = levels
+        if not (0 <= left <= 12 and 0 <= right <= 12):
+            raise ValueError("Line-in levels must be between 0 and 12")
+        self.audioIn.SetLineInLevel(
+            [
+                ("DesiredLeftLineInLevel", int(left)),
+                ("DesiredRightLineInLevel", int(right)),
+            ]
+        )
+
+    @property
+    def line_in_attributes(self):
+        """tuple: The line-in source name and icon.
+
+        Only players with a line-in input support this. On other players
+        the request fails, for example with a connection error or an
+        `UnknownSoCoException`.
+        """
+        response = self.audioIn.GetAudioInputAttributes()
+        return response["CurrentName"], response["CurrentIcon"]
+
+    @line_in_attributes.setter
+    def line_in_attributes(self, attributes):
+        """Set the line-in source name and icon together."""
+        name, icon = attributes
+        self.audioIn.SetAudioInputAttributes(
+            [("DesiredName", name), ("DesiredIcon", icon)]
+        )
+
+    def get_autoplay_room_uuid(self, source):
+        """Get the autoplay target room UUID, or an empty string if disabled.
+
+        Pass "Line" for line-in or "TV" for television audio. Some players
+        also support individual input identifiers such as "RCA", "LINEIN0"
+        and "LINEIN1". The player may not reject a source it does not have:
+        on S1, "TV" on a player without a TV input gave the same values as
+        "Line".
+        """
+        response = self.deviceProperties.GetAutoplayRoomUUID([("Source", source)])
+        return response["RoomUUID"]
+
+    def set_autoplay_room_uuid(self, source, room_uuid):
+        """Set the autoplay target room UUID, or use "" to disable autoplay."""
+        self.deviceProperties.SetAutoplayRoomUUID(
+            [("RoomUUID", room_uuid), ("Source", source)]
+        )
+
+    def get_autoplay_linked_zones(self, source):
+        """Return whether autoplay includes rooms grouped with the target room.
+
+        When enabled, autoplay plays through the target's existing group.
+        When disabled, autoplay can separate the target from its current
+        group so that only that room plays.
+        """
+        response = self.deviceProperties.GetAutoplayLinkedZones([("Source", source)])
+        return bool(int(response["IncludeLinkedZones"]))
+
+    def set_autoplay_linked_zones(self, source, enabled):
+        """Set whether autoplay includes rooms grouped with the target room.
+
+        This changes the behavior when the input next triggers autoplay;
+        it does not immediately change room grouping.
+        """
+        self.deviceProperties.SetAutoplayLinkedZones(
+            [("IncludeLinkedZones", int(enabled)), ("Source", source)]
+        )
+
+    def get_autoplay_volume(self, source):
+        """Get the configured autoplay volume (0 to 100).
+
+        When this volume is enabled and linked rooms are included, autoplay
+        applies it to each room in the group.
+        """
+        response = self.deviceProperties.GetAutoplayVolume([("Source", source)])
+        return int(response["CurrentVolume"])
+
+    def set_autoplay_volume(self, source, volume):
+        """Set the autoplay volume (0 to 100)."""
+        volume = max(0, min(int(volume), 100))
+        self.deviceProperties.SetAutoplayVolume(
+            [("Volume", volume), ("Source", source)]
+        )
+
+    def get_use_autoplay_volume(self, source):
+        """Return whether autoplay uses its configured volume."""
+        response = self.deviceProperties.GetUseAutoplayVolume([("Source", source)])
+        return bool(int(response["UseVolume"]))
+
+    def set_use_autoplay_volume(self, source, enabled):
+        """Set whether autoplay uses its configured volume."""
+        self.deviceProperties.SetUseAutoplayVolume(
+            [("UseVolume", int(enabled)), ("Source", source)]
+        )
+
+    @property
     def is_playing_radio(self):
         """bool: Is the speaker playing radio?"""
         return self.music_source == MUSIC_SRC_RADIO
@@ -1951,7 +2319,7 @@ class SoCo(_SocoSingletonBase):
         """Determine a music source from a URI.
 
         Arguments:
-            uri (str) : The URI representing the music source
+            uri (str): The URI representing the music source
 
         Returns:
             str: The current source of music.
@@ -2041,7 +2409,7 @@ class SoCo(_SocoSingletonBase):
         """Enable or disable the device's control buttons.
 
         Args:
-            bool: True to enable the buttons, False to disable.
+            enabled (bool): True to enable the buttons, False to disable.
 
         Raises:
             SoCoNotVisibleException: If the speaker is not visible.
@@ -2082,7 +2450,10 @@ class SoCo(_SocoSingletonBase):
         Returns:
             dict: A dictionary containing information about the currently
             playing track: playlist_position, duration, title, artist, album,
-            position and an album_art link.
+            position and an album_art link. ``playlist_position`` is the
+            1-based position of the track in the queue, as a string. Convert
+            it with ``int()`` and subtract one before passing it to
+            `play_from_queue`, which takes a 0-based index.
 
         If we're unable to return data for a field, we'll return an empty
         string. This can happen for all kinds of reasons so be sure to check
@@ -2125,8 +2496,18 @@ class SoCo(_SocoSingletonBase):
             if not title:
                 return False
 
-            if self.music_source_from_uri(track["uri"]) == MUSIC_SRC_LIBRARY:
+            source = self.music_source_from_uri(track["uri"])
+            if source == MUSIC_SRC_LIBRARY:
                 return False
+
+            # HTTP files can have a zero duration (notably Ogg on S2).
+            # A tag matching part of the filename is still a valid title.
+            if source == MUSIC_SRC_WEB_FILE:
+                path = urllib.parse.urlsplit(track["uri"]).path
+                filename = urllib.parse.unquote(path.rsplit("/", 1)[-1])
+                stem, _, extension = filename.rpartition(".")
+                if extension and title in stem:
+                    return False
 
             return title in track["uri"] or title in urllib.parse.unquote(track["uri"])
 
@@ -2198,13 +2579,13 @@ class SoCo(_SocoSingletonBase):
             track["artist"] = track["artist"] or md_artist or ""
             track["album"] = track["album"] or md_album or ""
 
-            album_art_url = metadata.findtext(
-                ".//{urn:schemas-upnp-org:metadata-1-0/upnp/}albumArtURI"
+        album_art_url = metadata.findtext(
+            ".//{urn:schemas-upnp-org:metadata-1-0/upnp/}albumArtURI"
+        )
+        if album_art_url:
+            track["album_art"] = self.music_library.build_album_art_full_uri(
+                album_art_url
             )
-            if album_art_url is not None:
-                track["album_art"] = self.music_library.build_album_art_full_uri(
-                    album_art_url
-                )
 
         return track
 
@@ -2213,23 +2594,37 @@ class SoCo(_SocoSingletonBase):
 
         Returns:
             dict: A dictionary containing information about the currently
-            playing media: uri, channel.
+            playing media: uri, channel, channel_art (an absolute artwork
+            URI, for example a radio station logo).
 
         If we're unable to return data for a field, we'll return an empty
         string.
         """
         response = self.avTransport.GetMediaInfo([("InstanceID", 0)])
-        media = {"uri": "", "channel": ""}
+        media = {"uri": "", "channel": "", "channel_art": ""}
 
         media["uri"] = response["CurrentURI"]
 
         metadata = response.get("CurrentURIMetaData")
-        if metadata:
-            metadata = XML.fromstring(really_utf8(metadata))
-            md_title = metadata.findtext(".//{http://purl.org/dc/elements/1.1/}title")
+        if metadata not in ("", "NOT_IMPLEMENTED", None):
+            try:
+                items = from_didl_string(metadata)
+            except DIDLMetadataError:
+                # Other controllers may set metadata that is not valid DIDL,
+                # e.g. with no upnp:class. Fall back to just the title.
+                items = None
+                md_title = XML.fromstring(really_utf8(metadata)).findtext(
+                    ".//{http://purl.org/dc/elements/1.1/}title"
+                )
+                media["channel"] = md_title or ""
+            if items:
+                item = items[0]
+                media["channel"] = item.title or ""
 
-            if md_title:
-                media["channel"] = md_title
+                if artwork := getattr(item, "album_art_uri", None):
+                    media["channel_art"] = self.music_library.build_album_art_full_uri(
+                        artwork
+                    )
 
         return media
 
@@ -2237,7 +2632,7 @@ class SoCo(_SocoSingletonBase):
         """Get information about the Sonos speaker.
 
         Arguments:
-            refresh(bool): Refresh the speaker info cache.
+            refresh (bool): Refresh the speaker info and feature caches.
             timeout: How long to wait for the server to send
                 data before giving up, as a float, or a
                 ``(connect timeout, read timeout)`` tuple
@@ -2292,7 +2687,9 @@ class SoCo(_SocoSingletonBase):
             mac = self.speaker_info["serial_number"].split(":")[0]
             self.speaker_info["mac_address"] = mac
 
+            self._features = get_device_features(device)
             return self.speaker_info
+        self._features = get_device_features(None)
         return None
 
     def get_current_transport_info(self):
@@ -2305,7 +2702,7 @@ class SoCo(_SocoSingletonBase):
             *   current_transport_state (``PLAYING``, ``TRANSITIONING``,
                 ``PAUSED_PLAYBACK``, ``STOPPED``)
             *   current_transport_status (OK, ?)
-            *   current_speed(1, ?)
+            *   current_transport_speed (1, ?)
 
         This allows us to know if speaker is playing or not. Don't know other
         states of CurrentTransportStatus and CurrentSpeed.
@@ -2375,8 +2772,8 @@ class SoCo(_SocoSingletonBase):
         for tag in ["NumberReturned", "TotalMatches", "UpdateID"]:
             metadata[camel_to_underscore(tag)] = int(response[tag])
 
-        # I'm not sure this necessary (any more). Even with an empty queue,
-        # there is still a result object. This shoud be investigated.
+        # I'm not sure this is necessary (any more). Even with an empty queue,
+        # there is still a result object. This should be investigated.
         if not result:
             # pylint: disable=star-args
             return Queue(queue, **metadata)
@@ -2394,6 +2791,10 @@ class SoCo(_SocoSingletonBase):
     @property
     def queue_size(self):
         """int: Size of the queue."""
+        return self.get_queue_info()["queue_size"]
+
+    def get_queue_info(self):
+        """Return queue_size and update_id without loading track metadata."""
         response = self.contentDirectory.Browse(
             [
                 ("ObjectID", "Q:0"),
@@ -2413,7 +2814,7 @@ class SoCo(_SocoSingletonBase):
             if child_count is not None:
                 queue_size = int(child_count)
 
-        return queue_size
+        return {"queue_size": queue_size, "update_id": int(response["UpdateID"])}
 
     def get_sonos_playlists(self, *args, **kwargs):
         """Convenience method for calling
@@ -2450,7 +2851,9 @@ class SoCo(_SocoSingletonBase):
             kwargs: additional arguments such as timeout.
 
         Returns:
-            int: The index of the new item in the queue.
+            int: The 1-based position of the new item in the queue. Subtract
+            one before passing it to `play_from_queue`, which takes a
+            0-based index.
         """
         if mime_type:
             item = _create_uri_didl_item(uri, title, mime_type)
@@ -2472,7 +2875,9 @@ class SoCo(_SocoSingletonBase):
                 track in shuffle mode. This only works if ``play_mode=SHUFFLE``.
 
         Returns:
-            int: The index of the new item in the queue.
+            int: The 1-based position of the new item in the queue. Subtract
+            one before passing it to `play_from_queue`, which takes a
+            0-based index.
         """
         metadata = to_didl_string(queueable_item)
         response = self.avTransport.AddURIToQueue(
@@ -2492,7 +2897,7 @@ class SoCo(_SocoSingletonBase):
         """Add a sequence of items to the queue.
 
         Args:
-            items (list): A sequence of items to the be added to the queue
+            items (list): A sequence of items to be added to the queue
             container (DidlObject, optional): A container object which
                 includes the items.
         """
@@ -2662,117 +3067,6 @@ class SoCo(_SocoSingletonBase):
         insert_before = new_pos + 1 if new_pos > start else new_pos
         self._reorder_queue(start, 1, insert_before, queue_length)
 
-    @deprecated("0.13", "soco.music_library.get_favorite_radio_shows", "0.15", True)
-    def get_favorite_radio_shows(self, start=0, max_items=100):
-        """Get favorite radio shows from Sonos' Radio app.
-
-        Returns:
-            dict: A dictionary containing the total number of favorites, the
-            number of favorites returned, and the actual list of favorite radio
-            shows, represented as a dictionary with ``'title'`` and ``'uri'``
-            keys.
-
-        Depending on what you're building, you'll want to check to see if the
-        total number of favorites is greater than the amount you
-        requested (``max_items``), if it is, use ``start`` to page through and
-        get the entire list of favorites.
-        """
-        message = (
-            "The output type of this method will probably change in "
-            "the future to use SoCo data structures"
-        )
-        warnings.warn(message, stacklevel=2)
-        return self.__get_favorites(RADIO_SHOWS, start, max_items)
-
-    @deprecated("0.13", "soco.music_library.get_favorite_radio_stations", "0.15", True)
-    def get_favorite_radio_stations(self, start=0, max_items=100):
-        """Get favorite radio stations from Sonos' Radio app.
-
-        See :meth:`get_favorite_radio_shows` for return type and remarks.
-        """
-        message = (
-            "The output type of this method will probably change in "
-            "the future to use SoCo data structures"
-        )
-        warnings.warn(message, stacklevel=2)
-        return self.__get_favorites(RADIO_STATIONS, start, max_items)
-
-    @deprecated("0.13", "soco.music_library.get_sonos_favorites", "0.15", True)
-    def get_sonos_favorites(self, start=0, max_items=100):
-        """Get Sonos favorites.
-
-        See :meth:`get_favorite_radio_shows` for return type and remarks.
-        """
-        message = (
-            "The output type of this method will probably change in "
-            "the future to use SoCo data structures"
-        )
-        warnings.warn(message, stacklevel=2)
-        return self.__get_favorites(SONOS_FAVORITES, start, max_items)
-
-    def __get_favorites(self, favorite_type, start=0, max_items=100):
-        """Helper method for `get_favorite_radio_*` methods.
-
-        Args:
-            favorite_type (str): Specify either `RADIO_STATIONS` or
-                `RADIO_SHOWS`.
-            start (int): Which number to start the retrieval from. Used for
-                paging.
-            max_items (int): The total number of results to return.
-
-        """
-        if favorite_type not in (RADIO_SHOWS, RADIO_STATIONS):
-            favorite_type = SONOS_FAVORITES
-
-        response = self.contentDirectory.Browse(
-            [
-                (
-                    "ObjectID",
-                    (
-                        "FV:2"
-                        if favorite_type is SONOS_FAVORITES
-                        else f"R:0/{favorite_type}"
-                    ),
-                ),
-                ("BrowseFlag", "BrowseDirectChildren"),
-                ("Filter", "*"),
-                ("StartingIndex", start),
-                ("RequestedCount", max_items),
-                ("SortCriteria", ""),
-            ]
-        )
-        result = {}
-        favorites = []
-        results_xml = response["Result"]
-
-        if results_xml != "":
-            # Favorites are returned in DIDL-Lite format
-            metadata = XML.fromstring(really_utf8(results_xml))
-
-            for item in metadata.findall(
-                "{urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/}container"
-                if favorite_type == RADIO_SHOWS
-                else "{urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/}item"
-            ):
-                favorite = {}
-                favorite["title"] = item.findtext(
-                    "{http://purl.org/dc/elements/1.1/}title"
-                )
-                favorite["uri"] = item.findtext(
-                    "{urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/}res"
-                )
-                if favorite_type == SONOS_FAVORITES:
-                    favorite["meta"] = item.findtext(
-                        "{urn:schemas-rinconnetworks-com:metadata-1-0/}resMD"
-                    )
-                favorites.append(favorite)
-
-        result["total"] = response["TotalMatches"]
-        result["returned"] = len(favorites)
-        result["favorites"] = favorites
-
-        return result
-
     def create_sonos_playlist(self, title):
         """Create a new empty Sonos playlist.
 
@@ -2832,7 +3126,7 @@ class SoCo(_SocoSingletonBase):
                 or the item_id (str).
 
         Returns:
-            bool: True if succesful, False otherwise
+            bool: True if successful, False otherwise
 
         Raises:
             SoCoUPnPException: If sonos_playlist does not point to a valid
@@ -2855,7 +3149,9 @@ class SoCo(_SocoSingletonBase):
         update_id = response["UpdateID"]
 
         # Form the metadata for queueable_item
-        metadata = to_didl_string(queueable_item)
+        metadata = to_didl_string(
+            playlist_track_from_queue(queueable_item, sonos_playlist.item_id)
+        )
 
         # Make the request
         self.avTransport.AddURIToSavedQueue(
@@ -2889,7 +3185,7 @@ class SoCo(_SocoSingletonBase):
         """
         # Note: A value of None for sleep_time_seconds is valid, and needs to
         # be preserved distinctly separate from 0. 0 means go to sleep now,
-        # which will immediately start the sound tappering, and could be a
+        # which will immediately start the sound tapering, and could be a
         # useful feature, while None means cancel the current timer
         try:
             if sleep_time_seconds is None:
@@ -2930,9 +3226,80 @@ class SoCo(_SocoSingletonBase):
         else:
             return None
 
+    def check_for_update(self, timeout=None, cached_only=False):
+        """Check whether a software update is available for this speaker.
+
+        The speaker asks the update server for the household's update
+        manifest, and the target version for this speaker is looked up in it.
+
+        Args:
+            timeout: How long to wait for the speaker and the manifest
+                download, in seconds. Defaults to
+                :data:`~soco.config.REQUEST_TIMEOUT`.
+            cached_only (bool): If `True`, the speaker reports the update
+                manifest it already knows about instead of asking the update
+                server for the latest one. The manifest itself is still
+                downloaded from its URL. Defaults to `False`.
+
+        Returns:
+            ~soco.update.UpdateStatus: The installed and latest versions, or
+            `None` if the speaker doesn't offer an update manifest.
+
+        Raises:
+            SoCoException: If the speaker's hardware version can't be parsed.
+            ~soco.update.UnsupportedModelError: If the update manifest has no
+                target for the speaker's model. A subclass of
+                :class:`~soco.exceptions.SoCoException`.
+        """
+        if timeout is None:
+            timeout = config.REQUEST_TIMEOUT
+        response = self.zoneGroupTopology.CheckForUpdate(
+            [
+                ("UpdateType", "Software"),
+                ("CachedOnly", "1" if cached_only else "0"),
+                ("Version", ""),
+            ],
+            timeout=timeout,
+        )
+        item = update.parse_update_item(response.get("UpdateItem"))
+        if item is None or not item.manifest_url:
+            return None
+        info = self.get_speaker_info(refresh=True, timeout=timeout)
+        hardware = update.parse_hardware_version(info.get("hardware_version"))
+        if hardware is None:
+            raise SoCoException(
+                "Unexpected hardware version: {}".format(info.get("hardware_version"))
+            )
+        model, submodel = hardware
+        manifest = update.UpdateManifest.fetch(item.manifest_url, timeout=timeout)
+        target = manifest.target(model, submodel, info["software_version"])
+        if target is None:
+            raise update.UnsupportedModelError(model, submodel, item.manifest_url)
+        version, url = target
+        return update.UpdateStatus(
+            info["software_version"], version, url, item.software_generation
+        )
+
+    def begin_software_update(self, update_url, flags=update.FLAG_PROGRESS_MONITORED):
+        """Start a software update of this speaker.
+
+        Only this speaker is updated. Use :func:`soco.update.monitor_update`
+        to follow its progress when the
+        :data:`~soco.update.FLAG_PROGRESS_MONITORED` flag is set. S1 speakers
+        install the update but don't report progress, see
+        :attr:`~soco.update.UpdateStatus.supports_progress`.
+
+        Args:
+            update_url (str): The ``update_url`` from :meth:`check_for_update`.
+            flags (int): ``BeginSoftwareUpdate`` flags.
+        """
+        self.zoneGroupTopology.BeginSoftwareUpdate(
+            [("UpdateURL", update_url), ("Flags", flags), ("ExtraOptions", "")]
+        )
+
     @only_on_master
     def reorder_sonos_playlist(self, sonos_playlist, tracks, new_pos, update_id=0):
-        """Reorder and/or Remove tracks in a Sonos playlist.
+        """Reorder and/or remove tracks in a Sonos playlist.
 
         The underlying call is quite complex as it can both move a track
         within the list or delete a track from the playlist.  All of this
@@ -2943,7 +3310,7 @@ class SoCo(_SocoSingletonBase):
         list operation must anticipate the new state of the playlist.
 
         If a comma formatted string to tracks is specified, then use
-        a similiar string to specify new_pos. Those operations should be
+        a similar string to specify new_pos. Those operations should be
         ordered from the end of the list to the beginning
 
         See the helper methods
@@ -2985,7 +3352,7 @@ class SoCo(_SocoSingletonBase):
                 (:py:class:`~.soco.data_structures.DidlPlaylistContainer`): The
                 Sonos playlist object or the item_id (str) of the Sonos
                 playlist.
-            tracks: (list): list of track indices(int) to reorder. May also be
+            tracks (list): list of track indices(int) to reorder. May also be
                 a list of int like things. i.e. ``['0', '1',]`` OR it may be a
                 str of comma separated int like things. ``"0,1"``.  Tracks are
                 **0**-based. Meaning the first track is track 0, just like
@@ -3032,9 +3399,11 @@ class SoCo(_SocoSingletonBase):
             position_list = [str(x) if x is not None else "" for x in new_pos]
         # track_list = ','.join(track_list)
         # position_list = ','.join(position_list)
+        length = None
         if update_id == 0:  # retrieve the update id for the object
-            response, _ = self.music_library._music_lib_search(object_id, 0, 1)
-            update_id = response["UpdateID"]
+            _, metadata = self.music_library._music_lib_search(object_id, 0, 1)
+            update_id = metadata["update_id"]
+            length = metadata["total_matches"]
         change = 0
 
         for track, position in zip(track_list, position_list):
@@ -3051,7 +3420,12 @@ class SoCo(_SocoSingletonBase):
             )
             change += int(response["QueueLengthChange"])
             update_id = int(response["NewUpdateID"])
-        length = int(response["NewQueueLength"])
+            length = int(response["NewQueueLength"])
+        if length is None:
+            # Every requested move was a no-op, so the playlist is unchanged
+            _, metadata = self.music_library._music_lib_search(object_id, 0, 1)
+            update_id = metadata["update_id"]
+            length = metadata["total_matches"]
         response = {"change": change, "update_id": update_id, "length": length}
         return response
 
@@ -3134,7 +3508,7 @@ class SoCo(_SocoSingletonBase):
                 (:py:class:`~.soco.data_structures.DidlPlaylistContainer`):
                 Sonos playlist object or the item_id (str) of the Sonos
                 playlist.
-            track (int): *0**-based position of the track to move. The first
+            track (int): **0**-based position of the track to remove. The first
                 track is track 0, just like indexing into a Python list.
             update_id (int): Optional update counter for the object. If left
                 at the default of 0, it will be looked up.
@@ -3171,7 +3545,7 @@ class SoCo(_SocoSingletonBase):
             device.get_sonos_playlist_by_attr('item_id', 'SQ:3')
 
         """
-        for sonos_playlist in self.get_sonos_playlists():
+        for sonos_playlist in self.get_sonos_playlists(complete_result=True):
             if getattr(sonos_playlist, attr_name) == match:
                 return sonos_playlist
         raise ValueError(f'No match on "{attr_name}" for value "{match}"')
@@ -3253,10 +3627,6 @@ def soco_reset():
 
 
 # definition section
-
-RADIO_STATIONS = 0
-RADIO_SHOWS = 1
-SONOS_FAVORITES = 2
 
 NS = {
     "dc": "{http://purl.org/dc/elements/1.1/}",

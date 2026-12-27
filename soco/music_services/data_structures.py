@@ -1,6 +1,3 @@
-# Disable while we have Python 2.x compatability
-# pylint: disable=useless-object-inheritance
-
 """Data structures for music service items
 
 The basis for this implementation is this page in the Sonos API
@@ -128,9 +125,10 @@ def parse_response(service, response, search_type):
         )
 
     # Form the search metadata
+    total = response.get("total")
     search_metadata = {
-        "number_returned": response["count"],
-        "total_matches": None,
+        "number_returned": int(response["count"]),
+        "total_matches": None if total is None else int(total),
         "search_type": search_type,
         "update_id": None,
     }
@@ -168,6 +166,8 @@ def form_uri(item_id, service, is_track):
         uri = service.sonos_uri_from_id(item_id)
     else:
         uri = "x-rincon-cpcontainer:" + item_id
+        if service and service.account_serial:
+            uri += f"?sid={service.service_id}&sn={service.account_serial}"
     return uri
 
 
@@ -176,7 +176,7 @@ BOOL_STRS = {"true", "false"}
 
 
 def bool_str(string):
-    """Returns a boolean from a string imput of 'true' or 'false'"""
+    """Returns a boolean from a string input of 'true' or 'false'"""
     if string not in BOOL_STRS:
         raise ValueError(f'Invalid boolean string: "{string}"')
     return string == "true"
@@ -191,7 +191,7 @@ class MetadataDictBase:
     # _valid_fields is a set of valid fields
     _valid_fields = {}
 
-    # _types is a dict of fields with non-string types and their convertion
+    # _types is a dict of fields with non-string types and their conversion
     # callables
     _types = {}
 
@@ -226,6 +226,9 @@ class MetadataDictBase:
 
     def __getattr__(self, key):
         """Return item from metadata in case of unknown attribute"""
+        # "metadata" is unset while an instance is being copied
+        if key == "metadata":
+            raise AttributeError(key)
         try:
             return self.metadata[key]
         except KeyError as error:
@@ -255,10 +258,10 @@ class MusicServiceItem(MetadataDictBase):
 
         Args:
             item_id (str): This is the Didl compatible id NOT the music item id
-            desc (str): A DIDL descriptor, default ``'RINCON_AssociatedZPUDN'
+            desc (str): A DIDL descriptor, default ``'RINCON_AssociatedZPUDN'``
             resources (list): List of DidlResource
             uri (str): The uri for the location of the item
-            metdata_dict (dict): Mapping of metadata
+            metadata_dict (dict): Mapping of metadata
             music_service (MusicService): The MusicService instance the item
                 originates from
         """
@@ -295,7 +298,7 @@ class MusicServiceItem(MetadataDictBase):
         """
         # Form the item_id
         quoted_id = quote_url(content_dict["id"].encode("utf-8"))
-        # The hex prefix remains a mistery for now
+        # The hex prefix remains a mystery for now
         item_id = f"0fffffff{quoted_id}"
         # Form the uri
         is_track = cls == get_class("MediaMetadataTrack")
@@ -361,7 +364,7 @@ class TrackMetadata(MetadataDictBase):
         "isFavorite",
     }
     # _types is a dict of fields with non-string types and their
-    # convertion callables
+    # conversion callables
     _types = {
         "duration": int,
         "canPlay": bool_str,
@@ -390,7 +393,7 @@ class StreamMetadata(MetadataDictBase):
         "isEphemeral",
     }
     # _types is a dict of fields with non-string types and their
-    # convertion callables
+    # conversion callables
     _types = {
         "secondsRemaining": int,
         "secondsToNextShow": int,
@@ -416,7 +419,7 @@ class MediaMetadata(MusicServiceItem):
         "dynamic",
     }
     # _types is a dict of fields with non-string types and their
-    # convertion callables
+    # conversion callables
     _types = {
         "trackMetadata": TrackMetadata,
         "streamMetadata": StreamMetadata,
@@ -448,7 +451,7 @@ class MediaCollection(MusicServiceItem):
     }
 
     # _types is a dict of fields with non-string types and their
-    # convertion callables
+    # conversion callables
     _types = {
         "canPlay": bool_str,
         "canEnumerate": bool_str,

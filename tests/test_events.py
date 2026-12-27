@@ -1,19 +1,30 @@
 """Tests for the events_base module."""
 
+import copy
 import logging
+import socket
 from unittest import mock
+from urllib.error import URLError
+from xml.sax.saxutils import escape, quoteattr
 
 import pytest
+import requests
 
 from soco import config
-from soco.data_structures import DidlAudioLineIn
-from soco.events import EventNotifyHandler
+from soco.data_structures import DidlAudioBroadcast, DidlAudioLineIn
+from soco.events import (
+    STOP_LISTENING_TIMEOUT,
+    EventListener,
+    EventNotifyHandler,
+    Subscription,
+)
 from soco.events_base import (
     Event,
     get_listen_ip,
     parse_event_xml,
     redact_event_content,
 )
+from soco.exceptions import DIDLMetadataError, SoCoFault
 from soco.services import ZoneGroupTopology
 
 from conftest import DataLoader
@@ -99,6 +110,13 @@ def test_event_object():
         dummy_event.sid = 4
 
 
+def test_event_copy():
+    event = Event("123", "456", "dummy", 123456.7, {"zone": "kitchen"})
+    duplicate = copy.copy(event)
+    assert (duplicate.sid, duplicate.seq) == ("123", "456")
+    assert duplicate.variables == {"zone": "kitchen"}
+
+
 def test_event_parsing():
     event_dict = parse_event_xml(DUMMY_EVENT)
     assert event_dict["zone_group_state"]
@@ -159,6 +177,112 @@ def test_event_parsing_null_value():
     # AttributeError: 'NoneType' has no attribute 'startswith'
     result = parse_event_xml(event_xml)
     assert result["current_track_uri"] is None
+
+
+_BROADCAST_DIDL = (
+    '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" '
+    'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+    'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
+    '<item id="0" parentID="0" restricted="1"><dc:title>Zone 1</dc:title>'
+    "<upnp:class>object.item.audioItem.audioBroadcast</upnp:class>"
+    '<res protocolInfo="http-get:*:audio/mpeg:*">'
+    "http://192.0.2.10:7090/streams/1/current.mp3</res>"
+    "</item></DIDL-Lite>"
+)
+
+
+def _metadata_event(metadata):
+    """Build an AVTransport event carrying metadata in a LastChange variable."""
+    last_change = (
+        '<Event xmlns="urn:schemas-upnp-org:metadata-1-0/AVT/">'
+        '<InstanceID val="0">'
+        '<TransportState val="PLAYING"/>'
+        f"<EnqueuedTransportURIMetaData val={quoteattr(metadata)}/>"
+        '<CurrentTrackURI val="http://example.com/track.mp3"/>'
+        "</InstanceID></Event>"
+    )
+    return (
+        '<e:propertyset xmlns:e="urn:schemas-upnp-org:event-1-0">'
+        "<e:property><LastChange>"
+        + escape(last_change)
+        + "</LastChange></e:property></e:propertyset>"
+    )
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "",
+        '<?xml version="1.0"?>',
+        '<?xml version="1.0" encoding="utf-8"?>',
+        '<?xml version="1.0"?>\n  ',
+        "  \n",
+        '﻿<?xml version="1.0"?>',
+    ],
+)
+def test_event_parsing_didl_with_xml_declaration(prefix):
+    """DIDL metadata preceded by an XML declaration, whitespace or a BOM is
+    still parsed into a DIDL object (issue #1043).
+    """
+    result = parse_event_xml(_metadata_event(prefix + _BROADCAST_DIDL))
+    metadata = result["enqueued_transport_uri_meta_data"]
+    assert isinstance(metadata, DidlAudioBroadcast)
+    assert metadata.title == "Zone 1"
+
+
+def test_event_parsing_non_didl_after_xml_declaration_is_str():
+    """An XML declaration followed by something other than DIDL-Lite is left
+    as a string.
+    """
+    value = '<?xml version="1.0"?><Other/>'
+    result = parse_event_xml(_metadata_event(value))
+    assert result["enqueued_transport_uri_meta_data"] == value
+
+
+def test_event_parsing_malformed_upnp_class_is_fault():
+    """A UPnP class with an empty segment yields a SoCoFault for that variable
+    rather than preventing the whole event from being parsed.
+    """
+    didl = _BROADCAST_DIDL.replace(
+        "object.item.audioItem.audioBroadcast", "object.item..sonos-favorite"
+    )
+    result = parse_event_xml(_metadata_event(didl))
+    # parse_event_xml only converts SoCoExceptions into faults, so the class
+    # must be rejected with DIDLMetadataError. It used to raise IndexError,
+    # which escaped and lost every variable in the event.
+    fault = result["enqueued_transport_uri_meta_data"]
+    assert isinstance(fault, SoCoFault)
+    assert isinstance(fault.exception.__cause__, DIDLMetadataError)
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"/>',
+        '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
+        "</DIDL-Lite>",
+    ],
+)
+def test_handle_notification_delivers_event_with_empty_didl(metadata):
+    """Empty DIDL metadata must not prevent delivery of sibling state variables."""
+    subscription = mock.Mock()
+    handler = EventNotifyHandler.__new__(EventNotifyHandler)
+    handler.subscriptions_map = mock.Mock()
+    handler.subscriptions_map.get_subscription.return_value = subscription
+    handler.log_event = mock.Mock()
+
+    handler.handle_notification(
+        {"seq": "0", "sid": "uuid:test_sid"}, _metadata_event(metadata)
+    )
+
+    subscription.send_event.assert_called_once()
+    event = subscription.send_event.call_args.args[0]
+    assert event.transport_state == "PLAYING"
+    assert event.current_track_uri == "http://example.com/track.mp3"
+    fault = event.enqueued_transport_uri_meta_data
+    assert isinstance(fault, SoCoFault)
+    assert isinstance(fault.exception.__cause__, DIDLMetadataError)
+    assert fault.exception.metadata == metadata
 
 
 def _zgt_service():
@@ -292,3 +416,105 @@ def test_handle_notification_redacts_logged_content(caplog):
     assert "Event content:" in caplog.text
     assert "s+3N9Lby8yoJD/QOC4W" not in caplog.text
     assert "[redacted]" in caplog.text
+
+
+class TestEventListenerStopListening:
+    """Tests for the threading EventListener.stop_listening()"""
+
+    @staticmethod
+    def _listener():
+        listener = EventListener()
+        listener._listener_thread = mock.Mock()  # pylint: disable=protected-access
+        listener._listener_thread.is_alive.return_value = False
+        return listener
+
+    def test_dummy_request_has_timeout(self):
+        """The wake-up request must not be able to block indefinitely"""
+        listener = self._listener()
+        with mock.patch("soco.events.urlopen") as urlopen:
+            listener.stop_listening(("127.0.0.1", 1400))
+        urlopen.assert_called_once_with(
+            "http://127.0.0.1:1400/", timeout=STOP_LISTENING_TIMEOUT
+        )
+        listener._listener_thread.stop.assert_called_once_with()
+        listener._listener_thread.join.assert_called_once_with(1)
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            URLError("connection refused"),
+            socket.timeout("timed out"),
+            TimeoutError("timed out"),
+            ConnectionResetError("reset"),
+        ],
+    )
+    def test_dummy_request_errors_are_ignored(self, error):
+        """Errors and timeouts from the wake-up request are ignored"""
+        listener = self._listener()
+        with mock.patch("soco.events.urlopen", side_effect=error):
+            listener.stop_listening(("127.0.0.1", 1400))
+        listener._listener_thread.join.assert_called_once_with(1)
+
+
+def _response(status_code, headers=None):
+    response = requests.Response()
+    response.status_code = status_code
+    response.headers.update(headers or {})
+    return response
+
+
+def _subscription():
+    service = mock.Mock()
+    service.base_url = "http://192.168.1.101:1400"
+    service.event_subscription_url = "/MediaRenderer/AVTransport/Event"
+    subscription = Subscription(service)
+    subscription.event_listener = mock.Mock(
+        is_running=True, address=("192.168.1.2", 1400)
+    )
+    return subscription
+
+
+def _active_subscription():
+    subscription = _subscription()
+    granted = _response(200, {"sid": "uuid:1", "timeout": "Second-600"})
+    with mock.patch("requests.request", return_value=granted):
+        subscription.subscribe()
+    return subscription
+
+
+@pytest.mark.parametrize("status_code", [412, 500])
+def test_subscribe_raises_on_error_status(status_code):
+    subscription = _subscription()
+    with mock.patch("requests.request", return_value=_response(status_code)):
+        with pytest.raises(requests.exceptions.HTTPError):
+            subscription.subscribe()
+    assert not subscription.is_subscribed
+
+
+@pytest.mark.parametrize(
+    "outcome", [_response(500), requests.exceptions.ConnectionError()]
+)
+def test_subscribe_not_strict_returns_the_subscription(outcome):
+    subscription = _subscription()
+    with mock.patch("requests.request", side_effect=[outcome]):
+        assert subscription.subscribe(strict=False) is subscription
+    assert not subscription.is_subscribed
+
+
+@pytest.mark.parametrize("status_code", [412, 500])
+def test_autorenew_reports_error_status(status_code):
+    subscription = _active_subscription()
+    subscription.auto_renew_fail = mock.Mock()
+    with mock.patch("requests.request", return_value=_response(status_code)):
+        subscription.renew(is_autorenew=True, strict=False)
+    (error,) = subscription.auto_renew_fail.call_args.args
+    assert error.response.status_code == status_code
+    assert not subscription.is_subscribed
+
+
+@pytest.mark.parametrize("status_code", [412, 500])
+def test_unsubscribe_ignores_error_status(status_code):
+    subscription = _active_subscription()
+    with mock.patch("requests.request", return_value=_response(status_code)):
+        assert subscription.unsubscribe() is subscription
+    assert not subscription.is_subscribed

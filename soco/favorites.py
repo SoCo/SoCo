@@ -16,10 +16,11 @@ from .data_structures import (
     DidlObject,
     DidlFavorite,
     DidlPerson,
-    DidlResource,
+    from_didl_string,
     to_didl_string,
 )
 from .exceptions import (
+    DIDLMetadataError,
     FavoritesAlreadyAddedError,
     FavoritesFullError,
     SoCoUPnPException,
@@ -34,9 +35,8 @@ def _escape_xml(value):
 class Favorites:
     """The Sonos favorites list.
 
-    Write access to the favorites (:meth:`add`, :meth:`remove`,
-    :meth:`update`, :meth:`rename`). For reading the list, use
-    `MusicLibrary`, e.g. ``device.music_library.get_sonos_favorites()``.
+    Browse with :meth:`get` and manage favorites with :meth:`add`,
+    :meth:`remove`, :meth:`update` and :meth:`rename`.
     """
 
     # pylint: disable=invalid-name, protected-access
@@ -57,6 +57,14 @@ class Favorites:
             return favorite.item_id
         return str(favorite)
 
+    def get(self, *, category=None, **kwargs):
+        """Browse Sonos Favorites, optionally by category.
+
+        See :meth:`~soco.music_library.MusicLibrary.get_sonos_favorites`
+        for categories and paging options.
+        """
+        return self.soco.music_library.get_sonos_favorites(category=category, **kwargs)
+
     def add(self, item, title=None, description=None):
         """Add an item to the Sonos favorites list.
 
@@ -74,9 +82,7 @@ class Favorites:
                 alongside the favorite, e.g. the artist name.
 
         Returns:
-            DidlFavorite: The newly created favorite. Its resources are
-                playable, including the synthesized container URI stored
-                for resource-less service containers.
+            DidlFavorite: The newly created favorite returned by the speaker.
 
         Raises:
             TypeError: if ``item`` is not a `DidlObject`.
@@ -87,13 +93,9 @@ class Favorites:
             FavoritesAlreadyAddedError: if the item is already a favorite.
             SoCoUPnPException: if the item cannot be added for another
                 reason.
+            DIDLMetadataError: if the speaker does not return a favorite.
 
-        Example:
-            Add the first track of an album to favorites::
-
-                album = next(device.music_library.get_albums())
-                track = next(album.get_tracks())
-                device.favorites.add(track)
+        See :ref:`examples_favorites` for usage examples.
         """
         if not isinstance(item, DidlObject):
             raise TypeError(f"item must be a DidlObject, got {type(item)!r}")
@@ -105,7 +107,6 @@ class Favorites:
             uri = item.get_uri()
             protocol_info = item.resources[0].protocol_info
             favorite_type = "instantPlay"
-            synthesized_uri = False
         elif isinstance(item, DidlContainer) and item.item_id:
             # Service containers carry no resource of their own. Playable
             # ones (albums, playlists) are stored as instantPlay favorites
@@ -117,12 +118,10 @@ class Favorites:
                 uri = None
                 protocol_info = None
                 favorite_type = "shortcut"
-                synthesized_uri = False
             else:
                 uri = "x-rincon-cpcontainer:" + item.item_id
                 protocol_info = "x-rincon-cpcontainer:*:*:*"
                 favorite_type = "instantPlay"
-                synthesized_uri = True
         else:
             raise ValueError(
                 "item must have a resource with a URI to be added as a favorite"
@@ -175,17 +174,12 @@ class Favorites:
                 ) from exc
             raise
 
-        favorite = DidlFavorite(
-            title if title is not None else item.title,
-            "FV:2",
-            result["ObjectID"],
-            restricted=False,
-        )
-        favorite.reference = item
-        if synthesized_uri:
-            # Give the returned favorite the synthesized resource so it is playable.
-            favorite.resources = [DidlResource(uri, protocol_info)]
-        return favorite
+        if not result.get("Result"):
+            raise DIDLMetadataError("CreateObject returned no favorite metadata")
+        favorites = from_didl_string(result["Result"])
+        if len(favorites) != 1 or not isinstance(favorites[0], DidlFavorite):
+            raise DIDLMetadataError("CreateObject did not return a single favorite")
+        return favorites[0]
 
     def remove(self, favorite):
         """Remove a favorite from the Sonos favorites list.

@@ -397,7 +397,7 @@ class MusicService:
 
         Get some metadata about a specific track:
 
-        >>> response =  spotify.get_media_metadata(
+        >>> response = spotify.get_media_metadata(
         ... item_id='spotify:track:6NmXV4o6bmp704aPGyTVVG')
         >>> print(dumps(response, indent=4))
         {
@@ -422,14 +422,14 @@ class MusicService:
         }
         or even a playlist:
 
-        >>> response =  spotify.get_metadata(
+        >>> response = spotify.get_metadata(
         ...    item_id='spotify:user:spotify:playlist:0FQk6BADgIIYd3yTLCThjg')
 
         Find the available search categories, and use them:
 
         >>> print(spotify.available_search_categories)
         ['albums', 'tracks', 'artists']
-        >>> result =  spotify.search(category='artists', term='miles')
+        >>> result = spotify.search(category='artists', term='miles')
 
 
     Note:
@@ -440,7 +440,9 @@ class MusicService:
 
     _music_services_data = None
 
-    def __init__(self, service_name, token_store=None, device=None):
+    def __init__(
+        self, service_name, token_store=None, device=None, *, account_serial=0
+    ):
         """
         Args:
             service_name (str): The name of the music service, as returned by
@@ -452,11 +454,19 @@ class MusicService:
             device (SoCo): (Optional) If provided this device will be used for the
                 communication, if not the device returned by `discovery.any_soco` will
                 be used
+            account_serial (int or str): Sonos account number (the ``sn`` in a
+                playback URI for this service). Defaults to 0. This selects
+                the account number sent to the player independently of the
+                token store used for browsing.
 
         Raises:
             `MusicServiceException`
         """
 
+        account_serial = str(account_serial)
+        if not account_serial.isascii() or not account_serial.isdigit():
+            raise ValueError("account_serial must be a non-negative integer")
+        self.account_serial = int(account_serial)
         self.service_name = service_name
         if token_store:
             self.token_store = token_store
@@ -470,10 +480,10 @@ class MusicService:
         self.version = data["Version"]
         self.container_type = data["ContainerType"]
         self.service_id = data["Id"]
-        # Auth_type can be 'Anonymous', 'UserId, 'DeviceLink' and 'AppLink'
+        # Auth_type can be 'Anonymous', 'UserId', 'DeviceLink' and 'AppLink'
         self.auth_type = data["Auth"]
         self.presentation_map_uri = data.get("PresentationMapUri")
-        # Certain music services doesn't have a PresentationMapUri element, but
+        # Certain music services don't have a PresentationMapUri element, but
         # deliver it instead through a manifest. Get the URI for it to prepare
         # for parsing.
         self.manifest_uri = data.get("ManifestUri")
@@ -548,12 +558,10 @@ class MusicService:
         #         </Presentation>
         #     </Service>
         # ...
-        # </ Services>
+        # </Services>
 
-        # Ideally, the search path should be './/Service' to find Service
-        # elements at any level, but Python 2.6 breaks with this if Service
-        # is a child of the current element. Since 'Service' works here, we use
-        # that instead
+        # Service elements are direct children of the root, so a plain
+        # 'Service' search path is sufficient
         services = root.findall("Service")
         for service in services:
             result_value = service.attrib.copy()
@@ -567,7 +575,7 @@ class MusicService:
             presentation_element = service.find(".//PresentationMap")
             if presentation_element is not None:
                 result_value["PresentationMapUri"] = presentation_element.get("Uri")
-                # FIXME these strings seems to have definitions of
+                # FIXME these strings seem to have definitions of
                 # custom search categories, check whether it is
                 # implemented
                 # FIXME is this right, or are we getting the same element twice?
@@ -643,9 +651,7 @@ class MusicService:
         if self._search_prefix_map is not None:
             return self._search_prefix_map
         # Not cached. Fetch and parse presentation map
-        self._search_prefix_map = {}
-        # TuneIn does not have a pmap. Its search keys are is search:station,
-        # search:show, search:host
+        # Tunein is a special case. It has no pmap, but supports searching
         if self.service_name == "TuneIn":
             self._search_prefix_map = {
                 "stations": [("default", "search:station")],
@@ -669,6 +675,7 @@ class MusicService:
                 self.presentation_map_uri = pmap_element.get("uri")
         if self.presentation_map_uri is None:
             # Assume not searchable?
+            self._search_prefix_map = {}
             return self._search_prefix_map
         log.debug("Fetching presentation map from %s", self.presentation_map_uri)
         pmap = requests.get(self.presentation_map_uri, timeout=9)
@@ -684,6 +691,7 @@ class MusicService:
         # eg 'SearchTitle' for the catalog and 'LibrarySearchTitle' for the
         # user's library). Entries for the same category across blocks are all
         # preserved so callers can choose which variant to search.
+        search_prefix_map = {}
         for block in pmap_root.findall(".//SearchCategories"):
             variant = block.get("stringId", "default")
             for category in block.findall(".//Category"):
@@ -693,13 +701,15 @@ class MusicService:
                 # other services. Reference:
                 # https://github.com/SoCo/SoCo/pull/869#issuecomment-991353397
                 mapped_id = category.get("mappedId") or category.get("id")
-                self._search_prefix_map.setdefault(category.get("id"), []).append(
+                search_prefix_map.setdefault(category.get("id"), []).append(
                     (variant, mapped_id)
                 )
             for category in block.findall(".//CustomCategory"):
-                self._search_prefix_map.setdefault(category.get("stringId"), []).append(
+                search_prefix_map.setdefault(category.get("stringId"), []).append(
                     (variant, category.get("mappedId"))
                 )
+        # Cache only a map that was read completely, so a failure is retried
+        self._search_prefix_map = search_prefix_map
         return self._search_prefix_map
 
     def _get_search_prefix_map(self):
@@ -762,7 +772,7 @@ class MusicService:
 
             >>> print(spotify.available_search_categories)
             ['albums', 'tracks', 'artists']
-            >>> result =  spotify.search(category='artists', term='miles')
+            >>> result = spotify.search(category='artists', term='miles')
 
 
         """
@@ -778,7 +788,7 @@ class MusicService:
 
         Returns:
             str: A URI of the form: ``soco://spotify%3Atrack
-            %3A2qs5ZcLByNTctJKbhAZ9JE?sid=2311&sn=1`` which encodes the
+            %3A2qs5ZcLByNTctJKbhAZ9JE?sid=9&sn=1`` which encodes the
             ``item_id``, and relevant data from the account for the music
             service. This URI can be sent to a Sonos device for playing,
             and the device itself will retrieve all the necessary metadata
@@ -794,22 +804,14 @@ class MusicService:
         # indicates how the player is to obtain the stream for playing. It
         # is not clear what the flags param is used for (perhaps bitrate,
         # or certain metadata such as canSkip?). Fortunately, none of these
-        # seems to be necessary. We can leave them out, (or in the case of
-        # the scheme, use 'soco' as dummy text, and the players still seem
+        # seems to be necessary. We can leave them out (or in the case of
+        # the scheme, use 'soco' as dummy text), and the players still seem
         # to do the right thing.
 
         # quote_url will break if given unicode on Py2.6, and early 2.7. So
         # we need to encode.
         item_id = quote_url(item_id.encode("utf-8"))
-        # Add the account info to the end as query params
-
-        # FIXME we no longer have accounts, so for now the serial
-        # numbers is assumed to be 0. Originally it was read from
-        # account.serial_numbers
-        # account = self.account
-
-        result = f"soco://{item_id}?sid={self.service_id}&sn={0}"
-        return result
+        return f"soco://{item_id}?sid={self.service_id}&sn={self.account_serial}"
 
     @property
     def desc(self):
@@ -819,7 +821,7 @@ class MusicService:
         DIDL metadata, to indicate the relevant music service id.
         """
         if self.auth_type == "DeviceLink":
-            # It used to be that the second part (after the second _ was the username
+            # It used to be that the second part (after the second _) was the username
             desc = f"SA_RINCON{self.service_type}_X_#Svc{self.service_type}-0-Token"
         else:
             # This seems to at least be the case for TuneIn
@@ -830,14 +832,14 @@ class MusicService:
     def begin_authentication(self):
         """Perform the first part of a Device or App Link authentication session
 
-        This result of this is an authentication URL, which a user needs visit and
+        The result of this is an authentication URL, which a user needs to visit and
         complete the necessary authentication on and then proceed to
         `complete_authentication`
 
         .. note::
            The `begin_authentication` and `complete_authentication` methods must be
-           completed **on the same `MusicService` instance** unless the `link_code`
-           and `link_device_id` values are passed to `complete_authentication`. These
+           completed **on the same `MusicService` instance** unless the ``link_code``
+           and ``link_device_id`` values are passed to `complete_authentication`. These
            two values can be found as attributes on the `MusicService` instance after
            `begin_authentication` has been executed.
 
@@ -904,7 +906,7 @@ class MusicService:
     #                recursive)
     #    getSessionId(xs:string username, xs:string password)
     #    getScrollIndices(xs:string id)
-    #    mergeTrialccount(xs:string deviceId)
+    #    mergeTrialAccount(xs:string deviceId)
     #    rateItem(id id, xs:integer rating)
     #    search(xs:string id, xs:string term, xs:string index, xs:int count)
     #    setPlayedSeconds(xs:string id, xs:int seconds)
@@ -1115,9 +1117,10 @@ class MusicService:
         Args:
             item_id (str): The item for which metadata is required
             metadata_type (str): The type of text to return, eg
-            ``'ARTIST_BIO'``, or ``'ALBUM_NOTES'``. Calling
-            `get_extended_metadata` for the item will show which extended
-            metadata_types are available (under relatedBrowse and relatedText).
+                ``'ARTIST_BIO'``, or ``'ALBUM_NOTES'``. Calling
+                `get_extended_metadata` for the item will show which extended
+                metadata_types are available (under relatedBrowse and
+                relatedText).
 
         Returns:
             str: The item's extended metadata text or None

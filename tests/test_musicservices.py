@@ -2,12 +2,14 @@
 
 import logging
 from unittest import mock
+from xml.etree import ElementTree
 import pytest
 
 import soco.music_services.music_service
 import soco.soap
 from soco.exceptions import MusicServiceAuthException, MusicServiceException
 from soco.music_services.accounts import Account
+from soco.music_services.data_structures import form_uri, get_class
 from soco.music_services.music_service import MusicService, MusicServiceSoapClient
 
 # Typical account data from http://{Sonos-ip}:1400/status/accounts
@@ -263,7 +265,7 @@ def test_create_music_service():
 
 
 def test_tunein():
-    """TuneIn is handles specially by MusicServices."""
+    """TuneIn is handled specially by MusicServices."""
     tunein = MusicService("TuneIn")
     assert tunein
     assert tunein.service_id == "254"
@@ -576,6 +578,21 @@ def test_call_refresh_failure_raises_auth_error(monkeypatch):
     client.token_store.save_token_pair.assert_called_once()
 
 
+def test_search_categories_fetched_again_after_failure():
+    service = MusicService("Spotify")
+    service.presentation_map_uri = "http://example.invalid/pmap.xml"
+    presentation_map = mock.Mock(
+        content=b'<Presentation><SearchCategories><Category id="artists" '
+        b'mappedId="artist"/></SearchCategories></Presentation>'
+    )
+    with mock.patch(
+        "requests.get", side_effect=[OSError("timed out"), presentation_map]
+    ):
+        with pytest.raises(OSError):
+            _ = service.available_search_categories
+        assert service.available_search_categories == ["artists"]
+
+
 def test_sonos_uri_from_id():
     spotify = MusicService("Spotify")
     track = "spotify:track:2qs5ZcLByNTctJKbhAZ9JE"
@@ -593,6 +610,37 @@ def test_sonos_uri_from_id():
     spreaker = MusicService("Spreaker")
     track = "spreaker12345678"
     assert spreaker.sonos_uri_from_id(track) == "soco://spreaker12345678?sid=163&sn=0"
+
+
+@pytest.mark.parametrize("serial", [3, "3"])
+def test_playback_account(serial):
+    spotify = MusicService("Spotify", account_serial=serial)
+    assert form_uri("track", spotify, True) == "soco://track?sid=9&sn=3"
+    assert form_uri("album", spotify, False) == "x-rincon-cpcontainer:album?sid=9&sn=3"
+    default = MusicService("Spotify")
+    assert form_uri("album", default, False) == "x-rincon-cpcontainer:album"
+    assert form_uri("track", default, True) == "soco://track?sid=9&sn=0"
+
+
+@pytest.mark.parametrize("serial", [-1, "3&sn=4", None, True, 1.5])
+def test_invalid_account_serial(serial):
+    with pytest.raises(ValueError, match="account_serial"):
+        MusicService("Spotify", account_serial=serial)
+
+
+@pytest.mark.parametrize("kind", ["MediaCollectionAlbum", "MediaMetadataTrack"])
+def test_queue_playback_account(moco, kind):
+    """The request URI and its DIDL resource must agree on the account."""
+    service = MusicService("Spotify", account_serial=3)
+    item = get_class(kind).from_music_service(service, {"id": "abc", "title": "Test"})
+    enqueue = moco.avTransport.AddURIToQueue
+    enqueue.return_value = {"FirstTrackNumberEnqueued": "1"}
+    moco.add_to_queue(item)
+    args = dict(enqueue.call_args[0][0])
+    assert args["EnqueuedURI"].endswith("?sid=9&sn=3")
+    metadata = ElementTree.fromstring(args["EnqueuedURIMetaData"])
+    resource = metadata.findtext(".//{urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/}res")
+    assert resource == args["EnqueuedURI"]
 
 
 def test_desc():
@@ -655,3 +703,12 @@ def test_get_account_xml_does_not_log_content(caplog):
         assert _REAL_GET_ACCOUNT_XML(device) == response.content
     assert "Account data:" in caplog.text
     assert "secret-key-value" not in caplog.text
+
+
+def test_token_store_bare_filename(tmp_path, monkeypatch):
+    """A token store file without a folder is saved in the current directory."""
+    monkeypatch.chdir(tmp_path)
+    store = JsonFileTokenStore("token_store.json")
+    store.save_token_pair("1", "household", ("token", "key"))
+    reloaded = JsonFileTokenStore("token_store.json")
+    assert reloaded.load_token_pair("1", "household") == ["token", "key"]

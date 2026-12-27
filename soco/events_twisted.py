@@ -1,10 +1,7 @@
 # pylint: disable=not-context-manager,import-error,wrong-import-position
 
-# NOTE: The pylint not-content-manager warning is disabled pending the fix of
+# NOTE: The pylint not-context-manager warning is disabled pending the fix of
 # a bug in pylint. See https://github.com/PyCQA/pylint/issues/782
-
-# Disable while we have Python 2.x compatability
-# pylint: disable=useless-object-inheritance
 
 
 """Classes to handle Sonos UPnP Events and Subscriptions.
@@ -17,7 +14,6 @@ Example:
 
     Run this code, and change your volume, tracks etc::
 
-        from __future__ import print_function
         import logging
         logging.basicConfig()
         import soco
@@ -38,10 +34,8 @@ Example:
             # the group coordinator
             device = soco.discover().pop().group.coordinator
             print (device.player_name)
-            sub = device.renderingControl.subscribe().subscription
-            sub2 = device.avTransport.subscribe().subscription
-            sub.callback = print_event
-            sub2.callback = print_event
+            sub = device.renderingControl.subscribe(callback=print_event).subscription
+            sub2 = device.avTransport.subscribe(callback=print_event).subscription
 
             def before_shutdown():
                 sub.unsubscribe()
@@ -388,7 +382,7 @@ class Subscription(SubscriptionBase):
         """This is a wrapper for `Subscription.subscribe`, `Subscription.renew`
         and `Subscription.unsubscribe` which:
 
-            * Returns a deferred, the result of which will be the`Subscription`
+            * Returns a deferred, the result of which will be the `Subscription`
               instance.
             * Sets deferred.subscription to point to the `Subscription`
               instance so a calling function can access the Subscription
@@ -408,7 +402,7 @@ class Subscription(SubscriptionBase):
                   flag was set to False, logs the Failure instead.
 
             * Calls the `subscribing` and `finished_subscribing` methods of
-              self.subscriptions_map, so that `count` property of
+              self.subscriptions_map, so that the `count` property of
               self.subscriptions_map includes pending subscriptions.
             * Serialises calls to the wrapped methods, so that, for example, a
               call to unsubscribe will not commence until a call to subscribe
@@ -437,7 +431,7 @@ class Subscription(SubscriptionBase):
                 d.callback(None)
 
         def handle_outcome(outcome):
-            """A callback / errback to handle the outcome ofmethod,
+            """A callback / errback to handle the outcome of method,
             after it has been executed
             """
             # We start by assuming no Failure occurred

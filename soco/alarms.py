@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 
 from . import config, discovery
 from .core import _ArgsSingleton, _SocoSingletonBase, PLAY_MODES
+from .event_data import parse_update_version
 from .exceptions import SoCoException
 from .xml import XML
 
@@ -13,7 +14,7 @@ log = logging.getLogger(__name__)
 TIME_FORMAT = "%H:%M:%S"
 RECURRENCE_KEYWORD_EQUIVALENT = {
     "DAILY": "ON_0123456",
-    "ONCE": "ON_",  # Never reoccurs
+    "ONCE": "ON_",  # Never recurs
     "WEEKDAYS": "ON_12345",
     "WEEKENDS": "ON_06",
 }
@@ -22,10 +23,10 @@ RECURRENCE_KEYWORD_EQUIVALENT = {
 def is_valid_recurrence(text):
     """Check that ``text`` is a valid recurrence string.
 
-    A valid recurrence string is  ``DAILY``, ``ONCE``, ``WEEKDAYS``,
-    ``WEEKENDS`` or of the form ``ON_DDDDDD`` where ``D`` is a number from 0-6
-    representing a day of the week (Sunday is 0), e.g. ``ON_034`` meaning
-    Sunday, Wednesday and Thursday
+    A valid recurrence string is ``DAILY``, ``ONCE``, ``WEEKDAYS``,
+    ``WEEKENDS`` or of the form ``ON_DDDDDDD`` with one to seven digits, where
+    each ``D`` is a number from 0-6 representing a day of the week (Sunday is
+    0), e.g. ``ON_034`` meaning Sunday, Wednesday and Thursday.
 
     Args:
         text (str): the recurrence string to check.
@@ -98,7 +99,7 @@ class Alarms(_SocoSingletonBase):
         >>> for alarm in alarms:
         ...     alarm.remove()
         ...
-        >>> a.alarms
+        >>> alarms.alarms
         {}
     """
 
@@ -133,8 +134,7 @@ class Alarms(_SocoSingletonBase):
     @last_alarm_list_version.setter
     def last_alarm_list_version(self, alarm_list_version):
         """Store alarm list version and store UID/ID values."""
-        self.last_uid, last_id = alarm_list_version.split(":")
-        self.last_id = int(last_id)
+        self.last_uid, self.last_id = parse_update_version(alarm_list_version)
         self._last_alarm_list_version = alarm_list_version
 
     def __repr__(self):
@@ -143,7 +143,7 @@ class Alarms(_SocoSingletonBase):
         )
 
     def __iter__(self):
-        """Return an interator for all alarms."""
+        """Return an iterator for all alarms."""
         yield from list(self.alarms.values())
 
     def __len__(self):
@@ -205,7 +205,9 @@ class Alarms(_SocoSingletonBase):
         current_alarm_list_version = response["CurrentAlarmListVersion"]
 
         if self.last_alarm_list_version:
-            alarm_list_uid, alarm_list_id = current_alarm_list_version.split(":")
+            alarm_list_uid, alarm_list_id = parse_update_version(
+                current_alarm_list_version
+            )
             if self.last_uid != alarm_list_uid:
                 matching_zone = next(
                     (z for z in zone.all_zones if z.uid == alarm_list_uid), None
@@ -217,7 +219,11 @@ class Alarms(_SocoSingletonBase):
                         )
                     )
 
-            if int(alarm_list_id) <= self.last_id:
+            if alarm_list_id <= self.last_id:
+                # A speaker may have returned without the list changing
+                if self.alarms_skipped:
+                    for known_zone in zone.all_zones:
+                        self.update_skipped(known_zone)
                 return
 
         self.last_alarm_list_version = current_alarm_list_version
@@ -232,6 +238,8 @@ class Alarms(_SocoSingletonBase):
                 existing_alarm.update(**kwargs)
                 existing_alarm._alarms = self  # pylint: disable=protected-access
                 if existing_alarm.zone is None:
+                    # The alarm's speaker is no longer known, e.g. unplugged
+                    self.alarms.pop(alarm_id, None)
                     self.alarms_skipped[alarm_id] = existing_alarm
                 else:
                     self.alarms[alarm_id] = existing_alarm
@@ -294,7 +302,7 @@ class Alarms(_SocoSingletonBase):
                 alarms from. This argument filters by alarms on or after this
                 exact time. Since alarms do not store timezone information,
                 the output timezone will match this input argument. Defaults
-                to `datetime.now()`.
+                to :meth:`datetime.datetime.now`.
             include_disabled (bool, optional): If `True` then disabled alarms
                 will be included in searching for the next alarm. Defaults to
                 `False`.
@@ -305,7 +313,7 @@ class Alarms(_SocoSingletonBase):
             datetime: The next alarm trigger datetime or None if disabled
 
         Note:
-            Alarms in `alarms_skipped` (whose speaker was not registered at
+            Alarms in ``alarms_skipped`` (whose speaker was not registered at
             the time of the last `update()`) are not considered.
         """
         if from_datetime is None:
@@ -360,16 +368,17 @@ class Alarm:
             recurrence (str, optional): A string representing how
                 often the alarm should be triggered. Can be ``DAILY``,
                 ``ONCE``, ``WEEKDAYS``, ``WEEKENDS`` or of the form
-                ``ON_DDDDDD`` where ``D`` is a number from 0-6 representing a
-                day of the week (Sunday is 0), e.g. ``ON_034`` meaning Sunday,
-                Wednesday and Thursday. Defaults to ``DAILY``.
+                ``ON_DDDDDDD`` with one to seven digits, where each ``D`` is a
+                number from 0-6 representing a day of the week (Sunday is 0),
+                e.g. ``ON_034`` meaning Sunday, Wednesday and Thursday.
+                Defaults to ``DAILY``.
             enabled (bool, optional): `True` if alarm is enabled, `False`
                 otherwise. Defaults to `True`.
-            program_uri(str, optional): The uri to play. If `None`, the
+            program_uri (str, optional): The uri to play. If `None`, the
                 built-in Sonos chime sound will be used. Defaults to `None`.
             program_metadata (str, optional): The metadata associated with
                 'program_uri'. Defaults to ''.
-            play_mode(str, optional): The play mode for the alarm. Can be one
+            play_mode (str, optional): The play mode for the alarm. Can be one
                 of ``NORMAL``, ``SHUFFLE_NOREPEAT``, ``SHUFFLE``,
                 ``REPEAT_ALL``, ``REPEAT_ONE``, ``SHUFFLE_REPEAT_ONE``.
                 Defaults to ``NORMAL``.
@@ -424,7 +433,7 @@ class Alarm:
 
     @play_mode.setter
     def play_mode(self, play_mode):
-        """See `playmode`."""
+        """See `play_mode`."""
         play_mode = play_mode.upper()
         if play_mode not in PLAY_MODES:
             raise KeyError("'%s' is not a valid play mode" % play_mode)
@@ -447,9 +456,9 @@ class Alarm:
         """`str`: How often the alarm should be triggered.
 
         Can be ``DAILY``, ``ONCE``, ``WEEKDAYS``, ``WEEKENDS`` or of the form
-        ``ON_DDDDDDD`` where ``D`` is a number from 0-7 representing a day of
-        the week (Sunday is 0), e.g. ``ON_034`` meaning Sunday, Wednesday and
-        Thursday.
+        ``ON_DDDDDDD`` with one to seven digits, where each ``D`` is a number
+        from 0-6 representing a day of the week (Sunday is 0), e.g. ``ON_034``
+        meaning Sunday, Wednesday and Thursday.
         """
         return self._recurrence
 
@@ -471,7 +480,7 @@ class Alarm:
             ~soco.exceptions.SoCoUPnPException: if the alarm cannot be created
                 because there is already an alarm for this room at the specified
                 time.
-            SoCoException: if `zone` is `None` (alarm was loaded for a speaker
+            SoCoException: if ``zone`` is `None` (alarm was loaded for a speaker
                 that was not yet registered). Call `Alarms.update_skipped()`
                 with the zone once it is available before saving.
         """
@@ -525,7 +534,7 @@ class Alarm:
         and can be saved back to Sonos again if desired.
 
         Returns:
-            bool: If the removal was sucessful.
+            bool: If the removal was successful.
         """
         alarms = self._owning_alarms()
         result = self.zone.alarmClock.DestroyAlarm([("ID", self.alarm_id)])
@@ -563,7 +572,7 @@ class Alarm:
                 alarms from. This argument filters by alarms on or after this
                 exact time. Since alarms do not store timezone information,
                 the output timezone will match this input argument. Defaults
-                to `datetime.now()`.
+                to :meth:`datetime.datetime.now`.
             include_disabled (bool, optional): If `True` then the next datetime
                 will be computed even if the alarm is disabled. Defaults to
                 `False`.
@@ -583,7 +592,7 @@ class Alarm:
         )
 
         # For the purpose of finding the next alarm a "once" trigger that has
-        # yet to trigger is everyday (the next possible day)
+        # yet to trigger is every day (the next possible day)
         if recurrence_on_str == RECURRENCE_KEYWORD_EQUIVALENT["ONCE"]:
             recurrence_on_str = RECURRENCE_KEYWORD_EQUIVALENT["DAILY"]
 
@@ -599,7 +608,7 @@ class Alarm:
 
         # Begin search from next day if it would have already triggered today
         offset = 0
-        if self.start_time <= from_datetime.time():
+        if self.start_time < from_datetime.time():
             offset += 1
 
         # Find first day

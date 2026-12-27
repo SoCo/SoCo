@@ -28,7 +28,7 @@ def discover(
     """Discover Sonos zones on the local network.
 
     Return a set of `SoCo` instances for each zone found.
-    Include invisible zones (bridges and slave zones in stereo pairs if
+    Include invisible zones (bridges and slave zones in stereo pairs) if
     ``include_invisible`` is `True`. Will block for up to ``timeout`` seconds,
     after which return `None` if no zones found.
 
@@ -444,7 +444,7 @@ def scan_network_by_household_id(
 
 
 def scan_network_get_household_ids(**network_scan_kwargs):
-    """Convenience function to find the all Sonos households on the attached
+    """Convenience function to find all Sonos households on the attached
     networks.
 
     Args:
@@ -573,7 +573,7 @@ def contactable(speakers):
         """
         while True:
             try:
-                speaker = speakers.pop()
+                speaker = unchecked_speakers.pop()
             except KeyError:
                 break
             try:
@@ -589,9 +589,12 @@ def contactable(speakers):
     if speakers is None:
         return contactable_speakers
 
+    # The worker threads empty this set, so don't use the caller's one
+    unchecked_speakers = set(speakers)
+
     # Attempt to create one thread per speaker
     thread_list = []
-    for _ in range(len(speakers)):
+    for _ in range(len(unchecked_speakers)):
         thread = threading.Thread(target=contactable_worker)
         try:
             thread.start()
@@ -729,7 +732,7 @@ def _sonos_scan_worker_thread(
     test whether there is (1) a device with port 1400 open at that IP
     address, then (2) check the device is a Sonos device.
 
-    Once a there is a hit, the set is cleared to prevent any further
+    Once there is a hit, the set is cleared to prevent any further
     checking of addresses by any thread, unless 'multi_household' is
     `True`, in which case all IP addresses will be checked.
     """

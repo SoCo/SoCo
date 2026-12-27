@@ -27,7 +27,7 @@ New Features and Improvements
 
 * A fairly extensive re-organisation of the DIDL metadata handling code, which
   brings SoCo more into line with the DIDL-Lite spec, as adopted by Sonos. DIDL
-  objects can have now have multiple URIs, and the interface is much simpler.
+  objects can now have multiple URIs, and the interface is much simpler.
   (`#256 <https://github.com/SoCo/SoCo/pull/256>`_)
 
 * Event objects now have a timestamp field
@@ -79,7 +79,7 @@ Bugfixes
   `#310 <https://github.com/SoCo/SoCo/pull/310>`_)
 
 
-Backwards Compatability
+Backwards Compatibility
 =======================
 
 * The exception ``DidlCannotCreateMetadata`` has been deprecated.

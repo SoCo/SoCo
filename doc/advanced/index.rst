@@ -5,3 +5,4 @@
    services
    events
    data-structures-mod
+   upnp_errors

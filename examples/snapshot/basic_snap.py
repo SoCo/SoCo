@@ -7,9 +7,9 @@ To use it just change the IP address to one of your Sonos players.
 
 This script will:
  - start playing a radio station
- - take a snapshot of the status of the sonos player (what playing, volume etc.)
+ - take a snapshot of the status of the sonos player (what's playing, volume etc.)
  - play an alert mp3 for a few seconds (a poem!)
- - re-instate the sonos player to it's previous state (the radio station)
+ - re-instate the sonos player to its previous state (the radio station)
 
 Note: The Snapshot class is designed for single use. If a second snapshot is
 required create another instance of the class e.g. `snap2 = Snapshot(device)`.
@@ -22,7 +22,7 @@ from soco.snapshot import Snapshot
 # something to play on a Sonos player to start (a radio station)
 start_uri = "x-sonosapi-stream:s2846?sid=254&amp;flags=32"
 
-# alert sound to interrupt the above (a poem) - use amy file Sonos can play
+# alert sound to interrupt the above (a poem) - use any file Sonos can play
 alert_uri = "https://ia800504.us.archive.org/21/items/PoemsInEnglish/tygerblake.mp3"
 
 # choose device

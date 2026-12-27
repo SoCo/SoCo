@@ -43,6 +43,8 @@ class JsonFileTokenStore(TokenStoreBase):
         """Instantiate instance variables
 
         Args:
+            filepath (str): The path of the JSON file in which to store the
+                tokens.
             token_collection (str): The name of the token collection to use. This may be
                 used to store different token collections for different client programs.
 
@@ -70,7 +72,7 @@ class JsonFileTokenStore(TokenStoreBase):
     def save_collection(self):
         """Save the collection to a config file"""
         folder = path.dirname(self.filepath)
-        if not path.exists(folder):
+        if folder and not path.exists(folder):
             makedirs(folder)
         with open(self.filepath, "w", encoding="UTF-8") as file_:
             json.dump(self._token_store, file_, indent=4)

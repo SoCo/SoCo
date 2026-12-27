@@ -1,15 +1,12 @@
-# Disable while we have Python 2.x compatability
-# pylint: disable=useless-object-inheritance
-
 """Access to the Music Library.
 
 The Music Library is the collection of music stored on your local network.
 For access to third party music streaming services, see the
-`music_service` module."""
+:mod:`soco.music_services` package."""
 
 import logging
 
-from urllib.parse import quote as quote_url
+from urllib.parse import quote as quote_url, urlsplit
 
 import xmltodict
 
@@ -20,6 +17,34 @@ from .exceptions import SoCoUPnPException
 from .utils import url_escape_path, really_unicode, camel_to_underscore
 
 _LOG = logging.getLogger(__name__)
+
+# URI schemes for which Sonos uses its music service artwork resolver.
+_SERVICE_ARTWORK_URI_PREFIXES = (
+    "x-sonos-http:",
+    "x-sonosprog-http:",
+    "x-sonos-mms:",
+    "x-sonosprog-mms:",
+    "x-sonosapi-stream:",
+    "x-sonosapi-hls:",
+    "x-sonosapi-hls-static:",
+    "x-sonosapi-radio:",
+    "x-sonosapi-rtrecent:",
+    "x-sonos-spotify:",
+    "x-sonosprog-spotify:",
+)
+
+
+_FAVORITE_CATEGORIES = (
+    "all",
+    "shortcuts",
+    "albums",
+    "tracks",
+    "playlists",
+    "stations",
+    "audiobooks",
+    "shows",
+    "misc",
+)
 
 
 class MusicLibrary:
@@ -57,7 +82,7 @@ class MusicLibrary:
         """Ensure an Album Art URI is an absolute URI.
 
         Args:
-             url (str): the album art URI.
+            url (str): the album art URI.
 
         Returns:
             str: An absolute URI.
@@ -68,13 +93,43 @@ class MusicLibrary:
             url = self.soco.base_url + url
         return url
 
+    def build_track_album_art_uri(self, track_uri):
+        """Build the speaker's artwork URL for a track's playback URI.
+
+        Prefer an artwork URI supplied in the track metadata when available.
+
+        Args:
+            track_uri (str): The track's playback URI.
+
+        Returns:
+            str or None: An absolute artwork URI, or None for an unsupported
+            Windows Media Player URI. Artwork availability is not checked.
+        """
+        uri = urlsplit(track_uri)
+        mode = ""
+        if uri.netloc.endswith(".x-udn"):
+            if uri.scheme != "http" or not uri.path.startswith("/WMPNSSv"):
+                return None
+            mode = "m=1&"
+            track_uri += "?albumArt=true"
+        elif track_uri.startswith(_SERVICE_ARTWORK_URI_PREFIXES):
+            mode = "s=1&"
+        return self.build_album_art_full_uri(
+            f"/getaa?{mode}u={quote_url(track_uri, safe='')}"
+        )
+
     def _update_album_art_to_full_uri(self, item):
         """Update an item's Album Art URI to be an absolute URI.
 
         Args:
             item: The item to update the URI for
         """
-        if getattr(item, "album_art_uri", False):
+        if getattr(item, "album_art_uris", None):
+            item.album_art_uris = [
+                self.build_album_art_full_uri(uri) if uri else uri
+                for uri in item.album_art_uris
+            ]
+        elif getattr(item, "album_art_uri", False):
             item.album_art_uri = self.build_album_art_full_uri(item.album_art_uri)
 
     def get_artists(self, *args, **kwargs):
@@ -151,14 +206,45 @@ class MusicLibrary:
         args = tuple(["playlists"] + list(args))
         return self.get_music_library_information(*args, **kwargs)
 
-    def get_sonos_favorites(self, *args, **kwargs):
-        """Convenience method for `get_music_library_information`
-        with ``search_type='sonos_favorites'``. For details of other arguments,
-        see `that method
-        <#soco.music_library.MusicLibrary.get_music_library_information>`_.
+    def get_sonos_favorites(
+        self,
+        start=0,
+        max_items=100,
+        full_album_art_uri=False,
+        search_term=None,
+        subcategories=None,
+        complete_result=False,
+        *,
+        category=None,
+    ):
+        """Browse Sonos Favorites, optionally filtered by the speaker.
+
+        Set ``category`` to ``all``, ``shortcuts``, ``albums``, ``tracks``,
+        ``playlists``, ``stations``, ``audiobooks``, ``shows`` or ``misc``.
+        Omit it to browse the favorites root. A category cannot be combined
+        with ``search_term`` or ``subcategories``.
+
+        See :meth:`get_music_library_information` for the other arguments.
         """
-        args = tuple(["sonos_favorites"] + list(args))
-        return self.get_music_library_information(*args, **kwargs)
+        if category is not None:
+            if category not in _FAVORITE_CATEGORIES:
+                raise ValueError(f"Unknown Sonos Favorites category: {category!r}")
+            if search_term is not None or subcategories is not None:
+                raise ValueError(
+                    "Cannot combine category with search_term or subcategories"
+                )
+            # The speaker expects FV:2/:stations, with a slash before the colon.
+            subcategories = [""]
+            search_term = category
+        return self.get_music_library_information(
+            "sonos_favorites",
+            start=start,
+            max_items=max_items,
+            full_album_art_uri=full_album_art_uri,
+            search_term=search_term,
+            subcategories=subcategories,
+            complete_result=complete_result,
+        )
 
     def get_favorite_radio_stations(self, *args, **kwargs):
         """Convenience method for `get_music_library_information`
@@ -171,7 +257,7 @@ class MusicLibrary:
 
     def get_favorite_radio_shows(self, *args, **kwargs):
         """Convenience method for `get_music_library_information`
-        with ``search_type='radio_stations'``. For details of other arguments,
+        with ``search_type='radio_shows'``. For details of other arguments,
         see `that method
         <#soco.music_library.MusicLibrary.get_music_library_information>`_.
         """
@@ -194,17 +280,24 @@ class MusicLibrary:
         e.g. tracks, albums etc., from the music library with. It can be used
         in a few different ways:
 
-        The ``search_term`` argument performs a fuzzy search on that string in
-        the results, so e.g calling::
+        The ``search_term`` argument limits the results to items matching
+        that string, so e.g. calling::
 
             get_music_library_information('artists', search_term='Metallica')
 
-        will perform a fuzzy search for the term 'Metallica' among all the
-        artists.
+        will return the artists that match the term 'Metallica'. The matching
+        is done by the Sonos speaker, not by SoCo. It is a case- and
+        accent-insensitive substring match anywhere in the name, so e.g.
+        'lock' matches 'A Flock Of Seagulls' and 'andre' matches 'André
+        Previn'. It is not a fuzzy search: misspellings and reordered words
+        don't match. (Checked on S1 and S2 software.) Pass ``search_term``
+        as a keyword argument, as shown: in the ``get_artists``,
+        ``get_albums`` etc. shortcuts, the first positional argument is
+        ``start``.
 
         Using the ``subcategories`` argument, will jump directly into that
-        subcategory of the search and return results from there. So. e.g
-        knowing that among the artist is one called 'Metallica', calling::
+        subcategory of the search and return results from there. So e.g.
+        knowing that among the artists is one called 'Metallica', calling::
 
             get_music_library_information('artists',
                                           subcategories=['Metallica'])
@@ -217,8 +310,8 @@ class MusicLibrary:
 
         will return the tracks of the album 'Black' by the artist 'Metallica'.
         The order of sub category types is: Genres->Artists->Albums->Tracks.
-        It is also possible to combine the two, to perform a fuzzy search in a
-        sub category.
+        It is also possible to combine the two, to search within a sub
+        category.
 
         The ``start``, ``max_items`` and ``complete_result`` arguments all
         have to do with paging of the results. By default the searches are
@@ -253,10 +346,12 @@ class MusicLibrary:
                 whether the album art URI should be absolute (i.e. including
                 the IP address). Default `False`.
             search_term (str, optional):
-                a string that will be used to perform a fuzzy search among the
-                search results. If used in combination with subcategories,
-                the fuzzy search will be performed in the subcategory.
-            subcategories (str, optional):
+                a string used to limit the results to matching items. The
+                Sonos speaker matches it as a case- and accent-insensitive
+                substring of the name. If used in combination
+                with subcategories, the search is performed in the
+                subcategory.
+            subcategories (list, optional):
                 A list of strings that indicate one or more subcategories to
                 dive into.
             complete_result (bool): if `True`, will disable
@@ -269,10 +364,10 @@ class MusicLibrary:
 
 
         Returns:
-             `SearchResult`: an instance of `SearchResult`.
+            `SearchResult`: an instance of `SearchResult`.
 
         Note:
-            * The maximum numer of results may be restricted by the unit,
+            * The maximum number of results may be restricted by the unit,
               presumably due to transfer size consideration, so check the
               returned number against that requested.
 
@@ -281,7 +376,7 @@ class MusicLibrary:
               are not the Sonos playlists.
 
         Raises:
-             `SoCoException` upon errors.
+            `SoCoException` upon errors.
         """
         search = self.SEARCH_TRANSLATION[search_type]
 
@@ -290,7 +385,7 @@ class MusicLibrary:
         if subcategories is not None and search_type != "share":
             for category in subcategories:
                 search += "/" + url_escape_path(really_unicode(category))
-        # Add fuzzy search
+        # Add the search term
         if search_term is not None:
             if search_type == "share":
                 # Don't insert ":" and don't escape "/" (so can't use url_escape_path)
@@ -324,7 +419,7 @@ class MusicLibrary:
                 # Append the item to the list
                 item_list.append(item)
 
-            # If we are not after the complete results, the stop after 1
+            # If we are not after the complete results, then stop after 1
             # iteration
             if not complete_result:
                 break
@@ -354,10 +449,11 @@ class MusicLibrary:
             max_items (int): the maximum number of items to return.
             full_album_art_uri (bool): whether the album art URI should be
                 fully qualified with the relevant IP address.
-            search_term (str): A string that will be used to perform a fuzzy
-                search among the search results. If used in combination with
-                subcategories, the fuzzy search will be performed on the
-                subcategory. Note: Searching will not work if ``ml_item`` is
+            search_term (str): A string used to limit the results to matching
+                items. The Sonos speaker matches it as a case- and
+                accent-insensitive substring of the name. If used in
+                combination with subcategories, the search is performed on
+                the subcategory. Note: Searching will not work if ``ml_item`` is
                 `None`.
             subcategories (list): A list of strings that indicate one or more
                 subcategories to descend into. Note: Providing sub categories
@@ -380,7 +476,7 @@ class MusicLibrary:
         if subcategories is not None:
             for category in subcategories:
                 search += "/" + url_escape_path(really_unicode(category))
-        # Add fuzzy search
+        # Add the search term
         if search_term is not None:
             search += ":" + url_escape_path(really_unicode(search_term))
 
@@ -429,14 +525,14 @@ class MusicLibrary:
             `SearchResult`: a `SearchResult` instance.
 
         Note:
-            The maximum numer of results may be restricted by the unit,
+            The maximum number of results may be restricted by the unit,
             presumably due to transfer size consideration, so check the
             returned number against that requested.
         """
         search = self.SEARCH_TRANSLATION[search_type]
 
         # Check if the string ID already has the type, if so we do not want to
-        # add one also Imported playlist have a full path to them, so they do
+        # add one also. Imported playlists have a full path to them, so they do
         # not require the A:PLAYLISTS part first
         if idstring.startswith(search) or (search_type == "playlists"):
             search = ""
@@ -471,7 +567,7 @@ class MusicLibrary:
 
         Args:
             search (str): The ID to search.
-            start (int): The index of the forst item to return.
+            start (int): The index of the first item to return.
             max_items (int): The maximum number of items to return.
 
         Returns:

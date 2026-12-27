@@ -1,5 +1,4 @@
-# Disable while we have Python 2.x compatability
-# pylint: disable=useless-object-inheritance,no-else-continue
+# pylint: disable=no-else-continue
 
 """This module contains classes relating to Third Party music services."""
 
@@ -40,7 +39,7 @@ class Account:
         self.metadata = ""
         #: str: Used for OpenAuth id for some services
         self.oa_device_id = ""
-        #: str: Used for OpenAuthid for some services
+        #: str: The account key, used for OpenAuth by some services
         self.key = ""
 
     def __repr__(self):
@@ -118,7 +117,7 @@ class Account:
         #         <Key></Key>
         #     </Account>
         # ...
-        #   <Accounts />
+        #   </Accounts>
 
         xml_accounts = root.findall(".//Account")
         result = {}

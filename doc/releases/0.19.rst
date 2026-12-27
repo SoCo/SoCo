@@ -18,7 +18,7 @@ New Features and Improvements
   added ``object.item.audioItem.musicTrack.recentShow`` DIDL-Lite
   object type. Used for podcasts etc. Pull request `#677
   <https://github.com/SoCo/SoCo/pull/677>`_.
-* Add support for Python 3.8, pull reques `#679
+* Add support for Python 3.8, pull request `#679
   <https://github.com/SoCo/SoCo/pull/679>`_
 * Add methods
   :py:meth:`~soco.music_library.MusicLibrary.list_library_shares` and
@@ -49,7 +49,7 @@ Bugfixes
 * Fixed broken link in loudness docstring, issue `#671
   <https://github.com/SoCo/SoCo/issues/671>`_
 * In :py:mod:`soco.events`, fixed bug affecting some users in code to
-  determine system's own IP address. Some systems requires a valid
+  determine system's own IP address. Some systems require a valid
   port to be used (not port 0), so we use
   ``config.EVENT_LISTENER_PORT``. Pull request `#680
   <https://github.com/SoCo/SoCo/pull/680>`_.

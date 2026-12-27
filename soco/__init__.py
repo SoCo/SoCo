@@ -1,12 +1,5 @@
 """SoCo (Sonos Controller) is a simple library to control Sonos speakers."""
 
-# There is no need for all strings here to be unicode, and Py2 cannot import
-# modules with unicode names so do not use from __future__ import
-# unicode_literals
-# https://github.com/SoCo/SoCo/issues/98
-#
-
-
 import logging
 
 from .core import SoCo, soco_reset
@@ -17,7 +10,7 @@ from .exceptions import SoCoException, UnknownSoCoException
 __author__ = "The SoCo-Team <python-soco@googlegroups.com>"
 # Please increment the version number and add the suffix "-dev" after
 # a release, to make it possible to identify in-development code
-__version__ = "0.33.0-dev"
+__version__ = "0.34.0-dev"
 __website__ = "https://github.com/SoCo/SoCo"
 __license__ = "MIT License"
 

@@ -1,6 +1,6 @@
 """Tests for the utils module."""
 
-from soco.utils import deprecated
+from soco.utils import deprecated, first_cap
 
 # Deprecation decorator
 
@@ -34,3 +34,9 @@ def test_deprecation(recwarn):
     )
     assert w.filename
     assert w.lineno
+
+
+def test_first_cap_handles_empty_string():
+    assert first_cap("") == ""
+    assert first_cap("a") == "A"
+    assert first_cap("musicTrack") == "MusicTrack"

@@ -1,0 +1,10 @@
+<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">
+  <item id="Q:0/1" parentID="Q:0" restricted="true">
+    <res protocolInfo="sonos.com-http:*:application/x-mpegURL:*" duration="0:28:00">x-sonosapi-hls-static:ondemand%7eplayable%7e%7em0033p86%7e%7eurn%3abbc%3aradio%3aepisode%3am0033p87?sid=325&amp;flags=24616&amp;sn=1</res>
+    <upnp:albumArtURI>/getaa?s=1&amp;u=x-sonosapi-hls-static%3aondemand%257eplayable%257e%257em0033p86%257e%257eurn%253abbc%253aradio%253aepisode%253am0033p87%3fsid%3d325%26flags%3d24616%26sn%3d1</upnp:albumArtURI>
+    <dc:title>Episode 1</dc:title>
+    <upnp:class>object.item.audioItem.podcast</upnp:class>
+    <r:podcast>A Charles Paris Mystery</r:podcast>
+    <r:releaseDate>2026-11-02T00:00:00Z</r:releaseDate>
+  </item>
+</DIDL-Lite>

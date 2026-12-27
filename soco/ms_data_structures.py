@@ -1,17 +1,27 @@
 # pylint: disable = star-args, unsupported-membership-test
 # pylint: disable = not-an-iterable
 
-# Disable while we have Python 2.x compatability
-# pylint: disable=useless-object-inheritance
+"""This module contains all the data structures for music service plugins.
 
-"""This module contains all the data structures for music service plugins."""
+.. deprecated:: 0.34
+
+   This module is obsolete and will be removed in a future version. Use
+   :py:mod:`soco.music_services.data_structures` instead.
+"""
 
 # This needs to be integrated with Music Library data structures
 
+import warnings
 
 from .exceptions import DIDLMetadataError
 from .utils import camel_to_underscore
 from .xml import NAMESPACES, XML, ns_tag
+
+warnings.warn(
+    "The soco.ms_data_structures module is deprecated and will be removed in a "
+    "future version. Use soco.music_services.data_structures instead.",
+    stacklevel=2,
+)
 
 
 def get_ms_item(xml, service, parent_id):
@@ -58,7 +68,7 @@ class MusicServiceItem:
 
         :param xml: Object XML. All items containing text are added to the
             content of the item. The class variable ``valid_fields`` of each of
-            the classes list the valid fields (after translating the camel
+            the classes lists the valid fields (after translating the camel
             case to underscore notation). Required fields are listed in the
             class variable by that name (where 'id' has been renamed to
             'item_id').
@@ -137,7 +147,7 @@ class MusicServiceItem:
         for key in cls.required_fields:
             if key not in content:
                 message = (
-                    "An XML field that correspond to the key '{}' "
+                    "An XML field that corresponds to the key '{}' "
                     "is required. See the docstring for help.".format(key)
                 )
 
@@ -148,7 +158,7 @@ class MusicServiceItem:
         """Initialize the class from a dict.
 
         :param dict_in: The dictionary that contains the item content. Required
-            fields are listed class variable by that name
+            fields are listed in the class variable by that name
         :type dict_in: dict
         """
         kwargs = dict_in.copy()
@@ -182,9 +192,11 @@ class MusicServiceItem:
         # 40 originates from terminal width (78) - (15) for address part and
         # (19) for the longest class name and a little left for buffer
         if self.content.get("title") is not None:
-            middle = self.content["title"].encode("ascii", "replace")[0:40]
+            middle = (
+                self.content["title"].encode("ascii", "replace")[0:40].decode("ascii")
+            )
         else:
-            middle = str(self.content).encode("ascii", "replace")[0:40]
+            middle = str(self.content).encode("ascii", "replace")[0:40].decode("ascii")
         return f"<{self.__class__.__name__} '{middle}' at {hex(id(self))}>"
 
     def __str__(self):
@@ -599,7 +611,7 @@ class MSArtist(MusicServiceItem):
     ]
     # Since MSArtist cannot produce didl_metadata, they are not strictly
     # required, but it makes sense to require them anyway, since they are the
-    # fields that that describe the item
+    # fields that describe the item
     # IMPORTANT. Keep this list, __init__ args and content in __init__ in sync
     required_fields = ["title", "item_id", "extended_id", "service_id"]
 
@@ -627,7 +639,7 @@ class MSFavorites(MusicServiceItem):
     ]
     # Since MSFavorites cannot produce didl_metadata, they are not strictly
     # required, but it makes sense to require them anyway, since they are the
-    # fields that that describe the item
+    # fields that describe the item
     # IMPORTANT. Keep this list, __init__ args and content in __init__ in sync
     required_fields = ["title", "item_id", "extended_id", "service_id"]
 
@@ -655,7 +667,7 @@ class MSCollection(MusicServiceItem):
     ]
     # Since MSCollection cannot produce didl_metadata, they are not strictly
     # required, but it makes sense to require them anyway, since they are the
-    # fields that that describe the item
+    # fields that describe the item
     # IMPORTANT. Keep this list, __init__ args and content in __init__ in sync
     required_fields = ["title", "item_id", "extended_id", "service_id"]
 

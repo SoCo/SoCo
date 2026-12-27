@@ -64,9 +64,9 @@ class HttpServer(Thread):
 
 def add_random_file_from_present_folder(machine_ip, port, zone):
     """Add a random non-py file from this folder and subfolders to soco"""
-    # Make a list of music files, right now it is done by collection all files
+    # Make a list of music files, right now it is done by collecting all files
     # below the current folder whose extension does not start with .py
-    # This will probably need to be modded for other pusposes.
+    # This will probably need to be modded for other purposes.
     music_files = []
     print("Looking for music files")
     for path, dirs, files in os.walk("."):
@@ -88,7 +88,7 @@ def add_random_file_from_present_folder(machine_ip, port, zone):
 
 def detect_ip_address():
     """Return the local ip-address"""
-    # Rather hackish way to get the local ip-address, recipy from
+    # Rather hackish way to get the local ip-address, recipe from
     # https://stackoverflow.com/a/166589
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.connect(("8.8.8.8", 80))
@@ -106,7 +106,7 @@ def parse_args():
 
     parser.add_argument("zone", help="The name of the zone to play from")
     parser.add_argument(
-        "--port", default=8000, help="The local machine port to run the webser on"
+        "--port", default=8000, help="The local machine port to run the webserver on"
     )
     parser.add_argument(
         "--ip",
@@ -146,7 +146,7 @@ def main():
     if not zone.is_coordinator:
         print(
             "The zone '{}' is not a group master, and therefore cannot "
-            "play music. Please use '{}' in stead".format(
+            "play music. Please use '{}' instead".format(
                 args.zone, zone.group.coordinator.player_name
             )
         )

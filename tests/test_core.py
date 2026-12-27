@@ -4,8 +4,14 @@ import requests_mock
 
 from conftest import IP_ADDR
 from soco import SoCo
-from soco.core import ARC_ULTRA_PRODUCT_NAME, BEAM_ULTRA_PRODUCT_NAME
-from soco.data_structures import DidlMusicTrack, to_didl_string
+from soco.core import AUDIO_INPUT_FORMATS, _decode_audio_input_format
+from soco.data_structures import (
+    DidlMusicTrack,
+    DidlPlaylistContainer,
+    DidlResource,
+    playlist_track_from_queue,
+    to_didl_string,
+)
 from soco.data_structures_entry import from_didl_string
 from soco.exceptions import (
     SoCoSlaveException,
@@ -181,6 +187,37 @@ AMP_MULTI_ZGS = """<ZoneGroupState>
       <ZoneGroupMember UUID="RINCON_00112233445501700"
         Location="http://192.0.2.10:1700/xml/device_description.xml"
         ZoneName="Zone 4"/>
+    </ZoneGroup>
+  </ZoneGroups>
+  <VanishedDevices/>
+</ZoneGroupState>"""
+
+
+BONDED_ZGS = """<ZoneGroupState>
+  <ZoneGroups>
+    <ZoneGroup Coordinator="RINCON_00000000000A01400" ID="RINCON_00000000000A01400:1">
+      <ZoneGroupMember UUID="RINCON_00000000000A01400" ZoneName="Living Room"
+        Location="http://192.0.2.10:1400/xml/device_description.xml">
+        <Satellite UUID="RINCON_00000000000B01400" ZoneName="Living Room" Invisible="1"
+          Location="http://192.0.2.11:1400/xml/device_description.xml"/>
+        <Satellite UUID="RINCON_00000000000C01400" ZoneName="Living Room" Invisible="1"
+          Location="http://192.0.2.12:1400/xml/device_description.xml"/>
+      </ZoneGroupMember>
+      <ZoneGroupMember UUID="RINCON_00000000000D01400" ZoneName="Kitchen"
+        Location="http://192.0.2.13:1400/xml/device_description.xml"/>
+      <ZoneGroupMember UUID="RINCON_00000000000E01400" ZoneName="Kitchen" Invisible="1"
+        Location="http://192.0.2.14:1400/xml/device_description.xml"/>
+    </ZoneGroup>
+    <ZoneGroup Coordinator="RINCON_00000000000F01400" ID="RINCON_00000000000F01400:2">
+      <ZoneGroupMember UUID="RINCON_00000000000F01400" ZoneName="Office"
+        Location="http://192.0.2.15:1400/xml/device_description.xml"/>
+      <ZoneGroupMember UUID="RINCON_00000000001001400" ZoneName="Office" Invisible="1"
+        Location="http://192.0.2.16:1400/xml/device_description.xml"/>
+    </ZoneGroup>
+    <ZoneGroup Coordinator="RINCON_00000000001101400" ID="RINCON_00000000001101400:3">
+      <ZoneGroupMember UUID="RINCON_00000000001101400" ZoneName="BRIDGE"
+        Invisible="1" IsZoneBridge="1"
+        Location="http://192.0.2.17:1400/xml/device_description.xml"/>
     </ZoneGroup>
   </ZoneGroups>
   <VanishedDevices/>
@@ -408,10 +445,20 @@ class TestSoco:
     """
     )
 
-    @pytest.mark.parametrize("bad_ip_addr", ["not_ip", "555.555.555.555"])
+    @pytest.mark.parametrize(
+        "bad_ip_addr", ["not_ip", "555.555.555.555", "2001:db8::1!", "::g"]
+    )
     def test_soco_bad_ip(self, bad_ip_addr):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Not a valid IP address string"):
             _ = SoCo(bad_ip_addr)
+
+    @pytest.mark.parametrize(
+        "ipv6_addr", ["2001:db8::1", "fe80::1", "::1", "::ffff:192.168.1.101"]
+    )
+    def test_soco_ipv6_not_supported(self, ipv6_addr):
+        with pytest.raises(ValueError, match="does not support IPv6") as excinfo:
+            _ = SoCo(ipv6_addr)
+        assert ipv6_addr in str(excinfo.value)
 
     def test_soco_init(self, moco):
         assert moco.ip_address == IP_ADDR
@@ -436,10 +483,11 @@ class TestSoco:
             ("Sonos Arc SL", True),
             ("Sonos Arc Ultra", True),
             ("Sonos Beam Ultra", True),
+            ("Sonos Amp", True),
         ),
     )
     def test_soco_is_soundbar(self, moco, model_name):
-        moco._is_soundbar = None
+        moco._features = {"HT_SOURCE": None}
         moco.speaker_info["model_name"] = model_name[0]
         assert moco.is_soundbar == model_name[1]
 
@@ -553,14 +601,13 @@ class TestSoco:
         response.content = self.device_description
 
         # Data is available only when an arc ultra soundbar. Test not a soundbar first
-        moco_zgs._is_soundbar = False
         assert moco_zgs.speech_enhance_enabled is None
         assert moco_zgs.renderingControl.GetEQ.call_count == 0
         with pytest.raises(NotSupportedException):
             moco_zgs.speech_enhance_enabled = 1
 
         # Data should be available when an arc ultra soundbar
-        moco_zgs.speaker_info["model_name"] = "speaker prefix " + ARC_ULTRA_PRODUCT_NAME
+        moco_zgs.speaker_info["model_number"] = "S45"
         moco_zgs.renderingControl.GetEQ.return_value = {"CurrentValue": "1"}
         assert moco_zgs.speech_enhance_enabled == 1
         moco_zgs.renderingControl.GetEQ.assert_called_once_with(
@@ -576,9 +623,7 @@ class TestSoco:
         )
 
         # Beam Ultra exposes the same speech enhancement switch
-        moco_zgs.speaker_info["model_name"] = (
-            "speaker prefix " + BEAM_ULTRA_PRODUCT_NAME
-        )
+        moco_zgs.speaker_info["model_number"] = "S59"
         moco_zgs.renderingControl.GetEQ.reset_mock()
         moco_zgs.renderingControl.GetEQ.return_value = {"CurrentValue": "1"}
         assert moco_zgs.speech_enhance_enabled == 1
@@ -590,6 +635,78 @@ class TestSoco:
         moco_zgs.speech_enhance_enabled = 0
         moco_zgs.renderingControl.SetEQ.assert_called_once_with(
             [("InstanceID", 0), ("EQType", "SpeechEnhanceEnabled"), ("DesiredValue", 0)]
+        )
+
+    @pytest.mark.parametrize(
+        "model_number, expected",
+        [("S45", True), ("S59", True), ("S19", False), ("S36", False), (None, False)],
+    )
+    def test_supports_multilevel_speech_enhancement(self, moco, model_number, expected):
+        moco.speaker_info["model_name"] = "Sonos Arc Ultra"
+        if model_number is not None:
+            moco.speaker_info["model_number"] = model_number
+        assert moco.supports_multilevel_speech_enhancement is expected
+        if not expected:
+            assert moco.speech_enhance_enabled is None
+            assert moco.speech_enhance_level is None
+            with pytest.raises(NotSupportedException):
+                moco.speech_enhance_enabled = True
+            with pytest.raises(NotSupportedException):
+                moco.speech_enhance_level = 2
+        moco.renderingControl.GetEQ.assert_not_called()
+        moco.renderingControl.SetEQ.assert_not_called()
+
+    def test_soco_speech_enhance_level_not_supported(self, moco_zgs):
+        moco_zgs.renderingControl.GetEQ.reset_mock()
+        moco_zgs.renderingControl.SetEQ.reset_mock()
+        moco_zgs.speaker_info.update(model_number="S19", model_name="Sonos Arc Ultra")
+
+        assert moco_zgs.speech_enhance_level is None
+        assert moco_zgs.renderingControl.GetEQ.call_count == 0
+        with pytest.raises(NotSupportedException):
+            moco_zgs.speech_enhance_level = 2
+        assert moco_zgs.renderingControl.SetEQ.call_count == 0
+
+    @pytest.mark.parametrize("model_number", ["S45", "S59"])
+    def test_soco_speech_enhance_level(self, moco_zgs, model_number):
+        moco_zgs.renderingControl.GetEQ.reset_mock()
+        moco_zgs.renderingControl.SetEQ.reset_mock()
+        moco_zgs.speaker_info.update(
+            model_number=model_number, model_name="Unfamiliar name"
+        )
+
+        moco_zgs.renderingControl.GetEQ.return_value = {"CurrentValue": "3"}
+        assert moco_zgs.speech_enhance_level == 3
+        moco_zgs.renderingControl.GetEQ.assert_called_once_with(
+            [("InstanceID", 0), ("EQType", "DialogLevel")]
+        )
+
+        moco_zgs.speech_enhance_level = 4
+        moco_zgs.renderingControl.SetEQ.assert_called_once_with(
+            [("InstanceID", 0), ("EQType", "DialogLevel"), ("DesiredValue", 4)]
+        )
+        with pytest.raises(ValueError):
+            moco_zgs.speech_enhance_level = 5
+
+    def test_muse_household_id(self, moco):
+        muse_id = "Sonos_abcdefghijklmnopqrstuvwxyz.ABCDEFGHIJKLMNOPQRST"
+        moco.zoneGroupTopology.GetZoneGroupAttributes.return_value = {
+            "CurrentZoneGroupName": "Kitchen",
+            "CurrentZoneGroupID": "RINCON_000E58A8F7A001400:1",
+            "CurrentZonePlayerUUIDsInGroup": "RINCON_000E58A8F7A001400",
+            "CurrentMuseHouseholdId": muse_id,
+        }
+        assert moco.muse_household_id == muse_id
+        assert moco.muse_household_id == muse_id  # cached: no second request
+        moco.zoneGroupTopology.GetZoneGroupAttributes.assert_called_once_with()
+
+    def test_customer_id(self, moco):
+        moco.systemProperties = mock.Mock()
+        moco.systemProperties.GetString.return_value = {"StringValue": "123456789"}
+        assert moco.customer_id == "123456789"
+        assert moco.customer_id == "123456789"  # cached: no second request
+        moco.systemProperties.GetString.assert_called_once_with(
+            [("VariableName", "R_CustomerID")]
         )
 
 
@@ -663,9 +780,10 @@ class TestAVTransport:
         moco.play()
         moco.avTransport.Play.assert_called_once_with([("InstanceID", 0), ("Speed", 1)])
 
-    # Test that uris are forced to Radio style display and controls when
-    # force_radio is True prefix is replaced with "x-rincon-mp3radion://"
-    # first set of test with no forcing, second set with force_radio=True
+    # Test that URIs are forced to radio-style display and controls when
+    # force_radio is True: the URI prefix is replaced with
+    # "x-rincon-mp3radio://". The first set of tests uses no forcing, the
+    # second set uses force_radio=True.
 
     # No forcing
     @pytest.mark.parametrize(
@@ -1119,6 +1237,59 @@ class TestAVTransport:
             timeout=300,
         )
 
+    @staticmethod
+    def _partymode_setup(monkeypatch, moco, group, zones):
+        monkeypatch.setattr(
+            SoCo, "group", mock.PropertyMock(return_value=group), raising=True
+        )
+        monkeypatch.setattr(
+            SoCo, "visible_zones", mock.PropertyMock(return_value=zones), raising=True
+        )
+
+    def test_partymode_joins_ungrouped_zones(self, moco, monkeypatch):
+        """Zones outside the group join the group's coordinator"""
+        other1, other2 = mock.Mock(), mock.Mock()
+        group = mock.Mock(coordinator=moco, members={moco})
+        self._partymode_setup(monkeypatch, moco, group, {moco, other1, other2})
+        moco.partymode()
+        other1.join.assert_called_once_with(moco)
+        other2.join.assert_called_once_with(moco)
+
+    def test_partymode_skips_zones_already_in_group(self, moco, monkeypatch):
+        """Zones already in the group are not asked to join again (#394)"""
+        member, outsider = mock.Mock(), mock.Mock()
+        group = mock.Mock(coordinator=moco, members={moco, member})
+        self._partymode_setup(monkeypatch, moco, group, {moco, member, outsider})
+        moco.partymode()
+        member.join.assert_not_called()
+        outsider.join.assert_called_once_with(moco)
+
+    def test_partymode_all_grouped_does_nothing(self, moco, monkeypatch):
+        """No joins when every visible zone is already in the group"""
+        member = mock.Mock()
+        group = mock.Mock(coordinator=moco, members={moco, member})
+        self._partymode_setup(monkeypatch, moco, group, {moco, member})
+        moco.partymode()
+        member.join.assert_not_called()
+        moco.avTransport.SetAVTransportURI.assert_not_called()
+
+    def test_partymode_from_group_member_joins_coordinator(self, moco, monkeypatch):
+        """Called on a non-coordinator, zones join the group's coordinator"""
+        coordinator, outsider = mock.Mock(), mock.Mock()
+        group = mock.Mock(coordinator=coordinator, members={moco, coordinator})
+        self._partymode_setup(monkeypatch, moco, group, {moco, coordinator, outsider})
+        moco.partymode()
+        outsider.join.assert_called_once_with(coordinator)
+        coordinator.join.assert_not_called()
+        moco.avTransport.SetAVTransportURI.assert_not_called()
+
+    def test_partymode_without_group(self, moco, monkeypatch):
+        """With no group (stereo pair slave), other zones join this zone"""
+        other = mock.Mock()
+        self._partymode_setup(monkeypatch, moco, None, {moco, other})
+        moco.partymode()
+        other.join.assert_called_once_with(moco)
+
     def test_unjoin(self, moco_zgs):
         moco_zgs.unjoin()
         moco_zgs.avTransport.BecomeCoordinatorOfStandaloneGroup.assert_called_once_with(
@@ -1221,6 +1392,80 @@ class TestAVTransport:
         playing_tv = moco.is_playing_line_in
         assert not playing_tv
 
+    @pytest.mark.parametrize(
+        "art_uri,expected",
+        [
+            ("", ""),
+            ("/getaa?u=station&amp;v=1", f"http://{IP_ADDR}:1400/getaa?u=station&v=1"),
+            ("https://example.com/station.jpg", "https://example.com/station.jpg"),
+        ],
+    )
+    def test_get_current_media_info_channel_art(self, moco, art_uri, expected):
+        """Return media artwork independently of the current track metadata."""
+        uri = "x-sonosapi-stream:station"
+        art = f"<upnp:albumArtURI>{art_uri}</upnp:albumArtURI>" if art_uri else ""
+        moco.avTransport.GetMediaInfo.return_value = {
+            "CurrentURI": uri,
+            "CurrentURIMetaData": (
+                '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
+                'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+                'xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
+                '<item id="station" parentID="0" restricted="true">'
+                "<dc:title>Example Radio</dc:title>"
+                "<upnp:class>object.item.audioItem.audioBroadcast</upnp:class>"
+                f"{art}</item></DIDL-Lite>"
+            ),
+        }
+
+        assert moco.get_current_media_info() == {
+            "uri": uri,
+            "channel": "Example Radio",
+            "channel_art": expected,
+        }
+        moco.avTransport.GetMediaInfo.assert_called_once_with([("InstanceID", 0)])
+        moco.avTransport.GetPositionInfo.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "metadata",
+        [
+            None,
+            "",
+            "NOT_IMPLEMENTED",
+            '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"/>',
+        ],
+    )
+    def test_get_current_media_info_channel_art_no_metadata(self, moco, metadata):
+        moco.avTransport.GetMediaInfo.return_value = {
+            "CurrentURI": "",
+            "CurrentURIMetaData": metadata,
+        }
+        assert moco.get_current_media_info() == {
+            "uri": "",
+            "channel": "",
+            "channel_art": "",
+        }
+
+    def test_get_current_media_info_without_upnp_class(self, moco):
+        """Metadata without a upnp:class (as other controllers may set) still
+        gives the channel title, but no artwork."""
+        moco.avTransport.GetMediaInfo.return_value = {
+            "CurrentURI": "http://example.com/stream.mp3",
+            "CurrentURIMetaData": (
+                '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
+                'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+                'xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
+                '<item id="station" parentID="0" restricted="true">'
+                "<dc:title>Example Radio</dc:title>"
+                "<upnp:albumArtURI>/getaa?u=station</upnp:albumArtURI>"
+                "</item></DIDL-Lite>"
+            ),
+        }
+        assert moco.get_current_media_info() == {
+            "uri": "http://example.com/stream.mp3",
+            "channel": "Example Radio",
+            "channel_art": "",
+        }
+
     def test_create_sonos_playlist(self, moco):
         playlist_name = "cool music"
         playlist_id = 1
@@ -1241,6 +1486,28 @@ class TestAVTransport:
         assert playlist.resources[0].uri == expected_uri
         assert playlist.parent_id == "SQ:"
 
+    def test_get_sonos_playlist_by_attr_beyond_100(self, moco):
+        playlists = [
+            DidlPlaylistContainer(f"p{i}", "SQ:", f"SQ:{i}") for i in range(150)
+        ]
+
+        def browse(args):
+            args = dict(args)
+            start = args["StartingIndex"]
+            chunk = playlists[start : start + min(args["RequestedCount"], 100)]
+            return {
+                "Result": to_didl_string(*chunk),
+                "NumberReturned": str(len(chunk)),
+                "TotalMatches": str(len(playlists)),
+                "UpdateID": "1",
+            }
+
+        moco.contentDirectory.Browse.side_effect = browse
+        playlist = moco.get_sonos_playlist_by_attr("item_id", "SQ:149")
+        assert playlist.title == "p149"
+        with pytest.raises(ValueError):
+            moco.get_sonos_playlist_by_attr("title", "unknown")
+
     def test_create_sonos_playlist_from_queue(self, moco):
         playlist_name = "saved queue"
         playlist_id = 1
@@ -1255,6 +1522,122 @@ class TestAVTransport:
         expected_uri = f"file:///jffs/settings/savedqueues.rsq#{playlist_id}"
         assert playlist.resources[0].uri == expected_uri
         assert playlist.parent_id == "SQ:"
+
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            "x-sonos-http:librarytrack%3ai.abc.mp4?sid=204&flags=8232&sn=2",
+            "x-sonos-http:song%3a123.mp4?sid=204&flags=8232&sn=1",
+            "x-sonos-http:server:4:15308:track.mp4?sid=212&flags=24616&sn=9",
+            "x-sonos-spotify:spotify%3atrack%3aabc?sid=9&flags=8224&sn=3",
+        ],
+    )
+    def test_save_queue_track(self, moco, uri):
+        track = DidlMusicTrack(
+            "A & B: 雪",
+            "Q:0",
+            "Q:0/6",
+            desc=None,
+            creator="Artist, Guest",
+            album=r"One\Two",
+            resources=[
+                DidlResource(uri, "sonos.com-http:*:audio/mp4:*", duration="1:03:37")
+            ],
+        )
+        moco.contentDirectory.Browse.return_value = {
+            "NumberReturned": "0",
+            "TotalMatches": "0",
+            "UpdateID": "1",
+        }
+        moco.add_item_to_sonos_playlist(track, mock.Mock(item_id="SQ:1"))
+        add = moco.avTransport.AddURIToSavedQueue
+        add.assert_called_once()
+        args = dict(add.call_args[0][0])
+        saved = from_didl_string(args["EnqueuedURIMetaData"])[0]
+        assert saved.parent_id == "SQ:1"
+        assert saved.item_id.startswith("SQ:1/x-sonos-")
+        assert saved.item_id.endswith(
+            ":AA%20%26%20B%3A%20%E9%9B%AA,Artist%5C,%20Guest,One%5C%5CTwo,0000003817,0"
+        )
+        assert args["EnqueuedURI"] == saved.get_uri() == uri
+        assert (track.item_id, track.parent_id, track.desc) == ("Q:0/6", "Q:0", None)
+
+    def test_playlist_append_error(self, moco):
+        track = DidlMusicTrack(
+            "Song",
+            "Q:0",
+            "Q:0/1",
+            resources=[
+                DidlResource(
+                    "x-sonos-http:librarytrack%3ai.abc.mp4?sid=204&flags=8232&sn=2",
+                    "sonos.com-http:*:audio/mp4:*",
+                )
+            ],
+        )
+        moco.contentDirectory.Browse.return_value = {
+            "NumberReturned": "0",
+            "TotalMatches": "0",
+            "UpdateID": "42",
+        }
+        add = moco.avTransport.AddURIToSavedQueue
+        add.side_effect = SoCoUPnPException("Rejected", "814", "")
+        with pytest.raises(SoCoUPnPException):
+            moco.add_item_to_sonos_playlist(track, mock.Mock(item_id="SQ:1"))
+        add.assert_called_once()
+
+    def test_playlist_track_missing_fields(self):
+        track = DidlMusicTrack(
+            "Song",
+            "Q:0",
+            "Q:0/1",
+            resources=[
+                DidlResource(
+                    "x-sonos-http:song%3a1.mp4", "sonos.com-http:*:audio/mp4:*"
+                )
+            ],
+        )
+        saved = playlist_track_from_queue(track, "SQ:2")
+        assert (
+            saved.item_id == "SQ:2/x-sonos-http%3Asong%253a1.mp4:ASong,,,0000000000,0"
+        )
+        assert saved.desc is None
+        assert playlist_track_from_queue(saved, "SQ:3") is saved
+
+    def test_playlist_track_limits_and_tags(self):
+        uri = "x-sonos-http:" + "a" * 300 + ".mp4?sid=204"
+        track = DidlMusicTrack(
+            "雪" * 34,
+            "Q:0",
+            "Q:0/1",
+            creator="é" * 39,
+            album="界" * 31,
+            tags="13",
+            resources=[DidlResource(uri, "sonos.com-http:*:audio/mp4:*")],
+        )
+        queued = from_didl_string(to_didl_string(track))[0]
+        saved = playlist_track_from_queue(queued, "SQ:2")
+        assert saved.get_uri() == uri
+        assert saved.item_id == (
+            "SQ:2/:A"
+            + "%E9%9B%AA" * 33
+            + ","
+            + "%C3%A9" * 38
+            + ","
+            + "%E7%95%8C" * 30
+            + ",0000000000,13"
+        )
+        assert len(saved.item_id) <= 1024
+
+    def test_playlist_local_track(self):
+        track = DidlMusicTrack(
+            "Song",
+            "Q:0",
+            "Q:0/1",
+            resources=[
+                DidlResource("x-file-cifs://nas/track.mp3", "file:*:audio/mpeg:*")
+            ],
+        )
+        assert playlist_track_from_queue(track, "SQ:1") is track
 
     def test_add_item_to_sonos_playlist(self, moco):
         moco.contentDirectory.reset_mock()
@@ -1407,6 +1790,52 @@ class TestAVTransport:
         result = moco.get_sleep_timer()
         assert result is None
 
+    @staticmethod
+    def _set_sonos_playlist_browse(moco, total_matches, update_id):
+        moco.contentDirectory.reset_mock()
+        moco.contentDirectory.Browse.return_value = {
+            "Result": "",
+            "NumberReturned": "1",
+            "TotalMatches": str(total_matches),
+            "UpdateID": str(update_id),
+        }
+
+    def test_reorder_sonos_playlist(self, moco):
+        moco.avTransport.reset_mock()
+        self._set_sonos_playlist_browse(moco, total_matches=3, update_id=5)
+        moco.avTransport.ReorderTracksInSavedQueue.return_value = {
+            "QueueLengthChange": "0",
+            "NewQueueLength": "3",
+            "NewUpdateID": "6",
+        }
+        result = moco.move_in_sonos_playlist("SQ:1", 0, 1, update_id=5)
+        moco.avTransport.ReorderTracksInSavedQueue.assert_called_once_with(
+            [
+                ("InstanceID", 0),
+                ("ObjectID", "SQ:1"),
+                ("UpdateID", 5),
+                ("TrackList", 0),
+                ("NewPositionList", 1),
+            ]
+        )
+        assert result == {"change": 0, "update_id": 6, "length": 3}
+
+    def test_reorder_sonos_playlist_noop(self, moco):
+        moco.avTransport.reset_mock()
+        self._set_sonos_playlist_browse(moco, total_matches=3, update_id=5)
+        result = moco.move_in_sonos_playlist("SQ:1", 1, 1)
+        moco.avTransport.ReorderTracksInSavedQueue.assert_not_called()
+        assert result == {"change": 0, "update_id": 5, "length": 3}
+
+    def test_reorder_sonos_playlist_noop_with_update_id(self, moco):
+        moco.avTransport.reset_mock()
+        self._set_sonos_playlist_browse(moco, total_matches=3, update_id=5)
+        result = moco.reorder_sonos_playlist(
+            "SQ:1", tracks="0,1", new_pos="0,1", update_id=7
+        )
+        moco.avTransport.ReorderTracksInSavedQueue.assert_not_called()
+        assert result == {"change": 0, "update_id": 5, "length": 3}
+
 
 class TestContentDirectory:
     def test_remove_sonos_playlist_success(self, moco):
@@ -1467,6 +1896,29 @@ class TestRenderingControl:
             [("InstanceID", 0), ("Channel", "Master"), ("DesiredVolume", vol_called)]
         )
 
+    @pytest.mark.parametrize("limit", [1, 50, 100])
+    def test_soco_volume_limit(self, moco, limit):
+        moco.renderingControl.GetEQ.return_value = {"CurrentValue": str(limit)}
+        assert moco.volume_limit == limit
+        moco.renderingControl.GetEQ.assert_called_once_with(
+            [("InstanceID", 0), ("EQType", "VolumeScalingFactor")]
+        )
+
+        moco.volume_limit = limit
+        moco.renderingControl.SetEQ.assert_called_once_with(
+            [
+                ("InstanceID", 0),
+                ("EQType", "VolumeScalingFactor"),
+                ("DesiredValue", limit),
+            ]
+        )
+
+    @pytest.mark.parametrize("limit", [0, -1, 101])
+    def test_soco_volume_limit_invalid(self, moco, limit):
+        with pytest.raises(ValueError):
+            moco.volume_limit = limit
+        moco.renderingControl.SetEQ.assert_not_called()
+
     def test_soco_ramp_to_volume(self, moco):
         moco.renderingControl.RampToVolume.return_value = {"RampTime": "12"}
         ramp_time = moco.ramp_to_volume(15)
@@ -1510,6 +1962,46 @@ class TestRenderingControl:
         moco.loudness = False
         moco.renderingControl.SetLoudness.assert_called_once_with(
             [("InstanceID", 0), ("Channel", "Master"), ("DesiredLoudness", "0")]
+        )
+
+    def test_reset_basic_eq(self, moco):
+        moco.renderingControl.ResetBasicEQ.return_value = {
+            "Bass": "0",
+            "Treble": "0",
+            "Loudness": "1",
+            "LeftVolume": "100",
+            "RightVolume": "100",
+        }
+        assert moco.reset_basic_eq() == {
+            "bass": 0,
+            "treble": 0,
+            "loudness": True,
+            "balance": (100, 100),
+        }
+        moco.renderingControl.ResetBasicEQ.assert_called_once_with([("InstanceID", 0)])
+
+    def test_reset_basic_eq_non_default_values(self, moco):
+        moco.renderingControl.ResetBasicEQ.return_value = {
+            "Bass": "-3",
+            "Treble": "2",
+            "Loudness": "0",
+            "LeftVolume": "100",
+            "RightVolume": "80",
+        }
+        assert moco.reset_basic_eq() == {
+            "bass": -3,
+            "treble": 2,
+            "loudness": False,
+            "balance": (100, 80),
+        }
+
+    @pytest.mark.parametrize(
+        "eq_type", ["Sub", "HT_Dialog", "HT_Surround", "HT_HeightChannel"]
+    )
+    def test_reset_extended_eq(self, moco, eq_type):
+        moco.reset_extended_eq(eq_type)
+        moco.renderingControl.ResetExtEQ.assert_called_once_with(
+            [("InstanceID", 0), ("EQType", eq_type)]
         )
 
     def test_soco_trueplay(self, moco):
@@ -1556,7 +2048,7 @@ class TestRenderingControl:
                 moco.trueplay = True
 
     def test_soco_soundbar_audio_input_format(self, moco):
-        moco._is_soundbar = True
+        moco._features = {"HT_SOURCE": True}
         moco.deviceProperties.GetZoneInfo.return_value = {"HTAudioIn": "0"}
         assert moco.soundbar_audio_input_format_code == 0
         assert moco.soundbar_audio_input_format == "No input connected"
@@ -1570,19 +2062,87 @@ class TestRenderingControl:
         moco.deviceProperties.GetZoneInfo.return_value = {"HTAudioIn": "12345"}
         assert "Unknown audio input format: 12345" in moco.soundbar_audio_input_format
 
-        moco._is_soundbar = False
+        moco._features = {"HT_SOURCE": False}
         assert moco.soundbar_audio_input_format_code is None
         assert moco.soundbar_audio_input_format is None
 
+    @pytest.mark.parametrize(
+        "code, expected",
+        [
+            (0, "No input connected"),
+            (2, "Stereo"),
+            (7, "Dolby 2.0"),
+            (18, "Dolby 5.1"),
+            (21, "No input"),
+            (22, "No audio"),
+            (59, "Dolby Atmos (DD+)"),
+            (61, "Dolby Atmos (TrueHD)"),
+            (63, "Dolby Atmos (MAT 2.0)"),
+            (33554434, "PCM 2.0"),
+            (33554454, "PCM 2.0 no audio"),
+            (33554488, "Dolby 2.0"),
+            (33554490, "Dolby Digital Plus 2.0"),
+            (33554492, "Dolby TrueHD 2.0"),
+            (33554494, "Dolby Multichannel PCM 2.0"),
+            (84934658, "Multichannel PCM 5.1"),
+            (84934713, "Dolby 5.1"),
+            (84934714, "Dolby Digital Plus 5.1"),
+            (84934716, "Dolby TrueHD 5.1"),
+            (84934718, "Dolby Multichannel PCM 5.1"),
+            (84934721, "DTS 5.1"),
+            (118489090, "Multichannel PCM 7.1"),
+            (118489146, "Dolby Digital Plus 7.1"),
+            (118489148, "Dolby TrueHD 7.1"),
+            # Reported by Home Assistant issue #61580, missing from the old map.
+            (84934678, "Multichannel PCM 5.1 no audio"),
+            (0x07100016, "Multichannel PCM 7.1 no audio"),
+            # Native codec and channel fields from the firmware decoder.
+            (0x07100041, "DTS 7.1"),
+            (0x0512003B, "Dolby Atmos (DD+) 5.1.2"),
+            (0x0714003D, "Dolby Atmos (TrueHD) 7.1.4"),
+            (0x02000040, "MPEG AAC 2.0"),
+            (0x04000002, "Multichannel PCM 4.0"),
+            (0x0510003F, "Dolby Atmos (MAT) 5.1"),
+            (0x05100001, "Unsupported"),
+            (0x05100015, "No input"),
+            (0x05100014, "No audio"),
+            (0x05100007, "Unknown audio input format: 84934663"),
+            (12345, "Unknown audio input format: 12345"),
+        ],
+    )
+    def test_audio_input_format_decoding(self, moco, code, expected):
+        moco._features = {"HT_SOURCE": True}
+        moco.deviceProperties.GetZoneInfo.return_value = {"HTAudioIn": str(code)}
+        assert moco.soundbar_audio_input_format == expected
+        moco.deviceProperties.GetZoneInfo.assert_called_once_with()
+
+    @pytest.mark.parametrize(
+        "code",
+        [code for code in AUDIO_INPUT_FORMATS if code > 0xFFFF],
+    )
+    def test_audio_input_format_decoder_matches_table(self, code):
+        """The decoder gives the table's label for every packed code."""
+        with mock.patch.dict(AUDIO_INPUT_FORMATS, clear=True):
+            decoded = _decode_audio_input_format(code)
+        assert decoded == AUDIO_INPUT_FORMATS[code]
+
+    @pytest.mark.parametrize("code, logged", [(12345, True), (84934678, False)])
+    def test_audio_input_format_logging(self, moco, caplog, code, logged):
+        moco._features = {"HT_SOURCE": True}
+        moco.deviceProperties.GetZoneInfo.return_value = {"HTAudioIn": str(code)}
+        with caplog.at_level("DEBUG", logger="soco.core"):
+            audio_format = moco.soundbar_audio_input_format
+        assert (audio_format in caplog.messages) is logged
+
     def test_soco_audio_delay(self, moco):
-        moco._is_soundbar = False
+        moco._features = {"HT_SOURCE": False}
         assert moco.audio_delay is None
         assert not moco.renderingControl.GetEQ.called
 
         with pytest.raises(NotSupportedException):
             moco.audio_delay = 1
 
-        moco._is_soundbar = True
+        moco._features = {"HT_SOURCE": True}
 
         with pytest.raises(ValueError):
             moco.audio_delay = 6
@@ -1695,9 +2255,9 @@ class TestRenderingControl:
             moco.renderingControl.GetEQ.reset_mock()
 
         with mock.patch(
-            "soco.SoCo.is_soundbar", new_callable=mock.PropertyMock
-        ) as mock_is_soundbar:
-            mock_is_soundbar = True  # noqa: F841
+            "soco.SoCo.is_home_theater_source", new_callable=mock.PropertyMock
+        ) as mock_is_home_theater_source:
+            mock_is_home_theater_source.return_value = True
 
             if type == bool:
                 for target in [True, False]:
@@ -1716,6 +2276,108 @@ class TestRenderingControl:
 
 
 class TestDeviceProperties:
+    @pytest.mark.parametrize("source", ["Line", "TV", "RCA", "LINEIN0", "LINEIN1"])
+    @pytest.mark.parametrize("room_uuid", ["", "RINCON_TEST01400"])
+    def test_autoplay_room_uuid(self, moco, source, room_uuid):
+        moco.deviceProperties.GetAutoplayRoomUUID.return_value = {"RoomUUID": room_uuid}
+        assert moco.get_autoplay_room_uuid(source) == room_uuid
+        moco.deviceProperties.GetAutoplayRoomUUID.assert_called_once_with(
+            [("Source", source)]
+        )
+        moco.set_autoplay_room_uuid(source, room_uuid)
+        moco.deviceProperties.SetAutoplayRoomUUID.assert_called_once_with(
+            [("RoomUUID", room_uuid), ("Source", source)]
+        )
+
+    @pytest.mark.parametrize("source", ["Line", "TV"])
+    @pytest.mark.parametrize("enabled", [False, True])
+    def test_autoplay_linked_zones(self, moco, source, enabled):
+        moco.deviceProperties.GetAutoplayLinkedZones.return_value = {
+            "IncludeLinkedZones": str(int(enabled))
+        }
+        assert moco.get_autoplay_linked_zones(source) is enabled
+        moco.deviceProperties.GetAutoplayLinkedZones.assert_called_once_with(
+            [("Source", source)]
+        )
+        moco.set_autoplay_linked_zones(source, enabled)
+        moco.deviceProperties.SetAutoplayLinkedZones.assert_called_once_with(
+            [("IncludeLinkedZones", int(enabled)), ("Source", source)]
+        )
+
+    @pytest.mark.parametrize("source", ["Line", "TV"])
+    @pytest.mark.parametrize("volume", [0, 50, 100])
+    def test_autoplay_volume(self, moco, source, volume):
+        moco.deviceProperties.GetAutoplayVolume.return_value = {
+            "CurrentVolume": str(volume)
+        }
+        assert moco.get_autoplay_volume(source) == volume
+        moco.deviceProperties.GetAutoplayVolume.assert_called_once_with(
+            [("Source", source)]
+        )
+        moco.set_autoplay_volume(source, volume)
+        moco.deviceProperties.SetAutoplayVolume.assert_called_once_with(
+            [("Volume", volume), ("Source", source)]
+        )
+
+    @pytest.mark.parametrize("source", ["Line", "TV"])
+    @pytest.mark.parametrize("enabled", [False, True])
+    def test_use_autoplay_volume(self, moco, source, enabled):
+        moco.deviceProperties.GetUseAutoplayVolume.return_value = {
+            "UseVolume": str(int(enabled))
+        }
+        assert moco.get_use_autoplay_volume(source) is enabled
+        moco.deviceProperties.GetUseAutoplayVolume.assert_called_once_with(
+            [("Source", source)]
+        )
+        moco.set_use_autoplay_volume(source, enabled)
+        moco.deviceProperties.SetUseAutoplayVolume.assert_called_once_with(
+            [("UseVolume", int(enabled)), ("Source", source)]
+        )
+
+    def test_line_in_level(self, moco):
+        moco.audioIn = mock.Mock()
+        moco.audioIn.GetLineInLevel.return_value = {
+            "CurrentLeftLineInLevel": "1",
+            "CurrentRightLineInLevel": "4",
+        }
+        assert moco.line_in_level == (1, 4)
+        moco.audioIn.GetLineInLevel.assert_called_once_with()
+        moco.line_in_level = (2, 5)
+        moco.audioIn.SetLineInLevel.assert_called_once_with(
+            [("DesiredLeftLineInLevel", 2), ("DesiredRightLineInLevel", 5)]
+        )
+
+    @pytest.mark.parametrize("levels", [(0, 0), (12, 12), (3, 8)])
+    def test_line_in_level_range(self, moco, levels):
+        moco.audioIn = mock.Mock()
+        moco.line_in_level = levels
+        moco.audioIn.SetLineInLevel.assert_called_once_with(
+            [
+                ("DesiredLeftLineInLevel", levels[0]),
+                ("DesiredRightLineInLevel", levels[1]),
+            ]
+        )
+
+    @pytest.mark.parametrize("levels", [(-1, 0), (0, -1), (13, 0), (0, 13)])
+    def test_line_in_level_invalid(self, moco, levels):
+        moco.audioIn = mock.Mock()
+        with pytest.raises(ValueError):
+            moco.line_in_level = levels
+        moco.audioIn.SetLineInLevel.assert_not_called()
+
+    def test_line_in_attributes(self, moco):
+        moco.audioIn = mock.Mock()
+        moco.audioIn.GetAudioInputAttributes.return_value = {
+            "CurrentName": "Turntable",
+            "CurrentIcon": "icon",
+        }
+        assert moco.line_in_attributes == ("Turntable", "icon")
+        moco.audioIn.GetAudioInputAttributes.assert_called_once_with()
+        moco.line_in_attributes = ("CD", "")
+        moco.audioIn.SetAudioInputAttributes.assert_called_once_with(
+            [("DesiredName", "CD"), ("DesiredIcon", "")]
+        )
+
     def test_soco_status_light(self, moco):
         moco.deviceProperties.GetLEDState.return_value = {"CurrentLEDState": "On"}
         assert moco.status_light
@@ -1793,9 +2455,13 @@ class TestDeviceProperties:
         )
 
     def test_add_satellite_speakers(self, moco):
-        """Test add_satellite_speakers sends the correct ChannelMapSet."""
+        """Test add_satellite_speakers sends the correct HTSatChanMapSet.
+
+        AddHTSatellite's argument is HTSatChanMapSet in the DeviceProperties
+        service description. ChannelMapSet belongs to AddBondedZones.
+        """
         moco._uid = "RINCON_000XXX1400"
-        moco._is_soundbar = True
+        moco._features = {"HT_SOURCE": True}
         left_rear = mock.Mock()
         left_rear.uid = "RINCON_LEFT1400"
         right_rear = mock.Mock()
@@ -1805,18 +2471,18 @@ class TestDeviceProperties:
 
         expected_map = "RINCON_000XXX1400:LF,RF;RINCON_RIGHT1400:RR;RINCON_LEFT1400:LR"
         moco.deviceProperties.AddHTSatellite.assert_called_once_with(
-            [("ChannelMapSet", expected_map)]
+            [("HTSatChanMapSet", expected_map)]
         )
 
     def test_add_satellite_speakers_not_soundbar(self, moco):
         """Test add_satellite_speakers raises NotSupportedException on non-soundbars."""
-        moco._is_soundbar = False
+        moco._features = {"HT_SOURCE": False}
         with pytest.raises(NotSupportedException):
             moco.add_satellite_speakers(mock.Mock(), mock.Mock())
 
     def test_separate_satellite_speakers(self, moco):
         """Test separate_satellite_speakers calls RemoveHTSatellite for each satellite."""
-        moco._is_soundbar = True
+        moco._features = {"HT_SOURCE": True}
         moco._uid = "RINCON_000XXX1400"
 
         sat1 = mock.Mock()
@@ -1844,7 +2510,7 @@ class TestDeviceProperties:
 
     def test_separate_satellite_speakers_not_soundbar(self, moco):
         """Test separate_satellite_speakers raises NotSupportedException on non-soundbars."""
-        moco._is_soundbar = False
+        moco._features = {"HT_SOURCE": False}
         with pytest.raises(NotSupportedException):
             moco.separate_satellite_speakers()
 
@@ -1996,6 +2662,16 @@ class TestZoneGroupTopology:
                 "ZoneGroupState": ZGS
             }
         assert g.short_label == "Kitchen + 1"
+
+    def test_group_labels_with_bonded_players(self, moco):
+        """The hidden players of a room aren't counted as further rooms."""
+        moco.zoneGroupTopology.GetZoneGroupState.return_value = {
+            "ZoneGroupState": BONDED_ZGS
+        }
+        groups = moco.all_groups
+
+        assert {g.label for g in groups} == {"Kitchen, Living Room", "Office", "BRIDGE"}
+        assert {g.short_label for g in groups} == {"Kitchen + 1", "Office", "BRIDGE"}
 
     def test_group_volume(self, moco_zgs):
         g = moco_zgs.group
