@@ -474,6 +474,7 @@ class Subscription(SubscriptionBase):
             # If a Failure occurred and we're in strict mode, reraise it
             if failure and strict:
                 failure.trap()
+            return self
 
         # Create a deferred
         d = defer.Deferred()  # pylint: disable=invalid-name
