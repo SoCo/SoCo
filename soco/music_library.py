@@ -5,13 +5,18 @@ For access to third party music streaming services, see the
 :mod:`soco.music_services` package."""
 
 import logging
-
+from datetime import datetime
 from urllib.parse import quote as quote_url, urlsplit
 
-import xmltodict
-
 from . import discovery
-from .data_structures import SearchResult, DidlResource, DidlObject, DidlMusicAlbum
+from .data_structures import (
+    DidlContainer,
+    DidlMusicAlbum,
+    DidlObject,
+    DidlResource,
+    SearchResult,
+    to_didl_string,
+)
 from .data_structures_entry import from_didl_string
 from .exceptions import SoCoUPnPException
 from .utils import url_escape_path, really_unicode, camel_to_underscore
@@ -598,13 +603,53 @@ class MusicLibrary:
         result = self.contentDirectory.GetShareIndexInProgress()
         return result["IsIndexing"] != "0"
 
-    def start_library_update(self, album_artist_display_option=""):
+    @property
+    def last_index_change(self):
+        """str: The speaker's change marker for the music library index."""
+        return self.contentDirectory.GetLastIndexChange()["LastIndexChange"]
+
+    @property
+    def daily_index_refresh_time(self):
+        """datetime.time or None: Daily library update in Sonos local time.
+
+        Set to None to turn off scheduled updates.
+        """
+        result = self.soco.alarmClock.GetDailyIndexRefreshTime()
+        value = result["CurrentDailyIndexRefreshTime"]
+        return datetime.strptime(value, "%H:%M:%S").time() if value else None
+
+    @daily_index_refresh_time.setter
+    def daily_index_refresh_time(self, value):
+        refresh_time = value.strftime("%H:%M:%S") if value is not None else ""
+        self.soco.alarmClock.SetDailyIndexRefreshTime(
+            [("DesiredDailyIndexRefreshTime", refresh_time)]
+        )
+
+    def request_resort(self, sort_order=""):
+        """Resort the library using Chinese (zh-CN) or Japanese (ja-JP) ordering.
+
+        An empty string restores the default ordering.
+        """
+        self.contentDirectory.RequestResort([("SortOrder", sort_order)])
+
+    def start_library_update(self, album_artist_display_option="", *, full=False):
         """Start an update of the music library.
 
         Args:
             album_artist_display_option (str): a value for the album artist
                 compilation setting (see `album_artist_display_option`).
+            full (bool): Force a full reindex with the current compilation
+                setting. Sonos accepts only one of these options per request.
+
+        Subscribe to ContentDirectory events to monitor
+        ``share_index_in_progress`` and ``share_index_last_error``.
         """
+        if full:
+            if album_artist_display_option:
+                raise ValueError(
+                    "Cannot change compilation settings during a full reindex"
+                )
+            album_artist_display_option = "FULL"
         return self.contentDirectory.RefreshShareIndex(
             [
                 ("AlbumArtistDisplayOption", album_artist_display_option),
@@ -698,6 +743,7 @@ class MusicLibrary:
 
         * ``'WMP'`` - use Album Artists
         * ``'ITUNES'`` - use iTunes® Compilations
+        * ``'BOTH'`` - use both Album Artists and iTunes® Compilations
         * ``'NONE'`` - do not group compilations
 
         See Also:
@@ -718,31 +764,38 @@ class MusicLibrary:
             list: The music library shares, which are strings of the form
             ``'//hostname_or_IP/share_path'``.
         """
-        response = self.contentDirectory.Browse(
-            [
-                ("ObjectID", "S:"),
-                ("BrowseFlag", "BrowseDirectChildren"),
-                ("Filter", "*"),
-                ("StartingIndex", "0"),
-                ("RequestedCount", "100"),
-                ("SortCriteria", ""),
-            ]
+        response, _ = self._music_lib_search("S:", 0, 0)
+        return [share.title for share in from_didl_string(response["Result"])]
+
+    def add_library_share(self, share_name):
+        """Add a guest-accessible SMB share to the household music library.
+
+        Args:
+            share_name (str): A path such as ``//server/Music``.
+
+        Returns:
+            DidlContainer: The registered share. Registration alone does not
+            guarantee that Sonos can read or index its contents.
+
+        Raises:
+            ValueError: The path would replace an existing share.
+            SoCoUPnPException: The speaker rejected the share.
+        """
+        share_name = share_name.rstrip("/")
+        # Sonos replaces an exact match and removes shares below a new parent.
+        # Either operation could discard credentials for a protected share.
+        path = share_name.casefold() + "/"
+        for existing in self.list_library_shares():
+            if (existing.casefold() + "/").startswith(path):
+                raise ValueError(f"Adding this path would replace {existing!r}")
+
+        # Authenticated shares need encrypted r:usernameX and r:passwordX.
+        # Defer credential support to a separate change. Guest shares omit both.
+        share = DidlContainer(share_name, "S:", "", restricted=False)
+        response = self.contentDirectory.CreateObject(
+            [("ContainerID", "S:"), ("Elements", to_didl_string(share))]
         )
-        shares = []
-        matches = response["TotalMatches"]
-        # Zero matches
-        if matches == "0":
-            return shares
-        xml_dict = xmltodict.parse(response["Result"])
-        unpacked = xml_dict["DIDL-Lite"]["container"]
-        # One match
-        if matches == "1":
-            shares.append(unpacked["dc:title"])
-            return shares
-        # Otherwise it's multiple matches
-        for share in unpacked:
-            shares.append(share["dc:title"])
-        return shares
+        return from_didl_string(response["Result"])[0]
 
     def delete_library_share(self, share_name):
         """Delete a music library share.
@@ -753,5 +806,6 @@ class MusicLibrary:
 
         :raises: `SoCoUPnPException`
         """
-        # share_name must be prefixed with 'S:'
-        self.contentDirectory.DestroyObject([("ObjectID", "S:" + share_name)])
+        # Browse returns a decoded title, while DestroyObject expects an ID.
+        path = quote_url(share_name, safe="/$+!*'(),")
+        self.contentDirectory.DestroyObject([("ObjectID", "S:" + path)])

@@ -922,6 +922,10 @@ class ContentDirectory(Service):
                 718: "No such destination resource",
                 719: "Destination resource access denied",
                 720: "Cannot process the request",
+                802: "Maximum number of music shares reached",
+                901: "Malformed share path",
+                906: "Access to share denied",
+                911: "Path already covered by an existing share",
             }
         )
         self.additional_headers = {"USER-AGENT": "Sonos/83.1-61210"}
