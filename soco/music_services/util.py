@@ -6,6 +6,35 @@ from ..xml import NAMESPACES
 
 SMAPI_NS = NAMESPACES["ms"]
 
+_URI_SAFE_BYTES = (
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789$-_.!*'(),"
+)
+
+
+def escape_provider_id(value, *, preserve_escapes=False):
+    """Encode UTF-8 text, retaining provider-supplied escapes when requested."""
+    data = str(value).encode("utf-8")
+    result = []
+    index = 0
+    while index < len(data):
+        byte = data[index]
+        if (
+            preserve_escapes
+            and byte == 37
+            and index + 2 < len(data)
+            and all(
+                chr(part) in "0123456789abcdefABCDEF"
+                for part in data[index + 1 : index + 3]
+            )
+        ):
+            result.append(data[index : index + 3].decode("ascii"))
+            index += 3
+            continue
+        result.append(chr(byte) if byte in _URI_SAFE_BYTES else f"%{byte:02x}")
+        index += 1
+    return "".join(result)
+
+
 # User agent used for Sonos controller-style requests. Keep it explicit
 # rather than relying on requests' default user agent.
 DESKTOP_USER_AGENT = (

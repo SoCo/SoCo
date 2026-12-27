@@ -1466,6 +1466,7 @@ def test_content_http_401_refreshes_by_default(monkeypatch):
         <refreshAuthTokenResponse xmlns="http://www.sonos.com/Services/1.1">
           <refreshAuthTokenResult>
             <authToken>new-token</authToken><privateKey>new-key</privateKey>
+            <userInfo><accountTier>paidPremium</accountTier></userInfo>
           </refreshAuthTokenResult>
         </refreshAuthTokenResponse>
       </s:Body>
@@ -1491,6 +1492,7 @@ def test_content_http_401_refreshes_by_default(monkeypatch):
     assert root.transport == "content"
     assert account.token == "new-token"
     assert account.key == "new-key"
+    assert account.tier.label == "paidPremium"
     # manifest + 401 + retried page
     assert len(session.get_calls) == 3
     assert len(session.post_calls) == 1
@@ -4057,3 +4059,27 @@ def test_refresh_rejection_is_translated_without_another_retry():
     xml = XML.fromstring(refresh["data"])
     assert xml.findtext(".//{*}householdId") == "Sonos_household_abcdef"
     assert session.post_calls[2][1]["headers"]["Authorization"] == "Bearer fresh"
+
+
+def test_desktop_collection_attributes_and_presentation():
+    from soco.music_services.smapi import media_page
+
+    root = XML.fromstring(b"""
+        <getMetadataResult>
+          <mediaCollection userContent="true" renameable="true" readOnly="false">
+            <id>p</id><title>Playlist</title><itemType>playlist</itemType>
+            <canScroll>true</canScroll><canCache>false</canCache>
+            <author>Author</author><narrator>Narrator</narrator>
+            <producer>Producer</producer><albumArtist>Artist</albumArtist>
+          </mediaCollection>
+        </getMetadataResult>""")
+    page = media_page(root, "getMetadata", 0)
+    item = browser.smapi_item(page["items"][0])
+    assert item.can_cache is False and item.can_scroll is True
+    assert item.is_user_content and item.renameable and item.read_only is False
+    values = item.presentation_values()
+    assert values["author"] == "Author"
+    assert values["narrator"] == "Narrator"
+    assert values["producer"] == "Producer"
+    assert values["albumArtist"] == "Artist"
+    assert values["total"] == ""

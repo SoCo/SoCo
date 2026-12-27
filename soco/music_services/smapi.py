@@ -23,6 +23,9 @@ def _normalize_media_record(node, provider_kind=None):
     record = _element_value(node)
     if not isinstance(record, dict):
         return None
+    for key in ("readOnly", "userContent", "renameable"):
+        if key in node.attrib:
+            record.setdefault(key, node.attrib[key])
     record["kind"] = provider_kind or node.tag
     record["album_art_uri"] = _artwork_uri(record)
     return record

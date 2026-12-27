@@ -17,7 +17,7 @@ from ..data_structures import (
     didl_class_to_soco_class,
 )
 from ..exceptions import MusicServiceException
-from .util import _explicit_bool
+from .util import _explicit_bool, escape_provider_id
 
 # File extension and the MIME type the player expects in protocolInfo.
 _HTTP_FORMATS = {
@@ -58,12 +58,11 @@ _MEDIA_TYPES = {
     "episode": ("10156128", "object.item.audioItem.podcast"),
     "audiobook": ("101340c8", "object.item.audioItem.audioBook"),
 }
-_ID_ESCAPES = str.maketrans({c: f"%{ord(c):02x}" for c in ":/?=&#"})
 
 
 def escape_id(item_id):
-    """Escape only Sonos delimiters, preserving case and existing escapes."""
-    return str(item_id).translate(_ID_ESCAPES)
+    """Escape a provider ID while retaining its existing percent escapes."""
+    return escape_provider_id(item_id, preserve_escapes=True)
 
 
 def normalize_item_type(item_type):
@@ -105,7 +104,7 @@ def resolve_item(browser, item):
     """
     item_id = item.item_id
     title = item.title
-    item_type = normalize_item_type(item.item_type)
+    item_type = normalize_item_type(item.resource_type)
     mime = (item.mime_type or "").lower()
 
     # Programs and audiobooks use only the provider ID. For other
@@ -130,7 +129,7 @@ def _uri(browser, path, flags):
     )
 
 
-def _resource(browser, item_id, kind, mime, prefix):
+def _resource(browser, item_id, kind, mime, prefix, flags):
     """Build a native resource with a matching URI and protocolInfo."""
     if kind == "program":
         path = f"x-sonosapi-radio:{item_id}"
@@ -147,7 +146,7 @@ def _resource(browser, item_id, kind, mime, prefix):
         path = f"{scheme}:{item_id}"
     elif mime in _HLS_MIME_TYPES:
         protocol = "x-sonosapi-hls-static:*:*:*"
-        if prefix == "10030028":
+        if kind == "track" and int(browser.descriptor.service_id) == 201:
             item_id = escape_id(item_id)
             protocol = "sonos.com-http:*:application/x-mpegURL:*"
         path = f"x-sonosapi-hls-static:{item_id}"
@@ -162,19 +161,21 @@ def _resource(browser, item_id, kind, mime, prefix):
         item_id = escape_id(item_id)
         path = f"x-sonos-http:{item_id}.{extension}"
         protocol = f"sonos.com-http:*:{media_type}:*"
-    return item_id, DidlResource(
-        _uri(browser, path, int(prefix, 16) & 0xFFFF), protocol
-    )
+    return item_id, DidlResource(_uri(browser, path, flags), protocol)
 
 
-def media_didl(browser, item_id, title, item_type, mime=None):
+def media_didl(browser, item_id, title, item_type, mime=None, *, item=None):
     """Build URI and DIDL together so both use the same provider ID and flags."""
     kind = normalize_item_type(item_type)
     mime = mime.lower() if mime is not None else None
     prefix, klass = _media_type(int(browser.descriptor.service_id), kind, mime)
+    flags = int(prefix[4:], 16)
+    if item is not None and kind in ("track", "episode", "show"):
+        flags = _playback_flags(item, flags)
+        prefix = f"{prefix[:4]}{flags & 0xFFFF:04x}"
     resources = []
     if mime is not None or kind in ("program", "audiobook", "stream"):
-        item_id, resource = _resource(browser, item_id, kind, mime, prefix)
+        item_id, resource = _resource(browser, item_id, kind, mime, prefix, flags)
         resources.append(resource)
     cls = didl_class_to_soco_class(klass)
     return cls(
@@ -213,15 +214,14 @@ _CONTAINER_TYPES = {
 }
 
 
-def container_didl(browser, item):
-    """Encode the provider collection and its flags for player-side expansion."""
-    # The extended identifier combines item type and policy flags.
-    # 0x40 denotes a collection, 0x08 canPlay, 0x10 cannotPlay.
-    flags = 0x50 if item.can_play is False else 0x48
-    if item.can_enumerate is True:
-        flags |= 0x04
-    if item.can_add_to_favorites is True:
-        flags |= {True: 0x2000, False: 0x20, None: 0x2020}[item.is_favorite]
+def _playback_flags(item, flags):
+    """Apply explicit policy fields to the resource's existing defaults."""
+    if item.can_play is not None:
+        flags = (flags & ~0x18) | (0x08 if item.can_play else 0x10)
+    if item.can_add_to_favorites is not None:
+        flags &= ~0x2020
+        if item.can_add_to_favorites:
+            flags |= {True: 0x2000, False: 0x20, None: 0x2020}[item.is_favorite]
     if item.can_skip is False:
         flags |= 0x80
     if _explicit_bool(item.raw.get("hasOutOfBandMetadata")) is True:
@@ -235,8 +235,25 @@ def container_didl(browser, item):
     if item.is_explicit is True:
         flags |= 0x10000
 
+    return flags
+
+
+def container_didl(browser, item):
+    """Encode the provider collection and its flags for player-side expansion."""
+    flags = _playback_flags(item, 0x08)
+    if item.can_cache is not False:
+        flags |= 0x40
+    if item.can_scroll is not False:
+        flags |= 0x02
+    if item.is_user_content:
+        flags |= 0x400
+    if item.renameable:
+        flags |= 0x800
+    if item.can_enumerate is not False:
+        flags |= 0x04
     type_code, klass = _CONTAINER_TYPES[item.item_type]
-    full_id = f"{0x10000000 | (type_code << 16) | flags:08x}{escape_id(item.item_id)}"
+    prefix = 0x10000000 | (type_code << 16) | (flags & 0xFFFF)
+    full_id = f"{prefix:08x}{escape_id(item.item_id)}"
     uri = _uri(browser, "x-rincon-cpcontainer:" + full_id, flags)
     if item.display_type:
         klass += ".#" + item.display_type
@@ -273,7 +290,11 @@ def resolve_didl(browser, item):
     ):
         return container_didl(browser, item)
     item_id, kind, mime, title = resolve_item(browser, item)
-    result = media_didl(browser, item_id, title, kind, mime)
+    result = media_didl(browser, item_id, title, kind, mime, item=item)
+    if kind == "track":
+        result.creator = item.artist or item.album_artist or None
+        result.album = item.album or None
+        result.original_track_number = item.track_number
     if item.album_art_uri:
         result.album_art_uri = item.album_art_uri
     return result

@@ -280,7 +280,6 @@ class SoCo(_SocoSingletonBase):
         play_uri
         pause
         stop
-        resume_spotify_connect
         end_direct_control_session
         seek
         next
@@ -1103,15 +1102,6 @@ class SoCo(_SocoSingletonBase):
     def stop(self):
         """Stop the currently playing track."""
         self.avTransport.Stop([("InstanceID", 0), ("Speed", 1)])
-
-    def resume_spotify_connect(self):
-        """Resume the speaker's existing Spotify Connect session.
-
-        Spotify controls the account and playback context. The suffix of
-        the virtual line-in URI is a client label, not a playlist selector.
-        This switches sources without changing the Sonos queue.
-        """
-        return self.play_uri(f"x-sonos-vli:{self.uid}:2,spotify:soco")
 
     @only_on_master
     def end_direct_control_session(self):

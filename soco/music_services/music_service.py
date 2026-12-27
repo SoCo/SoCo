@@ -34,6 +34,7 @@ from .content import (
 from .credentials import (
     _account_content_device_id,
     _local_time_zone,
+    AccountTier,
     ConfiguredMusicServiceAccount,
 )
 from .models import (
@@ -80,7 +81,9 @@ class MusicService:
     """
 
     @classmethod
-    def from_token_store(cls, descriptor, *, serial_number, udn, **kwargs):
+    def from_token_store(
+        cls, descriptor, *, serial_number, udn, tier=AccountTier.UNKNOWN, **kwargs
+    ):
         """Use a linked account's token pair with its player serial and UDN."""
         device = descriptor.device or discovery.any_soco()
         if device is None:
@@ -89,7 +92,7 @@ class MusicService:
             descriptor.service_id, device.household_id
         )
         account = ConfiguredMusicServiceAccount(
-            descriptor.service_id, serial_number, udn, token=token, key=key
+            descriptor.service_id, serial_number, udn, token=token, key=key, tier=tier
         )
         return cls(descriptor, device=device, account=account, **kwargs)
 
@@ -280,6 +283,9 @@ class MusicService:
                 raise MusicServiceAuthException(
                     "refreshAuthToken returned no authToken/privateKey pair"
                 )
+            tier = result.findtext("userInfo/accountTier")
+            if tier:
+                self.account.tier = AccountTier.parse(tier)
         self.account.token, self.account.key = pair
         self._session_id = ""
 

@@ -5,7 +5,7 @@ with Sonos."""
 from .music_service import MusicService
 from .descriptor import ServiceDescriptor
 from .catalog import PresentationMap, StringTables
-from .credentials import ConfiguredMusicServiceAccount
+from .credentials import AccountTier, ConfiguredMusicServiceAccount
 from .models import (
     MusicServiceBrowseItem,
     MusicServiceBrowseResult,
@@ -14,6 +14,7 @@ from .models import (
 
 __all__ = [
     "MusicService",
+    "AccountTier",
     "ConfiguredMusicServiceAccount",
     "MusicServiceBrowseItem",
     "MusicServiceBrowseResult",

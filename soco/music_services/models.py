@@ -44,6 +44,7 @@ class MusicServiceBrowseItem(DidlConvertible):
     can_seek: Optional[bool] = None
     can_skip: Optional[bool] = None
     can_scroll: Optional[bool] = None
+    can_cache: Optional[bool] = None
     release_date: str = ""
     mime_type: str = ""
     layout: dict = field(default_factory=dict)
@@ -51,6 +52,9 @@ class MusicServiceBrowseItem(DidlConvertible):
     current_show: str = ""
     description: str = ""
     semantic_type: str = ""
+    author: str = ""
+    narrator: str = ""
+    producer: str = ""
     podcast_id: str = ""
     podcast: str = ""
     duration_ms: Optional[int] = None
@@ -74,7 +78,16 @@ class MusicServiceBrowseItem(DidlConvertible):
             "title": self.title,
             "artist": self.artist,
             "album": self.album,
+            "albumArtist": self.album_artist,
+            "trackNumber": self.track_number if self.track_number is not None else "",
+            "author": self.author,
+            "narrator": self.narrator,
+            "producer": self.producer,
+            "podcast": self.podcast,
+            "currentShow": self.current_show,
+            "description": self.description,
             "summary": self.summary,
+            "total": self.raw.get("total", ""),
             "duration": self.duration if self.duration is not None else "",
             "release_date": self.release_date,
             "releaseDate": self.release_date,
@@ -229,11 +242,19 @@ def _milliseconds(value):
 def _resource_fields(value, policy):
     """Read shared provider metadata without inferring permissions."""
     position = value("positionInformation") or {}
-    podcast = value("podcast", "")
+
+    def name(key):
+        entry = value(key, "")
+        return entry.get("name", "") if isinstance(entry, dict) else entry
+
+    user_content = policy("userContent")
     return {
         "semantic_type": value("semanticType", ""),
         "podcast_id": value("podcastId", ""),
-        "podcast": podcast.get("name", "") if isinstance(podcast, dict) else podcast,
+        "podcast": name("podcast"),
+        "author": name("author"),
+        "producer": name("producer"),
+        "narrator": name("narrator"),
         "duration_ms": _milliseconds(value("durationMillis")),
         "position_ms": _milliseconds(position.get("offsetMillis")),
         "is_completed": _explicit_bool(
@@ -241,7 +262,9 @@ def _resource_fields(value, policy):
         ),
         "read_only": policy("readOnly"),
         "renameable": policy("renameable"),
-        "is_user_content": policy("userContent"),
+        "is_user_content": (
+            user_content if user_content is not None else policy("isUserContent")
+        ),
         "can_shuffle": policy("canShuffle"),
         "dynamic": value("dynamic"),
     }
@@ -300,6 +323,7 @@ def smapi_item(record, browser=None, *, item_class=MusicServiceBrowseItem):
         can_seek=track_policy("canSeek"),
         can_skip=track_policy("canSkip"),
         can_scroll=_explicit_bool(record.get("canScroll")),
+        can_cache=_explicit_bool(record.get("canCache")),
         release_date=value("releaseDate", ""),
         mime_type=value("mimeType", ""),
         raw=record,

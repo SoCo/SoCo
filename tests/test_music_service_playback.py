@@ -45,6 +45,26 @@ def test_normalize_item_type():
 def test_escape_id():
     assert escape_id("song:1844932150") == "song%3a1844932150"
     assert escape_id("a/b?c=d&e#f") == "a%2fb%3fc%3dd%26e%23f"
+    assert escape_id("A & Café%2f") == "A%20%26%20Caf%c3%a9%2f"
+    assert escape_id("100% ready") == "100%25%20ready"
+
+
+def test_semantic_episode_uses_podcast_playback_type():
+    browser = make_browser()
+    item = MusicServiceBrowseItem(
+        "episode:1",
+        "Episode",
+        "mediaMetadata",
+        "track",
+        semantic_type="episode.podcast",
+        mime_type="audio/mpeg",
+        can_play=False,
+        can_seek=False,
+        browser=browser,
+    )
+    media = item.to_didl()
+    assert media.item_class == "object.item.audioItem.podcast"
+    assert media.item_id.startswith("1015e130")
 
 
 def test_build_uri_track_apple_music_flags_override():
@@ -373,8 +393,8 @@ def test_anonymous_service_uses_descriptor(moco):
 @pytest.mark.parametrize(
     "kind, prefix, klass",
     [
-        ("album", "10040048", "object.container.album.musicAlbum"),
-        ("playlist", "10060048", "object.container.playlistContainer"),
+        ("album", "1004004e", "object.container.album.musicAlbum"),
+        ("playlist", "1006004e", "object.container.playlistContainer"),
     ],
 )
 def test_container_didl(kind, prefix, klass):
@@ -388,7 +408,7 @@ def test_container_didl(kind, prefix, klass):
     )
     obj = container_didl(make_browser(), item)
     uri, metadata = obj.get_uri(), to_didl_string(obj)
-    assert uri == f"x-rincon-cpcontainer:{prefix}example%3aa%2fb?sid=204&flags=72&sn=3"
+    assert uri == f"x-rincon-cpcontainer:{prefix}example%3aa%2fb?sid=204&flags=78&sn=3"
     assert f'id="{prefix}example%3aa%2fb"' in metadata
     assert f"<upnp:class>{klass}.#ExampleView</upnp:class>" in metadata
     assert "<dc:title>A &amp; B</dc:title>" in metadata
@@ -404,11 +424,31 @@ def test_container_policy_matches_native_playlist_capture():
         can_play=True,
         can_enumerate=True,
         can_add_to_favorites=True,
+        can_scroll=False,
     )
     uri = container_didl(make_browser(service_id=201), item).get_uri()
     assert uri == (
         "x-rincon-cpcontainer:1006206ccatalog%2fplaylists%2fexample%2f%23prime_playlist"
         "?sid=201&flags=8300&sn=3"
+    )
+
+
+def test_explicit_browse_denials_clear_desktop_default_flags():
+    item = MusicServiceBrowseItem(
+        "group",
+        "Group",
+        "mediaCollection",
+        "playlist",
+        can_play=True,
+        can_enumerate=False,
+        can_scroll=False,
+        can_cache=False,
+    )
+    assert item.can_enumerate is False
+    assert (
+        container_didl(make_browser(), item)
+        .get_uri()
+        .startswith("x-rincon-cpcontainer:10060008group?")
     )
 
 
@@ -436,7 +476,7 @@ def test_collection_uses_provider_flags_without_fetching_permissions(
     fields = dict(moco.avTransport.AddURIToQueue.call_args.args[0])
     assert fields["EnqueuedURI"] == media.get_uri()
     assert fields["EnqueuedURI"].startswith("x-rincon-cpcontainer:")
-    flags = 80 if can_play is False else 72
+    flags = 86 if can_play is False else 78
     assert f"&flags={flags}&" in fields["EnqueuedURI"]
     assert "<res" not in fields["EnqueuedURIMetaData"]
 
@@ -595,3 +635,50 @@ def test_favorite_and_playlist_share_the_same_provider_item(moco):
     assert moco.add_item_to_sonos_playlist(item, playlist, update_id=1) == 2
     assert dict(add.call_args.args[0])["EnqueuedURI"] == favorite.get_uri()
     moco.contentDirectory.Browse.assert_not_called()
+
+
+@pytest.mark.parametrize("kind,code", [("album", 4), ("playlist", 6), ("show", 8)])
+def test_explicit_container_keeps_type_and_full_uri_flags(kind, code):
+    item = MusicServiceBrowseItem(
+        "test",
+        "Test",
+        "mediaCollection",
+        kind,
+        can_cache=False,
+        can_scroll=True,
+        is_user_content=True,
+        is_explicit=True,
+        can_enumerate=True,
+    )
+    result = container_didl(make_browser(), item)
+    assert result.item_id == f"100{code}040etest"
+    assert f"&flags={0x1040E}&" in result.get_uri()
+
+
+def test_track_policy_and_metadata_on_wire():
+    item = MusicServiceBrowseItem(
+        "track:1",
+        "Song",
+        "mediaMetadata",
+        "track",
+        browser=make_browser(service_id="201"),
+        mime_type="application/vnd.apple.mpegurl",
+        artist="A & B",
+        album="Songs",
+        track_number=3,
+        can_play=True,
+        can_add_to_favorites=False,
+        can_seek=False,
+        can_skip=False,
+        is_explicit=True,
+    )
+    result = item.to_didl()
+    assert result.item_id == "10038088track%3a1"
+    assert (
+        result.get_uri()
+        == f"x-sonosapi-hls-static:track%3a1?sid=201&flags={0x18088}&sn=3"
+    )
+    xml = XML.fromstring(to_didl_string(result))
+    assert xml.findtext(".//{*}creator") == "A & B"
+    assert xml.findtext(".//{*}album") == "Songs"
+    assert xml.findtext(".//{*}originalTrackNumber") == "3"

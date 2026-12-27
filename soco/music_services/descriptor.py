@@ -4,6 +4,7 @@ import requests
 
 from .. import discovery
 from ..exceptions import MusicServiceException, MusicServiceAuthException
+from .credentials import AccountTier
 from .token_store import JsonFileTokenStore
 from . import smapi
 from .smapi import _BrowseSoapFault
@@ -41,6 +42,12 @@ class ServiceDescriptor:
         # Cached values used between begin_authentication and complete_authentication
         self.link_code = None
         self.link_device_id = None
+
+    @property
+    def is_custom(self):
+        """Whether this is a custom service definition in the desktop client."""
+        service_id = int(self.service_id)
+        return 240 <= service_id <= 253 or service_id == 255
 
     @property
     def token_store(self):
@@ -185,7 +192,11 @@ class ServiceDescriptor:
         return result["regUrl"]
 
     def complete_authentication(self):
-        """Save the provider token pair after registration on the same instance."""
+        """Save the linked token pair and return the reported :class:`AccountTier`.
+
+        Supply the result as ``tier`` to ``MusicService.from_token_store``.
+        The token store retains only the pair.
+        """
         if not self.link_code:
             raise MusicServiceAuthException("Begin account linking first")
         result = self._link(
@@ -204,3 +215,5 @@ class ServiceDescriptor:
         self._link_session.close()
         self._link_session = None
         self._device_id = self._controller_id = None
+        info = result.get("userInfo") or {}
+        return AccountTier.parse(info.get("accountTier"))

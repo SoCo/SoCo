@@ -241,13 +241,14 @@ def test_link_with_shared_smapi_transport(auth, monkeypatch):
             reply(action, code),
             reply(
                 "getDeviceAuthToken",
-                "<authToken>token</authToken><privateKey>key</privateKey>",
+                "<authToken>token</authToken><privateKey>key</privateKey>"
+                "<userInfo><accountTier>paidLimited</accountTier></userInfo>",
             ),
         ]
     )
     monkeypatch.setattr("requests.Session.post", post)
     assert provider.begin_authentication() == "https://example.org"
-    provider.complete_authentication()
+    assert provider.complete_authentication().label == "paidLimited"
     store.save_token_pair.assert_called_once_with(
         provider.service_id, "household", ("token", "key")
     )

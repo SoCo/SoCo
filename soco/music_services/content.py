@@ -147,6 +147,7 @@ def _content_item(item, section="", browser=None):
         can_seek=policy("canSeek"),
         can_skip=policy("canSkip"),
         can_scroll=policy("canScroll"),
+        can_cache=policy("canCache"),
         release_date=record.get("releaseDate", ""),
         mime_type=mime_type,
         raw=item,
