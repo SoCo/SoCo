@@ -2772,12 +2772,6 @@ class SoCo(_SocoSingletonBase):
         for tag in ["NumberReturned", "TotalMatches", "UpdateID"]:
             metadata[camel_to_underscore(tag)] = int(response[tag])
 
-        # I'm not sure this is necessary (any more). Even with an empty queue,
-        # there is still a result object. This should be investigated.
-        if not result:
-            # pylint: disable=star-args
-            return Queue(queue, **metadata)
-
         items = from_didl_string(result)
         for item in items:
             # Check if the album art URI should be fully qualified
