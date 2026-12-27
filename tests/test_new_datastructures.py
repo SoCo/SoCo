@@ -199,8 +199,7 @@ class TestDidlObject:
 
     def test_didl_object_from_element_unoff_subelement(self):
         """Test that for a DidlObject created from an element with an
-        unofficial .# specified sub class, that the sub class is
-        completely ignored
+        unofficial .# suffix, the canonical class remains unchanged.
 
         """
         elt = XML.fromstring(self.didl_xml.replace("object", "object.#SubClass"))
@@ -483,6 +482,73 @@ def test_didl_object_inheritance():
         assert base_class == soco_class.__bases__[0]
 
 
+@pytest.mark.parametrize(
+    "didl_class,expected",
+    [
+        (
+            "object.container.playlistContainer.sonos-favorite",
+            data_structures.DidlPlaylistContainerFavorite,
+        ),
+        (
+            "object.container.playlistContainer#PlaylistView.sonos-favorite",
+            data_structures.DidlPlaylistContainerFavorite,
+        ),
+        (
+            "object.container.playlistContainer.#PlaylistView.sonos-favoriteX",
+            data_structures.DidlPlaylistContainer,
+        ),
+        (
+            "object.container.album.musicAlbum.#AlbumView.sonos-favorite",
+            data_structures.DidlMusicAlbumFavorite,
+        ),
+        (
+            "object.item.audioItem.audioBroadcast.#Station.sonos-favorite",
+            data_structures.DidlAudioBroadcastFavorite,
+        ),
+        (
+            "object.container.playlistContainer.#PlaylistView"
+            ".sonos-favorite.sonos-favorite",
+            data_structures.DidlPlaylistContainerFavorite,
+        ),
+        (
+            "object.container.playlistContainer.sonos-favorite.sonos-favorite",
+            data_structures.DidlPlaylistContainerFavorite,
+        ),
+        (
+            "object.container.playlistContainer.sonos-favorite.#PlaylistView",
+            data_structures.DidlPlaylistContainerFavorite,
+        ),
+        (
+            "object.container.playlistContainer.#PlaylistView.other",
+            data_structures.DidlPlaylistContainer,
+        ),
+        (
+            "object.item.audioItem.musicTrack.#TrackView.sonos-favorite",
+            data_structures.DidlMusicTrack,
+        ),
+    ],
+)
+def test_service_view_class_lookup(didl_class, expected):
+    """Resolve the canonical class without losing the original service suffix."""
+    assert data_structures.didl_class_to_soco_class(didl_class) is expected
+    item = expected("Title", "0", "1", original_item_class=didl_class)
+    restored = expected.from_dict(item.to_dict(remove_nones=True))
+    assert restored.to_element().findtext("upnp:class") == didl_class
+
+
+def test_mismatched_original_class():
+    """A dictionary cannot change a playlist into an album when serialized."""
+    with pytest.raises(DIDLMetadataError, match="UPnP class is incorrect"):
+        data_structures.DidlPlaylistContainer.from_dict(
+            dict(
+                title="Playlist",
+                item_id="1",
+                parent_id="0",
+                original_item_class="object.container.album.musicAlbum.#AlbumView",
+            )
+        )
+
+
 def test_didl_class_to_soco_class_none_raises():
     """Test that didl_class_to_soco_class raises DIDLMetadataError when passed None."""
     with pytest.raises(DIDLMetadataError) as excinfo:
@@ -748,7 +814,8 @@ def test_playlist_multiple_artwork():
         'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
         '<container id="SQ:1" parentID="SQ:" restricted="false">'
         "<dc:title>Playlist</dc:title>"
-        '<res protocolInfo="x-rincon-playlist:*:*:*">file:///jffs/settings/savedqueues.rsq#1</res>'
+        '<res protocolInfo="x-rincon-playlist:*:*:*">'
+        "file:///jffs/settings/savedqueues.rsq#1</res>"
         "<upnp:class>object.container.playlistContainer</upnp:class>"
         "<upnp:albumArtURI>/getaa?u=1</upnp:albumArtURI>"
         "<upnp:albumArtURI>/getaa?u=2</upnp:albumArtURI>"
