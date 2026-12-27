@@ -71,7 +71,7 @@ from weakref import WeakSet
 
 from lxml import etree as LXML
 
-from . import config
+from . import config, events
 from .events_base import SubscriptionBase
 from .exceptions import NotSupportedException, SoCoException, SoCoUPnPException
 from .groups import ZoneGroup
@@ -267,10 +267,7 @@ class ZoneGroupState:
                 raise soco_exception from soco_upnp_exception
 
     def update_zgs_by_event(self, speaker):
-        """
-        Fall back to updating the ZGS using a ZGT event.
-        Use of the 'events_twisted' module is not currently supported.
-        """
+        """Fall back to updating the ZGS using a ZGT event."""
         if config.EVENTS_MODULE.__name__ == "soco.events":
             _LOG.debug("Updating ZGS using standard 'events' module")
             self.update_zgs_by_event_default(speaker)
@@ -289,11 +286,10 @@ class ZoneGroupState:
                 loop.close()
 
         elif config.EVENTS_MODULE.__name__ == "soco.events_twisted":
-            # Future: Insert code here to handle the 'events_twisted' case
-            raise SoCoException(
-                "ZGT event fallback not yet implemented when using the "
-                "'events_twisted' module"
-            )
+            # A synchronous poll can run on the reactor thread. Waiting for
+            # a Deferred there would prevent the reactor delivering the event.
+            sub = events.Subscription(speaker.zoneGroupTopology).subscribe()
+            self._wait_for_zgs_event(sub)
 
         else:
             # In case any additional events frameworks come along ...
@@ -308,7 +304,11 @@ class ZoneGroupState:
         received, the notify handler updates the ZGS via the service's
         '_update_cache_on_event' hook before it reaches the event queue.
         """
-        sub = speaker.zoneGroupTopology.subscribe()
+        self._wait_for_zgs_event(speaker.zoneGroupTopology.subscribe())
+
+    @staticmethod
+    def _wait_for_zgs_event(sub):
+        """Release the temporary subscription even if the first event times out."""
         try:
             sub.events.get(timeout=1.0)
         finally:

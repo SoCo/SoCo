@@ -2,6 +2,7 @@ import socket
 import select
 import ipaddress
 import ifaddr
+import pytest
 
 from collections import OrderedDict
 
@@ -62,13 +63,24 @@ class TestDiscover:
         assert discover(include_invisible=True) == "ALL"
         assert discover(include_invisible=False) == "VISIBLE"
 
-        # If select does not return within timeout SoCo should not be called
-        # at all
-        # Simulate no data being returned within timeout
-        select.select.return_value = (0, 1, 1)
-        discover(timeout=1)
-        # Check no SoCo instance created
-        config.SOCO_CLASS.assert_not_called
+    def test_discover_timeout(self, monkeypatch):
+        """Limit the final wait to the time left after the first poll."""
+        monkeypatch.setattr("socket.socket", Mock())
+        monkeypatch.setattr("select.select", Mock(return_value=([], [], [])))
+        monkeypatch.setattr("soco.config.SOCO_CLASS", Mock())
+        clock = Mock()
+        clock.monotonic.side_effect = [0, 0, 0.1, 0.15]
+        monkeypatch.setattr("soco.discovery.time", clock)
+
+        assert discover(interface_addr=IP_ADDR, timeout=0.15) is None
+
+        sock = socket.socket.return_value
+        assert select.select.call_args_list == [
+            call([sock], [], [], 0.1),
+            call([sock], [], [], pytest.approx(0.05)),
+        ]
+        sock.close.assert_called_once_with()
+        config.SOCO_CLASS.assert_not_called()
 
 
 def test_by_name():
