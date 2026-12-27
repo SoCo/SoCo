@@ -975,7 +975,10 @@ class SoCo(_SocoSingletonBase):
         mime_type=None,
         **kwargs,
     ):
-        """Play a URI.
+        """Play a URI or a DIDL object.
+
+        For a DIDL object, use its first resource URI and the object's
+        metadata unless explicit ``meta`` is supplied.
 
         Playing a URI will replace what was playing with the stream
         given by the URI. For some streams at least a title is
@@ -985,7 +988,7 @@ class SoCo(_SocoSingletonBase):
         argument is provided the ``title`` argument is ignored.
 
         Args:
-            uri (str): URI of the stream to be played.
+            uri (str or DidlObject): Stream URI or playable DIDL object.
             meta (str): The metadata to show in the player, DIDL format.
             title (str): The title to show in the player (if no meta).
             start (bool): If the URI that has been set should start playing.
@@ -1042,6 +1045,11 @@ class SoCo(_SocoSingletonBase):
         """
         if mime_type and force_radio:
             raise ValueError("mime_type cannot be used with force_radio=True")
+
+        if isinstance(uri, DidlObject):
+            if meta == "":
+                meta = to_didl_string(uri)
+            uri = uri.get_uri()
 
         if meta == "" and mime_type:
             meta = to_didl_string(_create_uri_didl_item(uri, title, mime_type))
