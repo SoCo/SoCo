@@ -42,6 +42,10 @@ The catalog does not identify added accounts. Use
 ``speaker.update_available_music_services()`` to request a catalog refresh
 through the native SOAP action.
 
+``ServiceDescriptor.logo_catalog()`` reads the public service-logo catalog
+used by the desktop controller. It returns image URLs by service type and
+placement; callers choose the image size for their interface.
+
 
 Account tiers
 -------------

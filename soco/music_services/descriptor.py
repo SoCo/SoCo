@@ -1,5 +1,7 @@
 """Sonos service descriptors and account linking through the token store."""
 
+from functools import lru_cache
+
 import requests
 
 from .. import discovery
@@ -121,6 +123,29 @@ class ServiceDescriptor:
             result[service_type] = result_value
 
         return result
+
+    @staticmethod
+    @lru_cache(maxsize=1)
+    def logo_catalog():
+        """Return the desktop controller's service logos by service type.
+
+        Each service maps image placement names to URLs. The caller chooses
+        the placement appropriate for its interface. This public catalog is
+        separate from the speaker's SOAP service descriptors.
+        """
+        response = requests.get(
+            "https://update-services.sonos.com/services/mslogo.xml", timeout=10
+        )
+        response.raise_for_status()
+        root = XML.fromstring(response.content)
+        return {
+            service.get("id"): {
+                image.get("placement"): image.text
+                for image in service.findall("image")
+                if image.get("placement") and image.text
+            }
+            for service in root.findall("./sized/service")
+        }
 
     @classmethod
     def get_all_music_services_names(cls):

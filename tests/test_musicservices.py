@@ -161,6 +161,36 @@ def test_initialise_services():
     assert deezer["ServiceType"] == "519"
 
 
+def test_desktop_logo_catalog_uses_service_types_and_placements(monkeypatch):
+    response = mock.Mock(
+        content=(
+            b'<images><sized><service id="3079">'
+            b'<image placement="square:small">https://example.com/small.png</image>'
+            b'<image placement="square:medium">https://example.com/medium.png</image>'
+            b"</service></sized></images>"
+        )
+    )
+    get = mock.Mock(return_value=response)
+    monkeypatch.setattr("soco.music_services.descriptor.requests.get", get)
+    ServiceDescriptor.logo_catalog.cache_clear()
+    try:
+        assert ServiceDescriptor.logo_catalog() == {
+            "3079": {
+                "square:small": "https://example.com/small.png",
+                "square:medium": "https://example.com/medium.png",
+            }
+        }
+        assert ServiceDescriptor.logo_catalog()["3079"]["square:medium"].endswith(
+            "medium.png"
+        )
+        get.assert_called_once_with(
+            "https://update-services.sonos.com/services/mslogo.xml", timeout=10
+        )
+        response.raise_for_status.assert_called_once_with()
+    finally:
+        ServiceDescriptor.logo_catalog.cache_clear()
+
+
 def test_get_data_for_name():
     s = ServiceDescriptor.get_data_for_name("Spotify")
     assert s["Name"] == "Spotify"
