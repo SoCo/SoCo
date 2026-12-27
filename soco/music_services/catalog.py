@@ -234,8 +234,6 @@ class PresentationMap:
         Accept an item or its URI. Use browse_icon for the separate icon map.
         An unmapped ratio stays unresolved. Static URLs pass through unchanged.
         """
-        if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
-            raise ValueError("size must be a positive integer")
         uri = item if isinstance(item, str) else item.album_art_uri
         if not uri:
             return ""

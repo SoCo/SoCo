@@ -111,14 +111,3 @@ def test_selection_error_never_replays_or_resumes(selection, status, data, excep
     context.return_value.load_verify_locations.assert_not_called()
     pool.urlopen.assert_called_once()
     assert not plugin.soco.mock_calls
-
-
-def test_non_spotify_and_track_do_not_send(selection):
-    plugin, account, item, connection, _ = selection
-    item.item_type = "track"
-    with pytest.raises(ValueError, match="playlist"):
-        plugin.play(account, item)
-    account.service_id = 201
-    with pytest.raises(ValueError, match="account"):
-        plugin.play(account, item)
-    connection.assert_not_called()

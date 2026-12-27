@@ -3,6 +3,8 @@
 from dataclasses import InitVar, dataclass, field
 from typing import Optional, Union
 
+import requests
+
 from ..data_structures import DidlConvertible, SearchResult
 from ..exceptions import MusicServiceException
 from .resources import resolve_didl
@@ -11,6 +13,29 @@ from .util import (
     _explicit_bool,
     _explicit_from_tags,
 )
+
+
+@dataclass(frozen=True)
+class ProviderAction:
+    """A link or HTTP action provided by a music service."""
+
+    title: str
+    url: str = field(repr=False)
+    method: str = ""
+    headers: dict = field(default_factory=dict, repr=False)
+    success_message: str = ""
+    failure_message: str = ""
+    refresh_on_success: bool = False
+
+    def execute(self):
+        """Execute the action and return whether it succeeded."""
+        response = requests.request(
+            self.method,
+            self.url,
+            headers=self.headers,
+            timeout=15,
+        )
+        return 200 <= response.status_code < 300
 
 
 @dataclass(eq=False, repr=False)

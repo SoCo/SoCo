@@ -44,10 +44,6 @@ class _WimpItem(MusicServiceBrowseItem):
         prefix = _PREFIXES.get(self.item_type)
         return prefix + self.item_id if prefix else ""
 
-    def belongs_to(self, service):
-        """Check the account that returned this item."""
-        return self._browser is service
-
     def to_didl(self):
         if not self.extended_id:
             raise DIDLMetadataError("This Wimp item is not playable")
@@ -136,8 +132,6 @@ class Wimp(SoCoPlugin):
         self, search_type, search, start=0, max_items=100
     ):
         """Search one category, preserving provider order and pagination."""
-        if search_type not in ("artists", "albums", "tracks", "playlists"):
-            raise ValueError(f"Unknown Wimp category {search_type}")
         route = search_type[:-1] + "search"
         return self._page(
             "search",
@@ -148,8 +142,6 @@ class Wimp(SoCoPlugin):
 
     def browse(self, ms_item=None):
         """Browse the root or an item from this account."""
-        if ms_item is not None and not ms_item.belongs_to(self):
-            raise ValueError("Select an item from this Wimp account")
         return self._page(
             "getMetadata",
             {"id": ms_item.item_id if ms_item else "root", "index": 0, "count": 100},

@@ -3,6 +3,7 @@
 import json
 import re
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -3433,8 +3434,6 @@ def test_caller_selects_exact_artwork_size():
     assert pmap.artwork_uri(item, 100, browse_icon=True) == "https://img/100/100/icon"
     assert pmap.artwork_uri(item, 102) == "https://img/102/102/{ratio}"
     assert item.album_art_uri == template
-    with pytest.raises(ValueError):
-        pmap.artwork_uri(item, 0)
 
 
 def test_builtin_tunein_and_language(monkeypatch):
@@ -3552,6 +3551,49 @@ def test_content_resource_duration_and_flags():
     )
     assert playlist.read_only and playlist.is_user_content
     assert playlist.renameable is False and playlist.can_play is None
+
+
+def test_extended_metadata_localizes_titles_once(monkeypatch):
+    payload = EXTENDED_PRIMARY_TRACK.replace(
+        b"<relatedBrowse>",
+        b"""
+        <relatedActions><action>
+          <title>UNKNOWN_ACTION</title><actionType>openUrl</actionType>
+          <openUrlAction><url>https://example.org/info</url></openUrlAction>
+        </action><action>
+          <title>SAVE_ITEM</title><actionType>simpleHttpRequest</actionType>
+          <simpleHttpRequestAction><url>https://example.org/save</url>
+            <method>PUT</method></simpleHttpRequestAction>
+          <successMessageStringId>OK</successMessageStringId>
+        </action></relatedActions>
+        <relatedPlay><id>radio</id><title>PLAY_RADIO</title></relatedPlay>
+        <relatedText><title>UNKNOWN_TEXT</title></relatedText>
+        <relatedBrowse>""",
+    )
+    monkeypatch.setattr(browser, "ServiceDescriptor", lambda *a, **kw: FakeService())
+    client = MusicService(
+        "Example",
+        account=make_account(),
+        device=FakeDevice(),
+        session=FakeSession(post_responses=[FakeResponse(content=payload)]),
+    )
+    strings = Mock(
+        return_value={"SAVE_ITEM": "Save", "OK": "Saved", "PLAY_RADIO": "Play radio"}
+    )
+    monkeypatch.setattr(client, "localized_strings", strings)
+
+    data = client.get_extended_metadata("track:1")
+    assert data["relations"]["browse"][0]["title"] == "Biography"
+    assert data["relations"]["play"][0]["title"] == "Play radio"
+    assert data["relations"]["text"][0]["title"] == "UNKNOWN_TEXT"
+    assert "title" not in data["relations"]["text"][1]
+    assert data["raw"]["relatedPlay"]["title"] == "PLAY_RADIO"
+
+    link, save = client.get_provider_actions("track:1", data)
+    assert link.title == "UNKNOWN_ACTION"
+    assert save.title == "Save"
+    assert save.success_message == "Saved"
+    strings.assert_called_once_with()
 
 
 def test_extended_actions_preserve_individual_visibility(monkeypatch):

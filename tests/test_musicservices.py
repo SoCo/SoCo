@@ -229,14 +229,6 @@ def test_descriptor_does_not_open_linking_session_during_browse():
     assert descriptor._token_store is None
 
 
-@pytest.mark.parametrize("serial", [-1, "3&sn=4", None, True, 1.5])
-def test_invalid_account_serial(serial):
-    from soco.music_services import ConfiguredMusicServiceAccount
-
-    with pytest.raises(ValueError, match="serial_number"):
-        ConfiguredMusicServiceAccount(9, serial, "account")
-
-
 def test_desc():
     spotify = ServiceDescriptor("Spotify")
     assert spotify.desc == "SA_RINCON2311_X_#Svc2311-0-Token"

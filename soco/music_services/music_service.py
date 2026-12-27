@@ -42,6 +42,7 @@ from .models import (
     MusicServiceBrowseItem,
     MusicServiceBrowseResult,
     MusicServiceBrowseSection,
+    ProviderAction,
 )
 from . import smapi
 from .smapi import _BrowseSoapFault
@@ -848,42 +849,96 @@ class MusicService:
         return _element_value(self._result("getMediaURI", id=item_id))
 
     @staticmethod
-    def _related_actions(relations):
-        """Summarize individual actions, leaving request details in relations."""
-        for wrapper in relations.get("actions", []):
+    def _related_actions(relations, strings):
+        """Flatten action groups and resolve their labels and messages."""
+        for wrapper in relations["actions"]:
             entries = wrapper.get("action", [])
             if isinstance(entries, Mapping):
                 entries = [entries]
             for entry in entries:
                 action_type = entry.get("actionType", "")
                 details = entry.get(action_type + "Action") or {}
+                title = entry.get("title", "")
+                success_id = entry.get("successMessageStringId", "")
+                failure_id = entry.get("failureMessageStringId", "")
                 yield {
                     "id": entry.get("id", ""),
-                    "title": entry.get("title", ""),
+                    "title": strings.get(title, title),
                     "action_type": action_type,
                     "refresh_on_success": _explicit_bool(
                         details.get("refreshOnSuccess")
                     ),
-                    "success_message_id": entry.get("successMessageStringId", ""),
-                    "failure_message_id": entry.get("failureMessageStringId", ""),
+                    "success_message_id": success_id,
+                    "failure_message_id": failure_id,
+                    "success_message": strings.get(success_id, ""),
+                    "failure_message": strings.get(failure_id, ""),
                     "show_in_browse": _explicit_bool(entry.get("showInBrowse")),
+                    "details": details,
                 }
 
     def get_extended_metadata(self, item):
-        """Return the primary resource, typed relations and text descriptors."""
+        """Return extended metadata with localized links and action titles."""
         object_id = getattr(item, "item_id", item)
         data = smapi.parse_extended_metadata(
             self._result("getExtendedMetadata", id=object_id)
         )
+        primary = data["primary"]
+        data["primary"] = smapi_item(primary, self) if primary else None
+        data["items"] = [smapi_item(record, self) for record in data["items"]]
+
+        strings = self.localized_strings()
+        relations = data["relations"]
+        for kind in ("browse", "play", "text"):
+            for entry in relations[kind]:
+                if "title" in entry:
+                    title = entry["title"]
+                    entry["title"] = strings.get(title, title)
+
+        data["actions"] = list(self._related_actions(relations, strings))
+        return data
+
+    def get_provider_actions(self, item, data=None):
+        """Return links and opt-in HTTP actions from extended metadata."""
+        if data is None:
+            data = self.get_extended_metadata(item)
         primary = data.get("primary")
-        return {
-            "primary": smapi_item(primary, self) if primary else None,
-            "items": [smapi_item(record, self) for record in data["items"]],
-            "relations": data["relations"],
-            "actions": list(self._related_actions(data["relations"])),
-            "text": data["text"],
-            "raw": data["raw"],
-        }
+        item_id = getattr(item, "item_id", item)
+        if primary is not None and primary.item_id != item_id:
+            return []
+
+        actions = []
+        for entry in data["actions"]:
+            if entry["show_in_browse"] is False:
+                continue
+
+            title = entry["title"]
+            details = entry["details"]
+            url = details.get("url")
+            if not title or not url:
+                continue
+
+            if entry["action_type"] == "openUrl":
+                actions.append(ProviderAction(title, url))
+                continue
+            if entry["action_type"] != "simpleHttpRequest":
+                continue
+
+            raw_headers = details.get("httpHeaders", {}).get("httpHeader", [])
+            if isinstance(raw_headers, dict):
+                raw_headers = [raw_headers]
+            headers = {pair["header"]: pair["value"] for pair in raw_headers}
+            actions.append(
+                ProviderAction(
+                    title=title,
+                    url=url,
+                    method=details.get("method", ""),
+                    headers=headers,
+                    success_message=entry["success_message"],
+                    failure_message=entry["failure_message"],
+                    refresh_on_success=entry["refresh_on_success"] is True,
+                )
+            )
+        return actions
 
     def get_extended_metadata_text(self, item, metadata_type):
         """Return the provider text body for one declared relatedText entry."""

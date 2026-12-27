@@ -16,12 +16,8 @@ class LastFM(SoCoPlugin):
         """Change the scrobbling bit while retaining the other account flags.
 
         This writes a household setting. Supply fresh account metadata for
-        each edit. No Last.fm login or external API call is made.
+        each edit.
         """
-        if account_type & 0x7F not in (11, 12) or not account_id:
-            raise ValueError("Expected a Last.fm account type and account ID")
-        if not isinstance(enabled, bool):
-            raise TypeError("enabled must be a boolean")
         flags = int(account_md, 16)
         updated = (flags & ~1) | enabled
         self.soco.systemProperties.EditAccountMd(

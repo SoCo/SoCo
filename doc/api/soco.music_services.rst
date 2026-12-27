@@ -46,6 +46,14 @@ through the native SOAP action.
 used by the desktop controller. It returns image URLs by service type and
 placement; callers choose the image size for their interface.
 
+``MusicService.get_extended_metadata(item)`` resolves related link and action
+titles using the service's string table. Unknown titles are preserved.
+Pass the result as ``data`` to reuse it without another metadata request.
+
+``MusicService.get_provider_actions(item, data)`` returns provider menu links
+and bodyless HTTP actions from extended metadata. The caller explicitly opens
+a link or invokes an HTTP action's ``execute()`` method.
+
 
 Account tiers
 -------------

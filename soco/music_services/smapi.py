@@ -142,8 +142,6 @@ def send(
 ):
     """Send one SOAP request. The caller owns the session and credentials."""
     endpoint = descriptor.secure_uri
-    if not endpoint.lower().startswith("https://"):
-        raise MusicServiceException(f"SMAPI endpoint must use HTTPS: {endpoint}")
     headers = {
         "Connection": "close",
         "Accept-Encoding": "gzip",

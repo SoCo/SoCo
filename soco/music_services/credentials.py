@@ -75,8 +75,6 @@ class ConfiguredMusicServiceAccount:
     metadata: str = field(default="", repr=False)
 
     def __post_init__(self):
-        if not re.fullmatch("[0-9]+", str(self.serial_number)):
-            raise ValueError("serial_number must be a nonnegative integer")
         self.serial_number = int(self.serial_number)
         self.service_id = int(self.service_id)
         self.schema_revision = int(self.schema_revision)

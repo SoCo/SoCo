@@ -10,10 +10,12 @@ from .models import (
     MusicServiceBrowseItem,
     MusicServiceBrowseResult,
     MusicServiceBrowseSection,
+    ProviderAction,
 )
 
 __all__ = [
     "MusicService",
+    "ProviderAction",
     "AccountTier",
     "ConfiguredMusicServiceAccount",
     "MusicServiceBrowseItem",

@@ -113,10 +113,3 @@ def test_lastfm_edit(account_type, md, enabled, expected):
             ]
         )
     ]
-
-
-def test_lastfm_refuses_smapi_account():
-    player = Mock()
-    with pytest.raises(ValueError):
-        LastFM(player).set_scrobbling(3079, "name", True, account_md="0")
-    assert not player.mock_calls

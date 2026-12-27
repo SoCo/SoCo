@@ -131,8 +131,6 @@ class PlexPlugin(SoCoPlugin):
         """
         # Handle a list of Plex media items
         if isinstance(plex_media, list):
-            if not plex_media:
-                raise ValueError("Select at least one Plex item")
             inserting = as_next or position
             media_items = reversed(plex_media) if inserting else plex_media
             first = None

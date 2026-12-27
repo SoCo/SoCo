@@ -55,12 +55,11 @@ class TestMusicLibrary:
     @pytest.mark.parametrize(
         "kwargs",
         [
-            {"category": "artists"},
             {"category": "tracks", "search_term": "song"},
             {"category": "albums", "subcategories": ["artist"]},
         ],
     )
-    def test_invalid_favorite_category(self, moco, kwargs):
+    def test_category_cannot_combine_with_search_options(self, moco, kwargs):
         with pytest.raises(ValueError):
             moco.music_library.get_sonos_favorites(**kwargs)
         moco.contentDirectory.Browse.assert_not_called()

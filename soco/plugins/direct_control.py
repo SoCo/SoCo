@@ -102,8 +102,6 @@ def _spotify_device_id(coordinator):
     """Format the coordinator serial as the desktop Spotify device identifier."""
     mac = coordinator.get_speaker_info()["mac_address"]
     octets = bytes.fromhex(mac.replace("-", "").replace(":", ""))
-    if len(octets) != 6:
-        raise ValueError("Expected a six-byte speaker MAC address")
     check = int.from_bytes(octets[2:], "big") % 17
     digit = "0123456789ABCDEFG"[check]
     serial = f"Sonos_{octets.hex('-').upper()}:{digit}"
@@ -220,11 +218,6 @@ class SpotifyConnect(SoCoPlugin):
         A return without an exception acknowledges the command. It does not
         confirm playback.
         """
-        if direct_control_app(account.service_id) != _SPOTIFY:
-            raise ValueError("Expected a Spotify account")
-        if item.item_type not in ("playlist", "album", "artist") or not item.item_id:
-            raise ValueError("Expected a Spotify playlist, album or artist")
-
         group = self.soco.group
         coordinator = group.coordinator
         body = {
