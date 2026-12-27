@@ -1248,6 +1248,9 @@ class SoCo(_SocoSingletonBase):
 
         Only supported on Amp devices.
         """
+        if not self.speaker_info:
+            self.get_speaker_info()
+
         model_name = self.speaker_info["model_name"].lower()
         if not model_name.endswith("sonos amp"):
             return None
@@ -1264,6 +1267,9 @@ class SoCo(_SocoSingletonBase):
         :param frequency: Desired subwoofer crossover frequency in Hz
         :type frequency: int
         """
+        if not self.speaker_info:
+            self.get_speaker_info()
+
         model_name = self.speaker_info["model_name"].lower()
         if not model_name.endswith("sonos amp"):
             message = "Subwoofer crossover not supported on this device."

@@ -2305,3 +2305,33 @@ def test_not_on_master_false(moco_only_on_master):
         with pytest.raises(SoCoSlaveException):
             moco_only_on_master.play()
         is_coord.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    "model_name, supported", [("Sonos Amp", True), ("Sonos One", False)]
+)
+def test_sub_crossover_fetches_speaker_info(moco, model_name, supported):
+    """The crossover can be used before the speaker's details are fetched."""
+
+    def get_speaker_info():
+        moco.speaker_info = {"model_name": model_name}
+
+    moco.renderingControl.GetEQ.return_value = {"CurrentValue": "80"}
+    with mock.patch.object(moco, "get_speaker_info", side_effect=get_speaker_info):
+        moco.speaker_info = {}
+        assert moco.sub_crossover == (80 if supported else None)
+
+        moco.speaker_info = {}
+        if supported:
+            moco.sub_crossover = 90
+            moco.renderingControl.SetEQ.assert_called_once_with(
+                [
+                    ("InstanceID", 0),
+                    ("EQType", "SubCrossover"),
+                    ("DesiredValue", 90),
+                ]
+            )
+        else:
+            with pytest.raises(NotSupportedException):
+                moco.sub_crossover = 90
+            moco.renderingControl.SetEQ.assert_not_called()
