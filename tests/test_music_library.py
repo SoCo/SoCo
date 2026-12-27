@@ -1,6 +1,8 @@
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import pytest
+
 from soco.data_structures import (
     DidlMusicAlbum,
     DidlMusicAlbumCompilation,
@@ -9,11 +11,26 @@ from soco.data_structures import (
     DidlResource,
     SearchResult,
 )
-from soco.exceptions import SoCoUPnPException
+from soco.exceptions import SoCoException, SoCoUPnPException
 from soco.music_library import MusicLibrary
 
 
 class TestMusicLibrary:
+    def test_complete_result_stops_on_premature_empty_page(self, moco):
+        browse = moco.contentDirectory.Browse
+        page = {
+            "Result": (
+                '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"/>'
+            ),
+            "NumberReturned": "0",
+            "TotalMatches": "1",
+            "UpdateID": "7",
+        }
+        browse.side_effect = [page, AssertionError("Repeated page")]
+
+        with pytest.raises(SoCoException, match="empty page"):
+            moco.music_library.get_tracks(complete_result=True)
+
     def test_search_track_no_result(self, moco):
         moco.contentDirectory.reset_mock()
         # Browse returns an exception if the artist can't be found
