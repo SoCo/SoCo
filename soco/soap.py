@@ -1,5 +1,3 @@
-# pylint: disable=fixme
-
 """Classes for handling SoCo's basic SOAP requirements.
 
 This module does not handle anything like the full `SOAP Specification
@@ -20,10 +18,6 @@ services.
 # appears to use basic SOAP features, and after experimenting with other
 # libraries, it seems best to write our own.
 
-# Some is the same as that in services.py.
-# TODO: refactor services.py to depend on this code
-
-
 import logging
 from xml.sax.saxutils import escape
 
@@ -35,6 +29,35 @@ from .utils import prettify
 from .xml import XML
 
 _LOG = logging.getLogger(__name__)
+
+
+def soap_headers(soap_action, http_headers=None):
+    """Build SOAP 1.1 headers, allowing explicit HTTP headers to override them."""
+    headers = {"Content-Type": 'text/xml; charset="utf-8"'}
+    if soap_action is not None:
+        headers["SOAPACTION"] = f'"{soap_action}"'
+    if http_headers is not None:
+        headers.update(http_headers)
+    return headers
+
+
+def soap_arguments(parameters):
+    """Serialize ordered SOAP arguments, escaping each value once."""
+    tags = []
+    for name, value in parameters:
+        escaped = escape(str(value), {'"': "&quot;"})
+        tags.append(f"<{name}>{escaped}</{name}>")
+    return "".join(tags)
+
+
+def soap_envelope(body, header=""):
+    """Wrap a prepared body and optional header in a SOAP 1.1 envelope."""
+    return (
+        '<?xml version="1.0"?>'
+        '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"'
+        ' s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">'
+        f"{header}<s:Body>{body}</s:Body></s:Envelope>"
+    )
 
 
 class SoapFault(SoCoException):
@@ -154,13 +177,7 @@ class SoapMessage:
             dict: headers including the ``SOAPACTION`` header.
         """
 
-        headers = {"Content-Type": 'text/xml; charset="utf-8"'}
-        if soap_action is not None:
-            # FIXME The successful auth was with SOAP-Action
-            headers.update({"SOAPACTION": f'"{soap_action}"'})
-        if http_headers is not None:
-            headers.update(http_headers)
-        return headers
+        return soap_headers(soap_action, http_headers)
 
     def prepare_soap_header(self, soap_header):
         """Prepare the SOAP header for sending.
@@ -193,14 +210,7 @@ class SoapMessage:
             str: A properly formatted SOAP Body.
         """
 
-        tags = []
-        for name, value in parameters:
-            tag = "<{name}>{value}</{name}>".format(
-                name=name, value=escape("%s" % value, {'"': "&quot;"})
-            )
-            tags.append(tag)
-
-        wrapped_params = "".join(tags)
+        wrapped_params = soap_arguments(parameters)
         # Prepare the SOAP Body
         if namespace is not None:
             soap_body = (
@@ -232,20 +242,7 @@ class SoapMessage:
             str: A prepared SOAP Envelope
         """
 
-        # pylint: disable=bad-continuation
-        soap_env_template = (
-            '<?xml version="1.0"?>'
-            '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"'
-            ' s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">'
-            "{soap_header}"
-            "<s:Body>"
-            "{soap_body}"
-            "</s:Body>"
-            "</s:Envelope>"
-        )  # noqa PEP8
-        return soap_env_template.format(
-            soap_header=prepared_soap_header, soap_body=prepared_soap_body
-        )
+        return soap_envelope(prepared_soap_body, prepared_soap_header)
 
     def prepare(self):
         """Prepare the SOAP message for sending to the server."""

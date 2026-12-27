@@ -69,9 +69,11 @@ def test_advertised_service_contract(attribute, control_url):
 
     service_type = advertised.findtext("d:serviceType", namespaces=ns)
     action = "TestAction"
-    headers, body = service.build_command(action)
-    assert headers["SOAPACTION"] == f"{service_type}#{action}"
-    assert ET.fromstring(body)[0][0].tag == f"{{{service_type}}}{action}"
+    headers, body = service.build_command(action, [("Value", 0)])
+    assert headers["SOAPACTION"] == f'"{service_type}#{action}"'
+    method = ET.fromstring(body)[0][0]
+    assert method.tag == f"{{{service_type}}}{action}"
+    assert method.findtext("Value") == "0"
 
 
 @pytest.mark.parametrize("attribute", ["msConnectionManager", "mrConnectionManager"])

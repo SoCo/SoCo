@@ -55,6 +55,13 @@ def test_prepare_headers():
     }
 
 
+def test_header_overrides():
+    """Explicit HTTP headers take precedence over SOAP defaults."""
+    message = SoapMessage("endpoint", "method")
+    overrides = {"SOAPACTION": '"custom"', "Content-Type": "text/xml"}
+    assert message.prepare_headers(overrides, "default") == overrides
+
+
 def test_prepare_soap_header():
     """Check that the SOAP header is correctly wrapped."""
     s = SoapMessage("endpoint", "method")

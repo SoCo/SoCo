@@ -31,7 +31,6 @@ Argument(name='CurrentDateFormat', vartype='string')] ...
 
 import logging
 from collections import namedtuple
-from xml.sax.saxutils import escape
 
 import xml.etree.ElementTree as ET
 import requests
@@ -40,6 +39,7 @@ from .cache import Cache
 from . import events
 from . import config
 from .exceptions import NotSupportedException, SoCoUPnPException, UnknownSoCoException
+from .soap import soap_arguments, soap_envelope, soap_headers
 from .utils import prettify
 from .xml import XML, illegal_xml_re
 
@@ -106,18 +106,12 @@ class Service:
     #: str: The namespace prefix of the service type URN.
     service_namespace = "urn:schemas-upnp-org:service"
 
-    # pylint: disable=bad-continuation
-    soap_body_template = (
-        '<?xml version="1.0"?>'
-        '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"'
-        ' s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">'
-        "<s:Body>"
+    # Only the action is namespaced in UPnP. Its arguments are unqualified.
+    soap_body_template = soap_envelope(
         '<u:{action} xmlns:u="{service_namespace}:{service_type}:{version}">'
         "{arguments}"
         "</u:{action}>"
-        "</s:Body>"
-        "</s:Envelope>"
-    )  # noqa PEP8
+    )
 
     def __init__(self, soco):
         """
@@ -247,20 +241,7 @@ class Service:
             >>> print(s.wrap_arguments([('InstanceID', 0), ('Speed', 1)]))
             <InstanceID>0</InstanceID><Speed>1</Speed>
         """
-        if args is None:
-            args = []
-
-        tags = []
-        for name, value in args:
-            tag = "<{name}>{value}</{name}>".format(
-                name=name, value=escape("%s" % value, {'"': "&quot;"})
-            )
-            # % converts to unicode because we are using unicode literals.
-            # Avoids use of 'unicode' function which does not exist in python 3
-            tags.append(tag)
-
-        xml = "".join(tags)
-        return xml
+        return soap_arguments(() if args is None else args)
 
     @staticmethod
     def unwrap_arguments(xml_response):
@@ -422,12 +403,7 @@ class Service:
         soap_action = (
             f"{self.service_namespace}:{self.service_type}:{self.version}#{action}"
         )
-        headers = {
-            "Content-Type": 'text/xml; charset="utf-8"',
-            "SOAPACTION": soap_action,
-        }
-        if len(self.additional_headers):
-            headers.update(self.additional_headers)
+        headers = soap_headers(soap_action, self.additional_headers)
 
         # Note that although we set the charset to utf-8 here, in fact the
         # body is still unicode. It will only be converted to bytes when it

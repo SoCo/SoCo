@@ -308,7 +308,7 @@ def test_build_command(service):
     assert body == DUMMY_VALID_ACTION
     assert headers == {
         "Content-Type": 'text/xml; charset="utf-8"',
-        "SOAPACTION": "urn:schemas-upnp-org:service:Service:1#SetAVTransportURI",
+        "SOAPACTION": '"urn:schemas-upnp-org:service:Service:1#SetAVTransportURI"',
     }
 
 
@@ -470,7 +470,7 @@ def test_build_command_content_directory(content_directory_service):
     )
     assert headers == {
         "Content-Type": 'text/xml; charset="utf-8"',
-        "SOAPACTION": "urn:schemas-upnp-org:service:ContentDirectory:1#Browse",
+        "SOAPACTION": '"urn:schemas-upnp-org:service:ContentDirectory:1#Browse"',
         "USER-AGENT": "Sonos/83.1-61210",
     }
 
