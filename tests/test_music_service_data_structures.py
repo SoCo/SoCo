@@ -1,10 +1,12 @@
-"""Test for music_services/data_structures"""
+"""SMAPI metadata fixtures using the shared item model."""
 
-import copy
 from collections import OrderedDict
+from unittest.mock import Mock
+
 import pytest
-from unittest.mock import PropertyMock, Mock, patch
-from soco.music_services import data_structures
+from soco.music_services.models import smapi_item
+from soco.music_services.credentials import ConfiguredMusicServiceAccount
+from soco.data_structures import DidlMusicTrack, to_didl_string
 
 # DATA
 RESPONSES = []
@@ -146,240 +148,45 @@ RESPONSES.append(
         }
     }
 )
-PARSE_RESULTS = (
-    {
-        "number_of_results": 2,
-        "type": "searchResult",
-        "class_key": "MediaCollectionAlbum",
-    },
-    {
-        "number_of_results": 1,
-        "type": "getMetadataResult",
-        "class_key": "MediaMetadataTrack",
-    },
-    # Test case for issue #988: single result as plain dict
-    {
-        "number_of_results": 1,
-        "type": "searchResult",
-        "class_key": "MediaMetadataTrack",
-    },
-)
 
 
-def test_get_class():
-    """Test the get_class function"""
-    # Test core functionality for base class MediaMetadata
-    cls = data_structures.get_class("MediaMetadataTrack")
-    assert cls.__name__ == "MSTrack"
-    assert issubclass(cls, data_structures.MediaMetadata)
-
-    # Test core functionality for base class MediaCollection
-    cls = data_structures.get_class("MediaCollectionArtist")
-    assert cls.__name__ == "MSArtist"
-    assert issubclass(cls, data_structures.MediaCollection)
-
-    # Test the caching function
-    cls2 = data_structures.get_class("MediaCollectionArtist")
-    assert cls is cls2
-
-    # Asking for bad class should raise KeyError
-    with pytest.raises(KeyError):
-        cls = data_structures.get_class("Nonsense")
+@pytest.mark.parametrize("response,count", list(zip(RESPONSES, (2, 1, 1))))
+def test_service_records_preserve_provider_identity(response, count):
+    page = next(iter(response.values()))
+    rows = page.get("mediaCollection") or page.get("mediaMetadata")
+    if isinstance(rows, dict):
+        rows = [rows]
+    assert len(rows) == count
+    for raw in rows:
+        item = smapi_item(raw)
+        assert item.item_id == raw["id"]
+        assert item.title == raw["title"]
+        assert item.can_play is True
+        assert item.artist
+        assert item.album_art_uri
 
 
-@pytest.mark.parametrize("response, correct", list(zip(RESPONSES, PARSE_RESULTS)))
-def test_parse_response(response, correct):
-    """Test the parse_response function"""
-    music_service = Mock()
-    music_service.desc = "DESC"
-    results = data_structures.parse_response(music_service, response, "albums")
-
-    # Check the search result metadata
-    response_data = response[correct["type"]]
-    assert results.number_returned == int(response_data["count"])
-    assert results.total_matches == int(response_data["total"])
-    assert results.search_type == "albums"
-
-    # Check the result
-    assert len(results) == correct["number_of_results"]
-    klass = data_structures.get_class(correct["class_key"])
-    for result in results:
-        assert isinstance(result, klass)
-        assert result.music_service is music_service
-
-
-def test_parse_response_plain_dict_fields():
-    """Test that a single result returned as a plain dict (issue #988) parses
-    fields correctly, not just the count and class."""
-    music_service = Mock()
-    music_service.desc = "DESC"
-    results = data_structures.parse_response(music_service, RESPONSES[2], "albums")
-    assert len(results) == 1
-    item = results[0]
+def test_single_dict_track_resolves_to_standard_didl(moco):
+    service = Mock()
+    service.descriptor.service_id = "201"
+    service.account = ConfiguredMusicServiceAccount(201, 3, "sample-account")
+    item = smapi_item(RESPONSES[2]["searchResult"]["mediaMetadata"], service)
     assert item.title == "Single Result Track"
-    assert item.item_id == "0fffffff" + "track/amazon123"
-    assert item.music_service is music_service
+    assert item.item_id == "track/amazon123"
+    media = item.to_didl()
+    assert isinstance(media, DidlMusicTrack)
+    assert "sample-account" in to_didl_string(media)
+    moco.avTransport.AddURIToQueue.return_value = {"FirstTrackNumberEnqueued": "1"}
+    assert moco.add_to_queue(media) == 1
+    fields = dict(moco.avTransport.AddURIToQueue.call_args.args[0])
+    assert fields["EnqueuedURI"] == media.get_uri()
+    assert fields["EnqueuedURIMetaData"] == to_didl_string(media)
 
 
-def test_parse_response_bad_type():
-    """Test parse response bad code"""
-    with pytest.raises(ValueError) as exp:
-        data_structures.parse_response(None, {}, "albums")
-    print(exp)
-
-
-def test_form_uri():
-    """Test the form uri function"""
-    music_service = Mock()
-    music_service.sonos_uri_from_id.return_value = "99"
-
-    # Test non track uri
-    non_track_uri = data_structures.form_uri("dummy_id", None, False)
-    assert non_track_uri == "x-rincon-cpcontainer:dummy_id"
-
-    # Test track uri
-    _ = data_structures.form_uri("dummy_id", music_service, True)
-    music_service.sonos_uri_from_id.assert_called_once_with("dummy_id")
-
-
-def test_bool_str():
-    """Test the bool_str function"""
-    assert data_structures.bool_str("true") is True
-    assert data_structures.bool_str("false") is False
-    with pytest.raises(ValueError):
-        data_structures.bool_str("dummy")
-
-
-class TestMetadataDictBase:
-    """Tests for the MetadataDictBase class"""
-
-    def test_init(self):
-        """Test normal __init__ functionality; metadata stored and camel case
-        names converted
-
-        """
-        metadata_dict = {
-            "superTitle": "Dummy Title",
-        }
-        metadata = data_structures.MetadataDictBase(metadata_dict)
-        # Assert only metadata element, name conversion and value
-        assert len(metadata.metadata) == 1
-        assert metadata.super_title == "Dummy Title"
-
-    def test_conversion(self):
-        """Test the type conversion of fields in metadata"""
-        conversion_mock = Mock()
-        conversion_mock.return_value = 47
-
-        # MetadataDictBase is meant to be overwritten, to supply
-        # valid_fields and conversion functions
-        class MyClass(data_structures.MetadataDictBase):
-            _types = {"trackDuration": conversion_mock}
-
-        metadata_dict = {
-            "title": "Dummy Title",
-            "trackDuration": "47",
-        }
-        metadata = MyClass(metadata_dict)
-        # Check that the duration has been properly type converted
-        conversion_mock.assert_called_once_with("47")
-        assert metadata.track_duration == 47
-        # And that title has been left unchanged
-        assert metadata.title == "Dummy Title"
-
-    def test_get_attr(self):
-        """Test the __getattr__ method"""
-        metadata_dict = {
-            "superTitle": "Dummy Title",
-        }
-        metadata = data_structures.MetadataDictBase(metadata_dict)
-        # Test normal lookup
-        assert metadata.super_title == "Dummy Title"
-        # Test raise attribute error when the key is not in metadata
-        with pytest.raises(AttributeError):
-            metadata.nonexistent_key
-
-
-class TestMusicServiceItem:
-    """Test the MusicServiceItem class"""
-
-    @patch("soco.music_services.data_structures.MetadataDictBase.__init__")
-    def test_init(self, metadata_dict_base_init):
-        """Test the __init__ method"""
-        kwargs = {
-            "item_id": "some_item_id",
-            "desc": "the_desc",
-            "resources": "the ressources",
-            "uri": "https://the_uri",
-            "metadata_dict": {"some": "dict"},
-            "music_service": "the music service",
-        }
-
-        music_service_item = data_structures.MusicServiceItem(**kwargs)
-        # Test call to super class init
-        metadata_dict_base_init.assert_called_once_with({"some": "dict"})
-        # Test that all but the metadata_dict arg have been set as
-        # attributes with the same names as the arguments
-        kwargs.pop("metadata_dict")
-        for arg_name, arg_value in kwargs.items():
-            assert getattr(music_service_item, arg_name) == arg_value
-
-    @patch("soco.music_services.data_structures.MusicServiceItem.__init__")
-    @patch("soco.music_services.data_structures.form_uri")
-    @patch("soco.music_services.data_structures.DidlResource")
-    def test_from_music_service(self, didl_resource, form_uri, music_service_init):
-        """Test the from music service class method"""
-        # Setup mock music service with mocked desc property
-        ms = Mock()
-        desc = PropertyMock(return_value="fake_desc")
-        type(ms).desc = desc
-
-        # Setup content dict
-        id_ = "fakeid1234"
-        item_id = "0fffffff" + id_
-        content_dict = {"id": id_, "title": "fake title"}
-
-        # Setup return values of mocks
-        didl_resource.return_value = Mock()
-        form_uri.return_value = "x-rincon-whatever:" + id_
-        music_service_init.return_value = None
-
-        # Call the class method and assert init called
-        data_structures.MusicServiceItem.from_music_service(ms, content_dict)
-        music_service_init.assert_called_once_with(
-            item_id,
-            "fake_desc",
-            [didl_resource.return_value],
-            form_uri.return_value,
-            content_dict,
-            music_service=ms,
-        )
-        form_uri.assert_called_once_with(item_id, ms, False)
-
-    def test_str_(self):
-        """Test the __str__ method"""
-        content_dict = {"title": "fake title"}
-        item = data_structures.MusicServiceItem(
-            "fake_id", "desc", "ressources", "uri", content_dict
-        )
-        assert item.__str__() == '<MusicServiceItem title="fake title">'
-
-    def test_copy(self):
-        """A copy keeps the metadata"""
-        content_dict = {"title": "fake title"}
-        item = data_structures.MusicServiceItem(
-            "fake_id", "desc", "ressources", "uri", content_dict
-        )
-        duplicate = copy.copy(item)
-        assert duplicate.metadata == {"title": "fake title"}
-        assert duplicate.title == "fake title"
-
-    @patch("soco.music_services.data_structures.DidlItem.to_element")
-    def test_to_element(self, didl_item_to_element):
-        """Test the to_element method"""
-        didl_item_to_element.return_value = object()
-        content_dict = {"title": "fake title"}
-        item = data_structures.MusicServiceItem(
-            "fake_id", "desc", "ressources", "uri", content_dict
-        )
-        assert item.to_element() == didl_item_to_element.return_value
+def test_malformed_field_does_not_discard_provider_data():
+    item = smapi_item(
+        {"id": "1", "trackMetadata": {"duration": "3.5", "canPlay": "None"}}
+    )
+    assert item.duration == "3.5"
+    assert item.can_play is None
+    assert item.raw["trackMetadata"]["canPlay"] == "None"

@@ -9,10 +9,10 @@ from soco.data_structures import (
     DidlMusicTrack,
     DidlPlaylistContainer,
     DidlResource,
+    from_didl_string,
     playlist_track_from_queue,
     to_didl_string,
 )
-from soco.data_structures_entry import from_didl_string
 from soco.exceptions import (
     SoCoSlaveException,
     SoCoUPnPException,
@@ -229,6 +229,22 @@ def moco_zgs(moco):
     """A mock soco with zone group state."""
     moco.zoneGroupTopology.GetZoneGroupState.return_value = {"ZoneGroupState": ZGS}
     yield moco
+
+
+def test_music_service_entry_points(moco, monkeypatch):
+    from soco import music_services
+
+    records = {
+        "3079": {"Name": "Spotify", "Id": "12", "ServiceType": "3079"},
+        "65031": {"Name": "TuneIn", "Id": "254", "ServiceType": "65031"},
+    }
+    catalog = mock.Mock(return_value=records)
+    monkeypatch.setattr(music_services.ServiceDescriptor, "services", catalog)
+    assert moco.get_available_music_services() == {
+        12: records["3079"],
+        254: records["65031"],
+    }
+    catalog.assert_called_once_with(moco)
 
 
 class TestSoco:
@@ -711,14 +727,6 @@ class TestSoco:
 
 
 class TestAVTransport:
-    @pytest.fixture
-    def moco_queue_3(self, moco):
-        """A moco with a mocked 3-track queue."""
-        with mock.patch.object(
-            SoCo, "queue_size", new_callable=mock.PropertyMock, return_value=3
-        ):
-            yield moco
-
     @pytest.mark.parametrize(
         "playmode",
         [
@@ -1090,10 +1098,10 @@ class TestAVTransport:
         assert queue_size == 384
         moco.contentDirectory.reset_mock()
 
-    def test_soco_reorder_queue(self, moco_queue_3):
+    def test_soco_reorder_queue(self, moco):
         """ReorderTracksInQueue uses 1-based indices and update id 0."""
-        moco_queue_3.reorder_queue(1, 1, 0)
-        moco_queue_3.avTransport.ReorderTracksInQueue.assert_called_once_with(
+        moco.reorder_queue(1, 1, 0)
+        moco.avTransport.ReorderTracksInQueue.assert_called_once_with(
             [
                 ("InstanceID", 0),
                 ("StartingIndex", 2),
@@ -1103,10 +1111,10 @@ class TestAVTransport:
             ]
         )
 
-    def test_soco_reorder_queue_block(self, moco_queue_3):
+    def test_soco_reorder_queue_block(self, moco):
         """A block move passes through as a single native call."""
-        moco_queue_3.reorder_queue(1, 2, 0)
-        moco_queue_3.avTransport.ReorderTracksInQueue.assert_called_once_with(
+        moco.reorder_queue(1, 2, 0)
+        moco.avTransport.ReorderTracksInQueue.assert_called_once_with(
             [
                 ("InstanceID", 0),
                 ("StartingIndex", 2),
@@ -1116,10 +1124,10 @@ class TestAVTransport:
             ]
         )
 
-    def test_soco_reorder_queue_to_end(self, moco_queue_3):
+    def test_soco_reorder_queue_to_end(self, moco):
         """Moving to the end uses queue_length + 1 as InsertBefore."""
-        moco_queue_3.reorder_queue(0, 1, 3)
-        moco_queue_3.avTransport.ReorderTracksInQueue.assert_called_once_with(
+        moco.reorder_queue(0, 1, 3)
+        moco.avTransport.ReorderTracksInQueue.assert_called_once_with(
             [
                 ("InstanceID", 0),
                 ("StartingIndex", 1),
@@ -1129,33 +1137,19 @@ class TestAVTransport:
             ]
         )
 
-    def test_soco_reorder_queue_noop_positions(self, moco_queue_3):
-        moco_queue_3.reorder_queue(1, 1, 1)
-        moco_queue_3.reorder_queue(1, 1, 2)
-        moco_queue_3.avTransport.ReorderTracksInQueue.assert_not_called()
-
-    def test_soco_reorder_queue_invalid_args(self, moco_queue_3):
-        for args in [(-1, 1, 0), (1, 3, 0), (0, 0, 0), (0, 1, -1), (0, 2, 1)]:
-            with pytest.raises(ValueError):
-                moco_queue_3.reorder_queue(*args)
-        moco_queue_3.avTransport.ReorderTracksInQueue.assert_not_called()
-
-    def test_soco_reorder_queue_past_end(self, moco_queue_3):
-        """An insert_before past the end of the queue moves to the end."""
-        moco_queue_3.reorder_queue(0, 1, 10)
-        moco_queue_3.avTransport.ReorderTracksInQueue.assert_called_once_with(
-            [
-                ("InstanceID", 0),
-                ("StartingIndex", 1),
-                ("NumberOfTracks", 1),
-                ("InsertBefore", 4),
-                ("UpdateID", 0),
-            ]
-        )
-        moco_queue_3.avTransport.reset_mock()
-        # The last track is already at the end
-        moco_queue_3.reorder_queue(2, 1, 10)
-        moco_queue_3.avTransport.ReorderTracksInQueue.assert_not_called()
+    @pytest.mark.parametrize(
+        "start,count,before", [(0, 1, 10), (1, 1, 1), (0, 2, 1), (1, 3, 0)]
+    )
+    def test_reorder_forwards_positions_without_reading_size(
+        self, moco, start, count, before
+    ):
+        moco.reorder_queue(start, count, before, update_id=42)
+        args = dict(moco.avTransport.ReorderTracksInQueue.call_args.args[0])
+        assert args["StartingIndex"] == start + 1
+        assert args["NumberOfTracks"] == count
+        assert args["InsertBefore"] == before + 1
+        assert args["UpdateID"] == 42
+        moco.contentDirectory.Browse.assert_not_called()
 
     @pytest.mark.parametrize(
         "start, new_pos, insert_before",
@@ -1166,10 +1160,10 @@ class TestAVTransport:
             (1, 0, 1),  # [A, B, C] -> [B, A, C]
         ],
     )
-    def test_soco_move_in_queue(self, moco_queue_3, start, new_pos, insert_before):
+    def test_soco_move_in_queue(self, moco, start, new_pos, insert_before):
         """new_pos is the track's position after the move, as for a list."""
-        moco_queue_3.move_in_queue(start, new_pos)
-        moco_queue_3.avTransport.ReorderTracksInQueue.assert_called_once_with(
+        moco.move_in_queue(start, new_pos)
+        moco.avTransport.ReorderTracksInQueue.assert_called_once_with(
             [
                 ("InstanceID", 0),
                 ("StartingIndex", start + 1),
@@ -1179,15 +1173,17 @@ class TestAVTransport:
             ]
         )
 
-    def test_soco_move_in_queue_same_position(self, moco_queue_3):
-        moco_queue_3.move_in_queue(1, 1)
-        moco_queue_3.avTransport.ReorderTracksInQueue.assert_not_called()
-
-    def test_soco_move_in_queue_invalid_args(self, moco_queue_3):
-        for args in [(0, 3), (0, -1), (3, 0), (-1, 0)]:
-            with pytest.raises(ValueError):
-                moco_queue_3.move_in_queue(*args)
-        moco_queue_3.avTransport.ReorderTracksInQueue.assert_not_called()
+    def test_move_forwards_speaker_error(self, moco):
+        error = SoCoUPnPException("Rejected", "711", "")
+        moco.avTransport.ReorderTracksInQueue.side_effect = error
+        with pytest.raises(SoCoUPnPException) as raised:
+            moco.move_in_queue(0, 99, update_id=14)
+        assert raised.value is error
+        assert (
+            dict(moco.avTransport.ReorderTracksInQueue.call_args.args[0])["UpdateID"]
+            == 14
+        )
+        moco.contentDirectory.Browse.assert_not_called()
 
     def test_soco_remove_range_from_queue(self, moco):
         """RemoveTrackRangeFromQueue uses a 1-based starting index."""
@@ -1204,11 +1200,12 @@ class TestAVTransport:
         assert result == 9
         moco.avTransport.reset_mock()
 
-    def test_soco_remove_range_from_queue_invalid_args(self, moco):
-        for args in [(-1, 1), (0, 0)]:
-            with pytest.raises(ValueError):
-                moco.remove_range_from_queue(*args)
-        moco.avTransport.RemoveTrackRangeFromQueue.assert_not_called()
+    def test_remove_from_queue_explicit_revision(self, moco):
+        moco.remove_from_queue(1, update_id=7)
+        args = dict(moco.avTransport.RemoveTrackFromQueue.call_args.args[0])
+        assert args["UpdateID"] == "7"
+        assert args["ObjectID"] == "Q:0/2"
+        moco.contentDirectory.Browse.assert_not_called()
 
     def test_join(self, moco_zgs):
         moco2 = mock.Mock()
@@ -1544,13 +1541,15 @@ class TestAVTransport:
                 DidlResource(uri, "sonos.com-http:*:audio/mp4:*", duration="1:03:37")
             ],
         )
-        moco.contentDirectory.Browse.return_value = {
-            "NumberReturned": "0",
-            "TotalMatches": "0",
-            "UpdateID": "1",
-        }
-        moco.add_item_to_sonos_playlist(track, mock.Mock(item_id="SQ:1"))
         add = moco.avTransport.AddURIToSavedQueue
+        add.return_value = {"NewUpdateID": "18"}
+        moco.contentDirectory.Browse.return_value = {
+            "NumberReturned": "1",
+            "TotalMatches": "2",
+            "UpdateID": "17",
+        }
+        revision = moco.add_item_to_sonos_playlist(track, mock.Mock(item_id="SQ:1"))
+        assert revision == 18
         add.assert_called_once()
         args = dict(add.call_args[0][0])
         saved = from_didl_string(args["EnqueuedURIMetaData"])[0]
@@ -1559,6 +1558,8 @@ class TestAVTransport:
         assert saved.item_id.endswith(
             ":AA%20%26%20B%3A%20%E9%9B%AA,Artist%5C,%20Guest,One%5C%5CTwo,0000003817,0"
         )
+        assert args["UpdateID"] == 17
+        moco.contentDirectory.Browse.assert_called_once()
         assert args["EnqueuedURI"] == saved.get_uri() == uri
         assert (track.item_id, track.parent_id, track.desc) == ("Q:0/6", "Q:0", None)
 
@@ -1574,15 +1575,12 @@ class TestAVTransport:
                 )
             ],
         )
-        moco.contentDirectory.Browse.return_value = {
-            "NumberReturned": "0",
-            "TotalMatches": "0",
-            "UpdateID": "42",
-        }
         add = moco.avTransport.AddURIToSavedQueue
         add.side_effect = SoCoUPnPException("Rejected", "814", "")
         with pytest.raises(SoCoUPnPException):
-            moco.add_item_to_sonos_playlist(track, mock.Mock(item_id="SQ:1"))
+            moco.add_item_to_sonos_playlist(
+                track, mock.Mock(item_id="SQ:1"), update_id=0
+            )
         add.assert_called_once()
 
     def test_playlist_track_missing_fields(self):
@@ -1654,29 +1652,9 @@ class TestAVTransport:
 
         update_id = 100
 
-        moco.contentDirectory.Browse.return_value = {
-            "NumberReturned": "0",
-            "Result": (
-                '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
-                'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
-                'xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" '
-                'xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"></DIDL-Lite>'
-            ),
-            "TotalMatches": "0",
-            "UpdateID": update_id,
-        }
-
-        moco.add_item_to_sonos_playlist(track, playlist)
-        moco.contentDirectory.Browse.assert_called_once_with(
-            [
-                ("ObjectID", playlist.item_id),
-                ("BrowseFlag", "BrowseDirectChildren"),
-                ("Filter", "*"),
-                ("StartingIndex", 0),
-                ("RequestedCount", 1),
-                ("SortCriteria", ""),
-            ]
-        )
+        moco.avTransport.AddURIToSavedQueue.return_value = {"NewUpdateID": "101"}
+        moco.add_item_to_sonos_playlist(track, playlist, update_id=update_id)
+        moco.contentDirectory.Browse.assert_not_called()
         moco.avTransport.AddURIToSavedQueue.assert_called_once_with(
             [
                 ("InstanceID", 0),
@@ -1790,19 +1768,8 @@ class TestAVTransport:
         result = moco.get_sleep_timer()
         assert result is None
 
-    @staticmethod
-    def _set_sonos_playlist_browse(moco, total_matches, update_id):
-        moco.contentDirectory.reset_mock()
-        moco.contentDirectory.Browse.return_value = {
-            "Result": "",
-            "NumberReturned": "1",
-            "TotalMatches": str(total_matches),
-            "UpdateID": str(update_id),
-        }
-
     def test_reorder_sonos_playlist(self, moco):
         moco.avTransport.reset_mock()
-        self._set_sonos_playlist_browse(moco, total_matches=3, update_id=5)
         moco.avTransport.ReorderTracksInSavedQueue.return_value = {
             "QueueLengthChange": "0",
             "NewQueueLength": "3",
@@ -1820,21 +1787,36 @@ class TestAVTransport:
         )
         assert result == {"change": 0, "update_id": 6, "length": 3}
 
-    def test_reorder_sonos_playlist_noop(self, moco):
-        moco.avTransport.reset_mock()
-        self._set_sonos_playlist_browse(moco, total_matches=3, update_id=5)
-        result = moco.move_in_sonos_playlist("SQ:1", 1, 1)
-        moco.avTransport.ReorderTracksInSavedQueue.assert_not_called()
-        assert result == {"change": 0, "update_id": 5, "length": 3}
+    def test_clear_sonos_playlist_uses_same_read_for_length_and_revision(self, moco):
+        moco.contentDirectory.Browse.return_value = {
+            "NumberReturned": "1",
+            "TotalMatches": "2",
+            "UpdateID": "8",
+        }
+        reorder = moco.avTransport.ReorderTracksInSavedQueue
+        reorder.return_value = {
+            "NewUpdateID": "9",
+            "QueueLengthChange": "-2",
+            "NewQueueLength": "0",
+        }
+        assert moco.clear_sonos_playlist("SQ:2")["length"] == 0
+        moco.contentDirectory.Browse.assert_called_once()
+        args = dict(reorder.call_args.args[0])
+        assert args["UpdateID"] == 8
+        assert args["TrackList"] == "0,1"
 
-    def test_reorder_sonos_playlist_noop_with_update_id(self, moco):
-        moco.avTransport.reset_mock()
-        self._set_sonos_playlist_browse(moco, total_matches=3, update_id=5)
-        result = moco.reorder_sonos_playlist(
-            "SQ:1", tracks="0,1", new_pos="0,1", update_id=7
-        )
-        moco.avTransport.ReorderTracksInSavedQueue.assert_not_called()
-        assert result == {"change": 0, "update_id": 5, "length": 3}
+    def test_saved_playlist_edits_use_speaker_replies_without_browsing(self, moco):
+        reorder = moco.avTransport.ReorderTracksInSavedQueue
+        reorder.side_effect = [
+            {"QueueLengthChange": "0", "NewQueueLength": "3", "NewUpdateID": "6"},
+            {"QueueLengthChange": "-1", "NewQueueLength": "2", "NewUpdateID": "7"},
+        ]
+        result = moco.reorder_sonos_playlist("SQ:1", [0, 1], [1, None], update_id=0)
+        calls = [dict(call.args[0]) for call in reorder.call_args_list]
+        assert [call["UpdateID"] for call in calls] == [0, 6]
+        assert calls[1]["NewPositionList"] == ""
+        assert result == {"change": -1, "update_id": 7, "length": 2}
+        moco.contentDirectory.Browse.assert_not_called()
 
 
 class TestContentDirectory:
@@ -2747,3 +2729,32 @@ def test_not_on_master_false(moco_only_on_master):
         with pytest.raises(SoCoSlaveException):
             moco_only_on_master.play()
         is_coord.assert_called_once_with()
+
+
+@pytest.mark.parametrize("last", [[], ["b", "c"]])
+def test_iter_queue_items_follows_live_pages(moco, last):
+    from soco.data_structures import Queue
+
+    moco.get_queue = mock.Mock(
+        side_effect=[Queue(["a"], 1, 4, 9), Queue(last, len(last), 3, 10)]
+    )
+    assert list(moco.iter_queue_items(page_size=3)) == ["a"] + last
+    assert moco.get_queue.call_args.kwargs["start"] == 1
+
+
+def test_bulk_queue_consumes_one_batch_at_a_time(moco):
+    send = moco.avTransport.AddMultipleURIsToQueue
+    track = DidlMusicTrack(
+        "Song",
+        "0",
+        "1",
+        resources=[DidlResource("http://test/song", "http-get:*:audio/mpeg:*")],
+    )
+
+    def items():
+        for index in range(33):
+            assert send.call_count == index // 16
+            yield track
+
+    moco.add_multiple_to_queue(items())
+    assert [dict(c.args[0])["NumberOfURIs"] for c in send.call_args_list] == [16, 16, 1]

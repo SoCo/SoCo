@@ -55,12 +55,11 @@ class TestMusicLibrary:
     @pytest.mark.parametrize(
         "kwargs",
         [
-            {"category": "artists"},
             {"category": "tracks", "search_term": "song"},
             {"category": "albums", "subcategories": ["artist"]},
         ],
     )
-    def test_invalid_favorite_category(self, moco, kwargs):
+    def test_category_cannot_combine_with_search_options(self, moco, kwargs):
         with pytest.raises(ValueError):
             moco.music_library.get_sonos_favorites(**kwargs)
         moco.contentDirectory.Browse.assert_not_called()
@@ -603,3 +602,21 @@ def test_relative_artwork_is_independent_between_speakers():
     assert first.album_art_uri == "http://192.0.2.1:1400/getaa?u=artwork"
     assert second.album_art_uri == "http://192.0.2.2:1400/getaa?u=artwork"
     assert relative.album_art_uri == "/getaa?u=artwork"
+
+
+def test_complete_result_stops_on_empty_page_with_more_matches(moco):
+    from soco.exceptions import SoCoException
+
+    page = {
+        "Result": '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"/>',
+        "NumberReturned": "0",
+        "TotalMatches": "1",
+        "UpdateID": "3",
+    }
+    moco.contentDirectory.Browse.side_effect = [
+        page,
+        AssertionError("repeated request"),
+    ]
+    with pytest.raises(SoCoException, match="empty page"):
+        moco.music_library.get_tracks(complete_result=True)
+    assert moco.contentDirectory.Browse.call_count == 1

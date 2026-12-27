@@ -27,7 +27,6 @@ Submodules
    soco.exceptions
    soco.favorites
    soco.groups
-   soco.ms_data_structures
    soco.music_library
    soco.services
    soco.snapshot

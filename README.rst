@@ -22,6 +22,155 @@ Sonos has changed the way music service authentication works, and **a number of 
 
 Support for these services is an ongoing effort. See the project's `GitHub Issues <https://github.com/SoCo/SoCo/issues>`_ for current status.
 
+Music Services
+--------------
+
+SoCo can list the household's configured music-service accounts when you
+provide one function to decrypt the account value. SoCo handles the local
+Sonos event, the account XML, service-name lookup, and typed accounts. The hook
+receives the encrypted ``ThirdPartyMediaServersX`` value and the speaker's
+household ID. It returns the decrypted XML as bytes. Decryption itself stays
+in your application.
+
+.. code:: python
+
+    from soco.discovery import any_soco
+    from soco.music_services import MusicService
+    from my_credentials import decrypt_music_service_accounts
+
+    speaker = any_soco()
+    accounts = speaker.get_configured_music_services(
+        decrypt_music_service_accounts
+    )
+    for account in accounts:
+        print(account.service_name, account.nickname)
+
+    service = MusicService("Spotify", device=speaker, credential_provider=accounts)
+    root = service.get_metadata()
+    for item in root:
+        print(item.title, item.item_id)
+
+    tracks = service.search("tracks", "miles davis")
+    for track in tracks:
+        print(track.title, track.artist)
+
+Each returned object is a typed ``ConfiguredMusicServiceAccount``. The collection
+includes Last.fm and accounts absent from the playable catalog. Multiple
+accounts for one provider appear separately. For later changes, subscribe to
+``speaker.zoneGroupTopology`` as with other Sonos events. Its
+``third_party_media_servers_x`` variable contains the updated encrypted blob.
+SoCo redacts the blob in debug logs.
+
+.. code:: python
+
+    subscription = speaker.zoneGroupTopology.subscribe(auto_renew=True)
+    try:
+        event = subscription.events.get()
+        encrypted = event.variables.get("third_party_media_servers_x")
+        if encrypted is not None:
+            accounts = speaker.decode_configured_music_services(
+                encrypted, decrypt_music_service_accounts
+            )
+    finally:
+        subscription.unsubscribe()
+
+``speaker.get_available_music_services()`` lists the speaker's service catalog
+without a hook. The catalog includes services the household has not added.
+``speaker.update_available_music_services()`` asks the speaker to refresh
+that catalog.
+
+``MusicService`` also accepts an explicit account or a callable
+``credential_provider`` when your application already has account records.
+
+Playback
+^^^^^^^^
+
+Pass results directly to the group coordinator. Use ``play_now()`` to insert
+and start a track, or ``add_to_queue()`` to append without starting playback.
+
+.. code:: python
+
+    player = service.device.group.coordinator
+    if tracks:
+        player.play_now(tracks[0])
+
+For albums and playlists the speaker expands the collection. Pass
+``start_index=2`` to start the third track. With ``replace_queue=True``,
+SoCo clears the queue before insertion. If insertion fails, the queue
+remains cleared. Use ``item.to_didl()`` for the underlying media object.
+
+For device linking, use ``ServiceDescriptor.begin_authentication()`` and
+``complete_authentication()`` on the same descriptor. Open the linked
+account with ``MusicService.from_token_store(descriptor, serial_number=sn,
+udn=udn)``. The service exposes its provider details as ``service.descriptor``.
+
+``item.can_browse`` handles collections with an omitted enumeration flag.
+``item.can_enumerate`` and ``item.can_play`` retain the provider's original
+flags, including ``None``. The service searches all variants of a category
+by default. Use ``variant`` or ``mapped_id`` to narrow the search.
+
+Use ``item.resource_type`` for browsing. A provider can send a ``track`` with
+``semantic_type="episode.podcast"``. Its resource type is ``episode``
+and its ``item_type`` stays ``track``. Where supplied, ``podcast_id``,
+``podcast``, ``position_ms`` and ``is_completed`` describe the episode.
+``duration`` is in seconds. ``duration_ms`` retains a provider's
+``durationMillis`` value. Playlist flags such as ``read_only`` and
+``renameable`` are independent of playback and shuffle permissions.
+
+``service.get_extended_metadata(item)["actions"]`` lists individual
+provider actions with their IDs, titles, action types and optional
+``show_in_browse`` flags. Each summary also carries ``refresh_on_success``,
+``success_message_id`` and ``failure_message_id``. Callers can resolve these
+IDs using the service's string tables. The original descriptors remain under
+``["relations"]["actions"]``. SoCo does not execute these actions.
+
+TuneIn's built-in account works without a credential provider:
+
+.. code:: python
+
+    radio = MusicService("TuneIn", device=speaker)
+    stations = radio.search("stations", "KEXP")
+    if stations:
+        station = stations[0]
+        print(radio.artwork_uri(station, size=200))
+        speaker.group.coordinator.play_uri(station)
+
+``album_art_uri`` retains the original URL or template. ``artwork_uri()``
+uses the requested dimensions and the exact advertised substitution.
+Use ``service.artwork_sizes()`` to discover sizes for a ratio template.
+Pass ``browse_icon=True`` to either helper for the icon map. If the requested
+ratio is unavailable, the service returns an empty URI. The lower-level
+``PresentationMap.artwork_uri()`` leaves unmatched tokens intact.
+
+Item layouts resolve localized templates while the original string tables
+remain available. ``localized_strings()`` tries the requested locale, then
+the same language, then English. Use ``strings.localized(tag, fallback=False)``
+for an exact match. ``service.page_size`` defaults to 100. The presentation
+map retains the original advertised value. When optional presentation
+assets fail, the browse result exposes ``presentation_error`` alongside
+the items.
+
+Presentation map and strings
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Services may advertise an XML presentation map describing search categories,
+display types, artwork sizes, quality badges, ratings and quick-skip rules,
+and a JSON manifest that can also point at a localized ``strings`` document.
+Both are parsed and exposed read-only:
+
+.. code:: python
+
+    pmap = service.get_presentation_map()     # None if not advertised
+    print(pmap.search_variants())             # {category: [(variant, id)]}
+    print(pmap.artwork_size_map, pmap.display_types)
+
+    strings = service.get_strings()           # localized string tables
+    print(strings.localized("en-US")["StartStation"])
+    # "Start Station"
+
+    resolved = pmap.resolve_strings(strings)  # StringIds -> display text
+    print(resolved["menu_item_overrides"])
+
 Installation
 ------------
 

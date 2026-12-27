@@ -341,7 +341,7 @@ def test_send_command(service):
         )
 
 
-@pytest.mark.parametrize("action", ["GetMediaInfo", "Browse"])
+@pytest.mark.parametrize("action", ["GetMediaInfo", "Browse", "ListAvailableServices"])
 def test_send_command_caches_read_only_action(service, action):
     """A read-only action is cached for cache_timeout seconds."""
     args = [("InstanceID", 0)]

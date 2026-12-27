@@ -8,7 +8,10 @@ import ipaddress
 import logging
 import re
 import socket
+from queue import Empty
+from time import monotonic
 from functools import wraps
+from itertools import islice
 import urllib.parse
 from xml.sax.saxutils import escape
 from xml.parsers.expat import ExpatError
@@ -21,15 +24,17 @@ from requests.exceptions import ConnectTimeout, ReadTimeout
 
 from . import config
 from .data_structures import (
+    DidlConvertible,
     DidlMusicTrack,
     DidlObject,
     DidlPlaylistContainer,
     DidlResource,
     Queue,
+    as_didl,
+    from_didl_string,
     playlist_track_from_queue,
     to_didl_string,
 )
-from .data_structures_entry import from_didl_string
 from .device_features import get_device_features
 from .exceptions import (
     DIDLMetadataError,
@@ -38,10 +43,13 @@ from .exceptions import (
     NotSupportedException,
     SoCoNotVisibleException,
     SoCoException,
+    MusicServiceException,
 )
 from . import update
 from .favorites import Favorites
 from .music_library import MusicLibrary
+from .music_services import ServiceDescriptor
+from .music_services import credentials
 from .services import (
     DeviceProperties,
     ContentDirectory,
@@ -298,8 +306,11 @@ class SoCo(_SocoSingletonBase):
     ..  autosummary::
 
         get_queue
+        iter_queue_items
+        get_queue_info
         queue_size
         add_to_queue
+        play_now
         add_uri_to_queue
         add_multiple_to_queue
         remove_from_queue
@@ -376,6 +387,14 @@ class SoCo(_SocoSingletonBase):
         move_in_sonos_playlist
         remove_from_sonos_playlist
         get_sonos_playlist_by_attr
+
+    ..  rubric:: Music Services
+    ..  autosummary::
+
+        get_available_music_services
+        get_configured_music_services
+        decode_configured_music_services
+        update_available_music_services
 
     ..  rubric:: Miscellaneous
     ..  autosummary::
@@ -490,6 +509,64 @@ class SoCo(_SocoSingletonBase):
         self._customer_id = None
 
         _LOG.debug("Created SoCo instance for ip: %s", ip_address)
+
+    def get_available_music_services(self):
+        """Return speaker-advertised music services keyed by local ID.
+
+        The local catalog contains service IDs and endpoints. It does not
+        identify which accounts the household has linked.
+        """
+        return {
+            int(record["Id"]): record
+            for record in ServiceDescriptor.services(self).values()
+        }
+
+    def get_configured_music_services(self, decrypt, timeout=8):
+        """Return typed accounts from the current ZoneGroupTopology event.
+
+        Subscribe to ``zoneGroupTopology`` to receive later encrypted values
+        as ordinary ``third_party_media_servers_x`` event variables.
+        """
+        subscription = self.zoneGroupTopology.subscribe(
+            requested_timeout=max(int(timeout) + 10, 15)
+        )
+        try:
+            if not hasattr(subscription, "events"):
+                raise MusicServiceException(
+                    "Account events need synchronous subscriptions"
+                )
+            deadline = monotonic() + timeout
+            while True:
+                try:
+                    event = subscription.events.get(
+                        timeout=max(0, deadline - monotonic())
+                    )
+                except Empty as error:
+                    raise MusicServiceException(
+                        "No music-service account event arrived"
+                    ) from error
+                encrypted = event.variables.get("third_party_media_servers_x")
+                if encrypted is not None:
+                    return self.decode_configured_music_services(encrypted, decrypt)
+        finally:
+            if hasattr(subscription, "unsubscribe"):
+                subscription.unsubscribe()
+
+    def decode_configured_music_services(self, encrypted, decrypt):
+        """Decode one account event value with a caller-supplied decrypt hook."""
+        names = {
+            service_id: record["Name"]
+            for service_id, record in self.get_available_music_services().items()
+        }
+        return credentials.parse_configured_accounts(
+            decrypt(encrypted, self.household_id), names
+        )
+
+    def update_available_music_services(self):
+        """Request the speaker to refresh its available-service catalog."""
+        result = self.musicServices.send_command("UpdateAvailableServices", args=[])
+        self.musicServices.cache.clear()
+        return result
 
     def __str__(self):
         return f"<{self.__class__.__name__} object at ip {self.ip_address}>"
@@ -985,7 +1062,7 @@ class SoCo(_SocoSingletonBase):
         argument is provided the ``title`` argument is ignored.
 
         Args:
-            uri (str): URI of the stream to be played.
+            uri (str or item): Stream URI, DIDL object or browsed media item.
             meta (str): The metadata to show in the player, DIDL format.
             title (str): The title to show in the player (if no meta).
             start (bool): If the URI that has been set should start playing.
@@ -1040,6 +1117,12 @@ class SoCo(_SocoSingletonBase):
            not forced to Radio format.
 
         """
+        if isinstance(uri, (DidlConvertible, DidlObject)):
+            if meta or title or mime_type or force_radio:
+                raise ValueError("An item already supplies its playback metadata")
+            item = as_didl(uri)
+            uri, meta = item.get_uri(), to_didl_string(item)
+
         if mime_type and force_radio:
             raise ValueError("mime_type cannot be used with force_radio=True")
 
@@ -2788,6 +2871,23 @@ class SoCo(_SocoSingletonBase):
         # pylint: disable=star-args
         return Queue(queue, **metadata)
 
+    def iter_queue_items(self, page_size=100, full_album_art_uri=False):
+        """Yield tracks in order, fetching each page only when needed.
+
+        Edits between requests can cause skipped or repeated items.
+        """
+        if page_size < 1:
+            raise ValueError("page_size must be positive")
+        start = 0
+        while True:
+            page = self.get_queue(
+                start=start, max_items=page_size, full_album_art_uri=full_album_art_uri
+            )
+            yield from page
+            start += len(page)
+            if not page or start >= page.total_matches:
+                return
+
     @property
     def queue_size(self):
         """int: Size of the queue."""
@@ -2834,6 +2934,8 @@ class SoCo(_SocoSingletonBase):
         as_next=False,
         title="",
         mime_type=None,
+        *,
+        metadata=None,
         **kwargs,
     ):
         """Add the URI to the queue.
@@ -2842,12 +2944,13 @@ class SoCo(_SocoSingletonBase):
             uri (str): URI of the media to add.
             position (int): The index (1-based) at which the URI should be
                 added. Default is 0 (add URI at the end of the queue).
-            as_next (bool): Whether this URI should be played as the next
-                track in shuffle mode.
+            as_next (bool): Insert after the current queue track and request
+                shuffle priority. An explicit position takes precedence.
             title (str): The title to show in the player.
             mime_type (str): The MIME type of the media. If provided, the
                 corresponding HTTP protocol info is included in the DIDL
                 metadata.
+            metadata (DidlObject): Explicit metadata for the supplied URI.
             kwargs: additional arguments such as timeout.
 
         Returns:
@@ -2855,63 +2958,102 @@ class SoCo(_SocoSingletonBase):
             one before passing it to `play_from_queue`, which takes a
             0-based index.
         """
-        if mime_type:
-            item = _create_uri_didl_item(uri, title, mime_type)
-        else:
-            res = [DidlResource(uri=uri, protocol_info="x-rincon-playlist:*:*:*")]
-            item = DidlObject(resources=res, title=title, parent_id="", item_id="")
-        return self.add_to_queue(item, position, as_next, **kwargs)
-
-    @only_on_master
-    def add_to_queue(self, queueable_item, position=0, as_next=False, **kwargs):
-        """Add a queueable item to the queue.
-
-        Args:
-            queueable_item (DidlObject or MusicServiceItem): The item to be
-                added to the queue
-            position (int): The index (1-based) at which the URI should be
-                added. Default is 0 (add URI at the end of the queue).
-            as_next (bool): Whether this URI should be played as the next
-                track in shuffle mode. This only works if ``play_mode=SHUFFLE``.
-
-        Returns:
-            int: The 1-based position of the new item in the queue. Subtract
-            one before passing it to `play_from_queue`, which takes a
-            0-based index.
-        """
-        metadata = to_didl_string(queueable_item)
+        if metadata is None:
+            if mime_type:
+                metadata = _create_uri_didl_item(uri, title, mime_type)
+            else:
+                resource = DidlResource(
+                    uri=uri, protocol_info="x-rincon-playlist:*:*:*"
+                )
+                metadata = DidlObject(
+                    resources=[resource], title=title, parent_id="", item_id=""
+                )
+        if as_next and not position:
+            position = self._next_queue_position()
         response = self.avTransport.AddURIToQueue(
             [
                 ("InstanceID", 0),
-                ("EnqueuedURI", queueable_item.resources[0].uri),
-                ("EnqueuedURIMetaData", metadata),
+                ("EnqueuedURI", uri),
+                ("EnqueuedURIMetaData", to_didl_string(metadata)),
                 ("DesiredFirstTrackNumberEnqueued", position),
                 ("EnqueueAsNext", int(as_next)),
             ],
             **kwargs,
         )
-        qnumber = response["FirstTrackNumberEnqueued"]
-        return int(qnumber)
+        return int(response["FirstTrackNumberEnqueued"])
 
+    def add_to_queue(self, queueable_item, position=0, as_next=False, **kwargs):
+        """Add a queueable item to the queue.
+
+        Args:
+            queueable_item (DidlObject or MusicServiceBrowseItem): The item to add.
+            position (int): The one-based insertion position, or zero to append.
+            as_next (bool): Request shuffle priority. With no explicit position,
+                insert after the current queue track or first for another source.
+
+        Returns:
+            int: The one-based position of the first item added.
+        """
+        item = as_didl(queueable_item)
+        return self.add_uri_to_queue(
+            item.get_uri(), position, as_next, metadata=item, **kwargs
+        )
+
+    def _next_queue_position(self):
+        """Return the position after the active track, or one for other sources."""
+        if not self.get_current_media_info()["uri"].startswith("x-rincon-queue:"):
+            return 1
+        return int(self.get_current_track_info()["playlist_position"]) + 1
+
+    @only_on_master
+    def play_now(
+        self,
+        item,
+        *,
+        replace_queue=False,
+        after_current=True,
+        shuffle=None,
+        start_index=0,
+    ):
+        """Enqueue and play at a zero-based offset from the first inserted track.
+
+        Insert after the current track by default, or append with
+        after_current=False. Replacement clears the queue before insertion.
+        Earlier commands remain in effect if a later command fails.
+        """
+        item = as_didl(item)
+        position = 0
+        if replace_queue:
+            self.clear_queue()
+        elif after_current:
+            position = self._next_queue_position()
+        first = self.add_to_queue(item, position=position)
+        if shuffle is not None:
+            self.shuffle = shuffle
+        self.play_from_queue(first - 1 + start_index)
+
+    @only_on_master
     def add_multiple_to_queue(self, items, container=None, **kwargs):
         """Add a sequence of items to the queue.
 
         Args:
-            items (list): A sequence of items to be added to the queue
+            items (iterable): Items resolved and sent in batches of up to 16.
             container (DidlObject, optional): A container object which
                 includes the items.
         """
         if container is not None:
+            container = as_didl(container)
             container_uri = container.resources[0].uri
             container_metadata = to_didl_string(container)
         else:
             container_uri = ""  # Sonos seems to accept this as well
             container_metadata = ""  # pylint: disable=redefined-variable-type
 
-        chunk_size = 16  # With each request, we can only add 16 items
-        item_list = list(items)  # List for slicing
-        for index in range(0, len(item_list), chunk_size):
-            chunk = item_list[index : index + chunk_size]
+        resolved = map(as_didl, items)
+        while True:
+            chunk = list(islice(resolved, 16))
+            if not chunk:
+                return
             uris = " ".join([item.resources[0].uri for item in chunk])
             uri_metadata = " ".join([to_didl_string(item) for item in chunk])
             self.avTransport.AddMultipleURIsToQueue(
@@ -2930,21 +3072,20 @@ class SoCo(_SocoSingletonBase):
             )
 
     @only_on_master
-    def remove_from_queue(self, index):
+    def remove_from_queue(self, index, update_id=0):
         """Remove a track from the queue by index. The index number is
         required as an argument, where the first index is 0.
 
         Args:
             index (int): The (0-based) index of the track to remove
+            update_id (int): Queue revision to edit, or 0 for the current queue.
         """
-        # TODO: what do these parameters actually do?
-        updid = "0"
         objid = "Q:0/" + str(index + 1)
         self.avTransport.RemoveTrackFromQueue(
             [
                 ("InstanceID", 0),
                 ("ObjectID", objid),
-                ("UpdateID", updid),
+                ("UpdateID", str(update_id)),
             ]
         )
 
@@ -2970,13 +3111,7 @@ class SoCo(_SocoSingletonBase):
         Returns:
             int: The new queue update id.
 
-        Raises:
-            ValueError: If ``start`` is negative or ``num_tracks`` is less
-                than 1. A range beyond the end of the queue is rejected by
-                the speaker.
         """
-        if start < 0 or num_tracks <= 0:
-            raise ValueError("Invalid start or num_tracks")
         response = self.avTransport.RemoveTrackRangeFromQueue(
             [
                 ("InstanceID", 0),
@@ -2988,56 +3123,32 @@ class SoCo(_SocoSingletonBase):
         return int(response["NewUpdateID"])
 
     @only_on_master
-    def reorder_queue(self, start, num_tracks, insert_before):
+    def reorder_queue(self, start, num_tracks, insert_before, update_id=0):
         """Move a block of tracks within the queue.
 
         ``insert_before`` is evaluated against the queue before the move;
-        pass the queue length (or more) to move the block to the end.
+        pass the queue length to move the block to the end.
 
         Args:
             start (int): The 0-based index of the first track to move.
             num_tracks (int): The number of tracks to move.
             insert_before (int): The 0-based index before which to insert
                 the block.
+            update_id (int): Queue revision to edit, or 0 for the current queue.
 
-        Raises:
-            ValueError: If the arguments are out of range, or
-                ``insert_before`` falls inside the moved block.
         """
-        self._reorder_queue(start, num_tracks, insert_before, self.queue_size)
-
-    def _reorder_queue(self, start, num_tracks, insert_before, queue_length):
-        """Move a block of tracks within a queue of the given length.
-
-        See :py:meth:`reorder_queue`.
-        """
-        if (
-            start < 0
-            or num_tracks <= 0
-            or insert_before < 0
-            or start + num_tracks > queue_length
-            or start < insert_before < start + num_tracks
-        ):
-            raise ValueError(
-                "Invalid start, num_tracks or insert_before for queue of "
-                "length %d" % queue_length
-            )
-        # Anything past the end of the queue means "move to the end"
-        insert_before = min(insert_before, queue_length)
-        if insert_before in (start, start + num_tracks):
-            return  # Already in position
         self.avTransport.ReorderTracksInQueue(
             [
                 ("InstanceID", 0),
                 ("StartingIndex", start + 1),
                 ("NumberOfTracks", num_tracks),
                 ("InsertBefore", insert_before + 1),
-                ("UpdateID", 0),
+                ("UpdateID", update_id),
             ]
         )
 
     @only_on_master
-    def move_in_queue(self, start, new_pos):
+    def move_in_queue(self, start, new_pos, update_id=0):
         """Move a single track to a new position in the queue.
 
         This is a convenience method for :py:meth:`reorder_queue`. As with
@@ -3053,19 +3164,13 @@ class SoCo(_SocoSingletonBase):
             start (int): The 0-based index of the track to move.
             new_pos (int): The 0-based index the track should have after the
                 move.
+            update_id (int): Queue revision to edit, or 0 for the current queue.
 
-        Raises:
-            ValueError: If ``start`` or ``new_pos`` is out of range.
         """
-        queue_length = self.queue_size
-        if not 0 <= new_pos < queue_length:
-            raise ValueError(
-                "Invalid new_pos %d for queue of length %d" % (new_pos, queue_length)
-            )
         # reorder_queue inserts before an index in the queue as it was before
         # the move, so moving a track later needs the index after new_pos
         insert_before = new_pos + 1 if new_pos > start else new_pos
-        self._reorder_queue(start, 1, insert_before, queue_length)
+        self.reorder_queue(start, 1, insert_before, update_id)
 
     def create_sonos_playlist(self, title):
         """Create a new empty Sonos playlist.
@@ -3136,25 +3241,30 @@ class SoCo(_SocoSingletonBase):
         object_id = getattr(sonos_playlist, "item_id", sonos_playlist)
         return self.contentDirectory.DestroyObject([("ObjectID", object_id)])
 
-    def add_item_to_sonos_playlist(self, queueable_item, sonos_playlist):
+    def add_item_to_sonos_playlist(
+        self, queueable_item, sonos_playlist, update_id=None
+    ):
         """Adds a queueable item to a Sonos' playlist.
 
         Args:
             queueable_item (DidlObject): the item to add to the Sonos' playlist
             sonos_playlist (DidlPlaylistContainer): the Sonos' playlist to
                 which the item should be added
-        """
-        # Get the update_id for the playlist
-        response, _ = self.music_library._music_lib_search(sonos_playlist.item_id, 0, 1)
-        update_id = response["UpdateID"]
+            update_id (int): Playlist revision. If omitted, read it from the speaker.
 
+        Returns:
+            int: The new saved playlist revision.
+        """
+        queueable_item = as_didl(queueable_item)
         # Form the metadata for queueable_item
         metadata = to_didl_string(
             playlist_track_from_queue(queueable_item, sonos_playlist.item_id)
         )
 
-        # Make the request
-        self.avTransport.AddURIToSavedQueue(
+        if update_id is None:
+            _, info = self.music_library._music_lib_search(sonos_playlist.item_id, 0, 1)
+            update_id = info["update_id"]
+        response = self.avTransport.AddURIToSavedQueue(
             [
                 ("InstanceID", 0),
                 ("UpdateID", update_id),
@@ -3168,6 +3278,7 @@ class SoCo(_SocoSingletonBase):
                 ("AddAtIndex", 4294967295),
             ]
         )
+        return int(response["NewUpdateID"])
 
     @only_on_master
     def set_sleep_timer(self, sleep_time_seconds):
@@ -3298,7 +3409,7 @@ class SoCo(_SocoSingletonBase):
         )
 
     @only_on_master
-    def reorder_sonos_playlist(self, sonos_playlist, tracks, new_pos, update_id=0):
+    def reorder_sonos_playlist(self, sonos_playlist, tracks, new_pos, update_id=None):
         """Reorder and/or remove tracks in a Sonos playlist.
 
         The underlying call is quite complex as it can both move a track
@@ -3316,9 +3427,6 @@ class SoCo(_SocoSingletonBase):
         See the helper methods
         :py:meth:`clear_sonos_playlist`, :py:meth:`move_in_sonos_playlist`,
         :py:meth:`remove_from_sonos_playlist` for simplified usage.
-
-        update_id - If you have a series of operations, tracking the update_id
-        and setting it, will save a lookup operation.
 
         Examples:
           To reorder the first two tracks::
@@ -3362,8 +3470,8 @@ class SoCo(_SocoSingletonBase):
                 ``tracks``. **0**-based, see tracks above. ``None`` is the
                 indicator to remove the track. If using a list of strings,
                 then a remove is indicated by an empty string.
-            update_id (int): operation id (default: 0) If set to 0, a lookup
-                is done to find the correct value.
+            update_id (int): Initial revision, read from the speaker if omitted.
+                Later edits use the preceding response's revision.
 
         Returns:
             dict: Which contains 3 elements: change, length and update_id.
@@ -3378,37 +3486,17 @@ class SoCo(_SocoSingletonBase):
         # allow either a string 'SQ:10' or an object with item_id attribute.
         object_id = getattr(sonos_playlist, "item_id", sonos_playlist)
 
-        if isinstance(tracks, str):
-            track_list = [
-                tracks,
-            ]
-            position_list = [
-                new_pos,
-            ]
-        elif isinstance(tracks, int):
-            track_list = [
-                tracks,
-            ]
-            if new_pos is None:
-                new_pos = ""
-            position_list = [
-                new_pos,
-            ]
-        else:
-            track_list = [str(x) for x in tracks]
-            position_list = [str(x) if x is not None else "" for x in new_pos]
-        # track_list = ','.join(track_list)
-        # position_list = ','.join(position_list)
+        if isinstance(tracks, (str, int)):
+            tracks, new_pos = [tracks], [new_pos]
         length = None
-        if update_id == 0:  # retrieve the update id for the object
-            _, metadata = self.music_library._music_lib_search(object_id, 0, 1)
-            update_id = metadata["update_id"]
-            length = metadata["total_matches"]
+        if update_id is None:
+            _, info = self.music_library._music_lib_search(object_id, 0, 1)
+            update_id = info["update_id"]
+            length = info["total_matches"]
         change = 0
-
-        for track, position in zip(track_list, position_list):
-            if track == position:  # there is no move, a no-op
-                continue
+        for track, position in zip(tracks, new_pos):
+            if position is None:
+                position = ""
             response = self.avTransport.ReorderTracksInSavedQueue(
                 [
                     ("InstanceID", 0),
@@ -3421,16 +3509,10 @@ class SoCo(_SocoSingletonBase):
             change += int(response["QueueLengthChange"])
             update_id = int(response["NewUpdateID"])
             length = int(response["NewQueueLength"])
-        if length is None:
-            # Every requested move was a no-op, so the playlist is unchanged
-            _, metadata = self.music_library._music_lib_search(object_id, 0, 1)
-            update_id = metadata["update_id"]
-            length = metadata["total_matches"]
-        response = {"change": change, "update_id": update_id, "length": length}
-        return response
+        return {"change": change, "update_id": update_id, "length": length}
 
     @only_on_master
-    def clear_sonos_playlist(self, sonos_playlist, update_id=0):
+    def clear_sonos_playlist(self, sonos_playlist, update_id=None):
         """Clear all tracks from a Sonos playlist.
         This is a convenience method for :py:meth:`reorder_sonos_playlist`.
 
@@ -3443,20 +3525,20 @@ class SoCo(_SocoSingletonBase):
                 (:py:class:`~.soco.data_structures.DidlPlaylistContainer`):
                 Sonos playlist object or the item_id (str) of the Sonos
                 playlist.
-            update_id (int): Optional update counter for the object. If left
-                at the default of 0, it will be looked up.
+            update_id (int): Playlist revision, read from the speaker if omitted.
 
         Returns:
             dict: See :py:meth:`reorder_sonos_playlist`
 
         Raises:
-            ValueError: If sonos_playlist specified by string and is not found.
             SoCoUPnPException: See :py:meth:`reorder_sonos_playlist`
         """
-        if not isinstance(sonos_playlist, DidlPlaylistContainer):
-            sonos_playlist = self.get_sonos_playlist_by_attr("item_id", sonos_playlist)
-        count = self.music_library.browse(ml_item=sonos_playlist).total_matches
-        tracks = ",".join([str(x) for x in range(count)])
+        object_id = getattr(sonos_playlist, "item_id", sonos_playlist)
+        _, info = self.music_library._music_lib_search(object_id, 0, 1)
+        if update_id is None:
+            update_id = info["update_id"]
+        count = info["total_matches"]
+        tracks = ",".join(str(x) for x in range(count))
         if tracks:
             return self.reorder_sonos_playlist(
                 sonos_playlist, tracks=tracks, new_pos="", update_id=update_id
@@ -3465,7 +3547,7 @@ class SoCo(_SocoSingletonBase):
             return {"change": 0, "update_id": update_id, "length": count}
 
     @only_on_master
-    def move_in_sonos_playlist(self, sonos_playlist, track, new_pos, update_id=0):
+    def move_in_sonos_playlist(self, sonos_playlist, track, new_pos, update_id=None):
         """Move a track to a new position within a Sonos Playlist.
         This is a convenience method for :py:meth:`reorder_sonos_playlist`.
 
@@ -3481,8 +3563,7 @@ class SoCo(_SocoSingletonBase):
             track (int): **0**-based position of the track to move. The first
                 track is track 0, just like indexing into a Python list.
             new_pos (int): **0**-based location to move the track.
-            update_id (int): Optional update counter for the object. If left
-                at the default of 0, it will be looked up.
+            update_id (int): Playlist revision, read from the speaker if omitted.
 
         Returns:
             dict: See :py:meth:`reorder_sonos_playlist`
@@ -3495,7 +3576,7 @@ class SoCo(_SocoSingletonBase):
         )
 
     @only_on_master
-    def remove_from_sonos_playlist(self, sonos_playlist, track, update_id=0):
+    def remove_from_sonos_playlist(self, sonos_playlist, track, update_id=None):
         """Remove a track from a Sonos Playlist.
         This is a convenience method for :py:meth:`reorder_sonos_playlist`.
 
@@ -3510,8 +3591,7 @@ class SoCo(_SocoSingletonBase):
                 playlist.
             track (int): **0**-based position of the track to remove. The first
                 track is track 0, just like indexing into a Python list.
-            update_id (int): Optional update counter for the object. If left
-                at the default of 0, it will be looked up.
+            update_id (int): Playlist revision, read from the speaker if omitted.
 
         Returns:
             dict: See :py:meth:`reorder_sonos_playlist`

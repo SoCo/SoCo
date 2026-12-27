@@ -124,11 +124,10 @@ def test_event_parsing():
     assert event_dict["zone_group_id"] == "RINCON_000XXXX01400:57"
 
 
-def test_event_parsing_redacts_third_party_media_servers():
-    """The ThirdPartyMediaServersX blob holds music service credentials, so its
-    value must not be passed on to event subscribers."""
+def test_event_parsing_exposes_encrypted_third_party_media_servers():
+    """The encrypted blob follows the normal event variable path."""
     event_dict = parse_event_xml(DUMMY_EVENT)
-    assert event_dict["third_party_media_servers_x"] == "[redacted]"
+    assert event_dict["third_party_media_servers_x"] == "...s+3N9Lby8yoJD/QOC4W"
 
 
 @pytest.mark.parametrize("content", [DUMMY_EVENT, DUMMY_EVENT.encode("utf-8")])
