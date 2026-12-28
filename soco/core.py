@@ -21,6 +21,7 @@ from requests.exceptions import ConnectTimeout, ReadTimeout
 
 from . import config
 from .data_structures import (
+    DidlFavorite,
     DidlMusicTrack,
     DidlObject,
     DidlPlaylistContainer,
@@ -978,7 +979,9 @@ class SoCo(_SocoSingletonBase):
         """Play a URI or a DIDL object.
 
         For a DIDL object, use its first resource URI and the object's
-        metadata unless explicit ``meta`` is supplied.
+        metadata unless explicit ``meta`` is supplied. Tracks, radio stations
+        and favorites that play directly can be used. Add albums, playlists
+        and queueable favorites to the queue instead.
 
         Playing a URI will replace what was playing with the stream
         given by the URI. For some streams at least a title is
@@ -1003,7 +1006,7 @@ class SoCo(_SocoSingletonBase):
 
         Raises:
             ValueError: If ``mime_type`` and ``force_radio=True`` are both
-                provided.
+                provided, or a DIDL object has no URI.
 
         On a Sonos controller music is shown with one of the following display
         formats and controls:
@@ -1047,8 +1050,14 @@ class SoCo(_SocoSingletonBase):
             raise ValueError("mime_type cannot be used with force_radio=True")
 
         if isinstance(uri, DidlObject):
+            if not uri.resources:
+                raise ValueError(f"'{uri.title}' has no URI to play")
             if meta == "":
-                meta = to_didl_string(uri)
+                # A favorite stores the metadata of the item it refers to
+                if isinstance(uri, DidlFavorite):
+                    meta = getattr(uri, "resource_meta_data", "")
+                else:
+                    meta = to_didl_string(uri)
             uri = uri.get_uri()
 
         if meta == "" and mime_type:
