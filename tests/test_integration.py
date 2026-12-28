@@ -27,6 +27,7 @@ from soco.data_structures import (
 )
 from soco.music_library import MusicLibrary
 from soco.exceptions import SoCoUPnPException
+from soco.xml import XML, ns_tag
 
 # Mark all tests in this module with the pytest custom "integration" marker so
 # they can be selected or deselected as a whole, eg:
@@ -145,7 +146,7 @@ class TestVolume:
         wait()
         assert soco.volume == 0
 
-    def test_set_0(self):
+    def test_set_0(self, soco):
         """Test whether the volume can be set to 0. Regression test for:
         https://github.com/rahims/soco/issues/29
         """
@@ -393,29 +394,43 @@ class TestGetSpeakerInfo:
             assert value is not None
 
 
-# TODO: test GetSpeakersIp
+def test_discover(request):
+    """Check discovery in the selected household without changing playback."""
+    player = soco_module.SoCo(request.config.getoption("--ip"))
+    household = player.household_id
+    visible = soco_module.discover(household_id=household)
+    zones = soco_module.discover(household_id=household, include_invisible=True)
+
+    assert visible == player.visible_zones
+    assert zones == player.all_zones
+    assert player in zones
+    assert visible <= zones
 
 
 class TestGetQueue:
     """Integration test for the get_queue method."""
 
-    # The values in this list must be kept up to date with the values in
-    # the test doc string
-    queue_element_keys = sorted(
-        ["album", "creator", "resources", "album_art_uri", "title"]
-    )
-
     def test_get(self, soco):
-        """Test if return value is a list of DidlMusicTracks and if each of
-        the objects contain the attributes: album, creator, resources,
-        album_art_uri and title.
-        """
+        """Compare queue items with the DIDL metadata supplied by the speaker."""
         queue = full_queue(soco)
+        response, _ = soco.music_library._music_lib_search("Q:0", 0, 1000)
+        items = XML.fromstring(response["Result"])
         assert isinstance(queue, list)
-        for item in queue:
-            assert isinstance(item, DidlMusicTrack)
-            for key in self.queue_element_keys:
-                assert getattr(item, key)
+        assert len(queue) == len(items) > 0
+        for track, item in zip(queue, items):
+            assert isinstance(track, DidlMusicTrack)
+            assert track.get_uri() == item.findtext(ns_tag("", "res"))
+            assert track.title == item.findtext(ns_tag("dc", "title"), "")
+            # Some services omit album, creator or artwork from queue metadata.
+            assert getattr(track, "album", None) == item.findtext(
+                ns_tag("upnp", "album")
+            )
+            assert getattr(track, "creator", None) == item.findtext(
+                ns_tag("dc", "creator")
+            )
+            assert getattr(track, "album_art_uri", None) == item.findtext(
+                ns_tag("upnp", "albumArtURI")
+            )
 
 
 class TestAddToQueue:

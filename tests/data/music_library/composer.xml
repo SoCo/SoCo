@@ -1,0 +1,7 @@
+<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">
+  <container id="A:COMPOSER/Test%20%26%20Composer" parentID="A:COMPOSER" restricted="true">
+    <dc:title>Test &amp; Composer</dc:title>
+    <upnp:class>object.container.person.composer</upnp:class>
+    <res protocolInfo="x-rincon-playlist:*:*:*">x-rincon-playlist:RINCON_00000000000001400#A:COMPOSER/Test%20%26%20Composer</res>
+  </container>
+</DIDL-Lite>

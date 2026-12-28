@@ -40,8 +40,9 @@ def discover(
     recently switched off.
 
     Args:
-        timeout (int, optional): block for this many seconds, at most.
-            Defaults to 5.
+        timeout (float, optional): Seconds to wait for SSDP replies.
+            Defaults to 5. The topology query and optional network scan
+            can take additional time.
         include_invisible (bool, optional): include invisible zones in the
             return set. Defaults to `False`.
         interface_addr (str or None): Discovery operates by sending UDP
@@ -147,24 +148,15 @@ def discover(
             _LOG.debug("Closing socket %s", _sock)
             _sock.close()
 
-    t0 = time.time()
+    deadline = time.monotonic() + timeout
     while True:
-        # Check if the timeout is exceeded. We could do this check just
-        # before the currently only continue statement of this loop,
-        # but I feel it is safer to do it here, so that we do not forget
-        # to do it if/when another continue statement is added later.
-        # Note: this is sensitive to clock adjustments. AFAIK there
-        # is no monotonic timer available before Python 3.3.
-        t1 = time.time()
-        if t1 - t0 > timeout:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             _LOG.debug("Discovery timeout")
             close_sockets()
             break
 
-        # The timeout of the select call is set to be no greater than
-        # 100ms, so as not to exceed (too much) the required timeout
-        # in case the loop is executed more than once.
-        response, _, _ = select.select(_sockets, [], [], min(timeout, 0.1))
+        response, _, _ = select.select(_sockets, [], [], min(remaining, 0.1))
 
         # Only Zone Players should respond, given the value of ST in the
         # PLAYER_SEARCH message. However, to prevent misbehaved devices

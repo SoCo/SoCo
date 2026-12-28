@@ -50,6 +50,9 @@ extensions = [
     "sphinx.ext.napoleon",
 ]
 
+# Document the optional event backend without requiring Twisted.
+autodoc_mock_imports = ["twisted"]
+
 # Add any paths that contain templates here, relative to this directory.
 templates_path = ["_templates"]
 

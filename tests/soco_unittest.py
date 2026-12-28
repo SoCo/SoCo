@@ -379,15 +379,6 @@ class GetSpeakerInfo(unittest.TestCase):
             )
 
 
-# class GetSpeakersIp(unittest.TestCase):
-# """ Unit tests for the get_speakers_ip method """
-
-# TODO: Awaits https://github.com/rahims/SoCo/issues/26
-
-# def test(self):
-# print SOCO.get_speakers_ip()
-
-
 class Pause(unittest.TestCase):
     """Unittest for the pause method."""
 
