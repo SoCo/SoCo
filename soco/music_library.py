@@ -764,8 +764,12 @@ class MusicLibrary:
             list: The music library shares, which are strings of the form
             ``'//hostname_or_IP/share_path'``.
         """
+        return [share.title for share in self._browse_library_shares()]
+
+    def _browse_library_shares(self):
+        """Return the music library shares as a list of `DidlContainer`."""
         response, _ = self._music_lib_search("S:", 0, 0)
-        return [share.title for share in from_didl_string(response["Result"])]
+        return from_didl_string(response["Result"])
 
     def add_library_share(self, share_name):
         """Add a guest-accessible SMB share to the household music library.
@@ -806,6 +810,11 @@ class MusicLibrary:
 
         :raises: `SoCoUPnPException`
         """
-        # Browse returns a decoded title, while DestroyObject expects an ID.
-        path = quote_url(share_name, safe="/$+!*'(),")
-        self.contentDirectory.DestroyObject([("ObjectID", "S:" + path)])
+        # DestroyObject expects the share's ID, in which Sonos escapes special
+        # characters, so look it up instead of rebuilding it from the name.
+        object_id = "S:" + share_name
+        for share in self._browse_library_shares():
+            if share.title == share_name:
+                object_id = share.item_id
+                break
+        self.contentDirectory.DestroyObject([("ObjectID", object_id)])

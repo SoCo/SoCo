@@ -491,10 +491,19 @@ class TestMusicLibrary:
             ContentDirectory(moco).handle_upnp_error(fault)
         assert exc.value.error_code == "911"
 
-    def test_delete_share_escapes_literal_percent(self, moco):
-        moco.music_library.delete_library_share(SHARE)
+    @pytest.mark.parametrize(
+        "name, object_id",
+        [
+            (SHARE, SHARES["create"]["ObjectID"]),
+            # An unknown name, or one that's already escaped, is sent unchanged
+            ("//host/My%20Music", "S://host/My%20Music"),
+        ],
+    )
+    def test_delete_share_uses_its_id(self, moco, name, object_id):
+        moco.contentDirectory.Browse.return_value = SHARES["shares"]
+        moco.music_library.delete_library_share(name)
         moco.contentDirectory.DestroyObject.assert_called_once_with(
-            [("ObjectID", SHARES["create"]["ObjectID"])]
+            [("ObjectID", object_id)]
         )
 
     def test_library_index(self, moco):
@@ -536,6 +545,7 @@ class TestMusicLibrary:
 
     def test_soco_delete_library_share(self, moco):
         share = "//host/share"
+        moco.contentDirectory.Browse.return_value = SHARES["empty"]
         moco.music_library.delete_library_share(share)
         moco.contentDirectory.DestroyObject.assert_called_once_with(
             [("ObjectID", "S:" + share)]
