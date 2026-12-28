@@ -30,8 +30,9 @@ log = logging.getLogger(__name__)  # pylint: disable=C0103
 # ThirdPartyMediaServersX blob holds the household's music service accounts,
 # including access and refresh tokens. It is encrypted, but it has been
 # reported that it can be decrypted using information available on the LAN.
-# Raw event logging redacts these values; event subscribers still receive the
-# encrypted value so callers can pass it to their own decryption hook.
+# Raw event logging redacts these values. Event subscribers receive the
+# encrypted value only when explicitly opted in via include_sensitive=True,
+# so callers can pass it to their own decryption hook.
 # See https://github.com/SoCo/SoCo/issues/1009
 REDACTED_VARIABLES = ("ThirdPartyMediaServersX",)
 REDACTED_VALUE = "[redacted]"

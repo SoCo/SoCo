@@ -548,15 +548,14 @@ class MusicService:
             auth = auth_element.attrib
             result_value.update(auth)
 
-            # Get presentation map
+            # Get string table and presentation map
+            strings_element = service.find(".//Strings")
+            if strings_element is not None:
+                result_value["StringsUri"] = strings_element.get("Uri")
+
             presentation_element = service.find(".//PresentationMap")
             if presentation_element is not None:
                 result_value["PresentationMapUri"] = presentation_element.get("Uri")
-                # FIXME these strings seem to have definitions of
-                # custom search categories, check whether it is
-                # implemented
-                # FIXME is this right, or are we getting the same element twice?
-                result_value["StringsUri"] = presentation_element.get("Uri")
 
             # Get manifest information if available
             manifest_element = service.find("Manifest")

@@ -236,7 +236,20 @@ def test_initialise_services():
         deezer["PresentationMapUri"]
         == "http://sonos-pmap.ws.sonos.com/deezer_pmap.4.xml"
     )
+    assert deezer["StringsUri"] == "http://static.deezer.sonos-ws-us.com/strings.xml"
     assert deezer["ServiceType"] == "519"
+
+
+def test_parse_separates_strings_and_presentation_map_uris():
+    data = MusicService._get_music_services_data()
+    soundcloud = data["40967"]
+    assert (
+        soundcloud["StringsUri"] == "http://soundcloud-static.ws.sonos.com/strings.xml"
+    )
+    assert (
+        soundcloud["PresentationMapUri"]
+        == "http://soundcloud-static.ws.sonos.com/pmap.xml"
+    )
 
 
 def test_get_data_for_name():
