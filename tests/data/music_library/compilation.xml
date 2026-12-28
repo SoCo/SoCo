@@ -1,0 +1,9 @@
+<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">
+  <container id="A:ALBUM/SoCo%20Sampler" parentID="A:ALBUM" restricted="true">
+    <dc:title>SoCo Sampler</dc:title>
+    <upnp:class>object.container.album.musicAlbum.compilation</upnp:class>
+    <res protocolInfo="x-rincon-playlist:*:*:*">x-rincon-playlist:RINCON_00000000000001400#A:ALBUM/SoCo%20Sampler</res>
+    <dc:creator> (Compilations)</dc:creator>
+    <upnp:albumArtURI>/getaa?u=x-file-cifs%3a%2f%2f192.0.2.1%2fSoCo%2520Music%2fsoco-categories-48216%2ftest2.mp3&amp;v=15469</upnp:albumArtURI>
+  </container>
+</DIDL-Lite>

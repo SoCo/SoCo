@@ -1,12 +1,17 @@
 from datetime import time
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from xml.etree import ElementTree
 
 import pytest
 
 from conftest import DataLoader
 
 from soco.data_structures import (
+    DidlAlbumList,
+    DidlComposer,
+    DidlContainer,
+    DidlFavorite,
     DidlMusicAlbum,
     DidlMusicAlbumCompilation,
     DidlMusicTrack,
@@ -23,6 +28,10 @@ from soco.services import ContentDirectory
 SHARES = DataLoader("music_library").load_json("shares.json")
 SHARE = "//192.0.2.1/SoCo Music/Test %20 & More"
 
+from conftest import DataLoader
+
+METADATA = DataLoader("music_library")
+
 
 class TestMusicLibrary:
     @pytest.fixture
@@ -37,6 +46,176 @@ class TestMusicLibrary:
             "UpdateID": "7",
         }
         return browse
+
+    @pytest.fixture
+    def metadata_browse(self, browse):
+        browse.return_value.update(NumberReturned="1", TotalMatches="1")
+        return browse
+
+    @pytest.mark.parametrize(
+        "fixture, expected_type, title",
+        [
+            ("composer.xml", DidlComposer, "Test & Composer"),
+            ("genre_all.xml", DidlAlbumList, "All"),
+        ],
+    )
+    def test_get_item_by_id(self, moco, metadata_browse, fixture, expected_type, title):
+        xml = METADATA.load_xml(fixture)
+        metadata_browse.return_value["Result"] = xml
+        item_id = ElementTree.fromstring(xml)[0].attrib["id"]
+
+        item = moco.music_library.get_item_by_id(item_id)
+
+        metadata_browse.assert_called_once_with(
+            [
+                ("ObjectID", item_id),
+                ("BrowseFlag", "BrowseMetadata"),
+                ("Filter", "*"),
+                ("StartingIndex", 0),
+                ("RequestedCount", 1),
+                ("SortCriteria", ""),
+            ]
+        )
+        assert isinstance(item, expected_type)
+        assert item.item_id == item_id
+        assert item.title == title
+
+    @pytest.mark.parametrize(
+        "fixture, search",
+        [
+            ("compilation.xml", "A:ALBUM:SoCo%20Sampler"),
+            ("genre_compilation.xml", "A:GENRE/Test%20Genre/%20CMP:SoCo%20Sampler"),
+        ],
+    )
+    def test_get_item_by_id_compilation(self, moco, metadata_browse, fixture, search):
+        # BrowseMetadata reports these compilations as ordinary albums.
+        xml = METADATA.load_xml(fixture)
+        metadata_browse.return_value["Result"] = xml
+        item_id = ElementTree.fromstring(xml)[0].attrib["id"]
+
+        album = moco.music_library.get_item_by_id(item_id)
+
+        request = dict(metadata_browse.call_args[0][0])
+        assert request["BrowseFlag"] == "BrowseDirectChildren"
+        assert request["ObjectID"] == search
+        assert isinstance(album, DidlMusicAlbumCompilation)
+        assert album.item_id == item_id
+
+    def test_get_item_by_id_album_with_artist(self, moco, metadata_browse):
+        metadata_browse.return_value.update(
+            Result=METADATA.load_xml("album_search.xml"),
+            NumberReturned="2",
+            TotalMatches="2",
+        )
+        item_id = "A:ALBUM/Pi%20Test%20Album/Tester%201"
+
+        album = moco.music_library.get_item_by_id(item_id, full_album_art_uri=True)
+
+        request = dict(metadata_browse.call_args[0][0])
+        assert request["BrowseFlag"] == "BrowseDirectChildren"
+        assert request["ObjectID"] == "A:ALBUM:Pi%20Test%20Album"
+        assert album.item_id == item_id
+        assert album.title == "Pi Test Album"
+        assert album.creator == "Tester 1"
+        assert album.get_uri().endswith("#A:ALBUM/Pi%20Test%20Album")
+        assert album.album_art_uri.startswith(moco.base_url + "/getaa")
+        assert (
+            moco.music_library.get_item_by_id("A:ALBUM/Pi%20Test%20Album/Other") is None
+        )
+
+    @pytest.mark.parametrize(
+        "suffix, expected_type, title, offsets",
+        [
+            ("", DidlContainer, "//192.0.2.1/SoCo Music", []),
+            ("/Test%20%2520%20%26%20More", DidlContainer, "Test %20 & More", [0]),
+            ("/check.mp3", DidlMusicTrack, "Library Check", [0]),
+            ("/Library.m3u", DidlPlaylistContainer, "Library.m3u", [0, 2]),
+            ("/missing.mp3", None, None, [0, 2]),
+        ],
+    )
+    def test_get_item_by_id_share(
+        self, moco, metadata_browse, suffix, expected_type, title, offsets
+    ):
+        root = "S://192.0.2.1/SoCo%20Music"
+        response = metadata_browse.return_value
+        metadata_browse.side_effect = [
+            dict(response, Result=METADATA.load_xml("shares.xml")),
+            dict(
+                response,
+                Result=METADATA.load_xml("folder.xml"),
+                NumberReturned="2",
+                TotalMatches="3",
+            ),
+            dict(
+                response, Result=METADATA.load_xml("folder_end.xml"), TotalMatches="3"
+            ),
+        ]
+
+        item = moco.music_library.get_item_by_id(root + suffix)
+
+        requests = [dict(call.args[0]) for call in metadata_browse.call_args_list]
+        assert all(req["BrowseFlag"] == "BrowseDirectChildren" for req in requests)
+        assert requests[0]["ObjectID"] == "S:"
+        assert [(req["ObjectID"], req["StartingIndex"]) for req in requests[1:]] == [
+            (root, offset) for offset in offsets
+        ]
+        if expected_type is None:
+            assert item is None
+        else:
+            assert isinstance(item, expected_type)
+            assert item.item_id == root + suffix
+            assert item.title == title
+
+    def test_get_item_by_id_playlist_track(self, moco, metadata_browse):
+        # The 101st track in a saved playlist has a doubly escaped resource ID.
+        xml = METADATA.load_xml("playlist_track.xml")
+        metadata_browse.return_value["Result"] = xml
+        item_id = ElementTree.fromstring(xml)[0].attrib["id"]
+
+        track = moco.music_library.get_item_by_id(item_id)
+
+        assert dict(metadata_browse.call_args[0][0])["ObjectID"] == item_id
+        assert isinstance(track, DidlMusicTrack)
+        assert track.parent_id == "SQ:47"
+        assert track.title == "Anon: Noel Nouvelet"
+
+    def test_get_item_by_id_favorite(self, moco, metadata_browse):
+        metadata_browse.return_value["Result"] = METADATA.load_xml("favorite.xml")
+        favorite = moco.music_library.get_item_by_id("FV:2/95")
+        assert isinstance(favorite, DidlFavorite)
+        assert favorite.reference.title == "The Civil Wars"
+        assert not favorite.is_playable
+
+    def test_get_item_by_id_playlist_artwork(self, moco, metadata_browse):
+        metadata_browse.return_value["Result"] = METADATA.load_xml("saved_playlist.xml")
+        playlist = moco.music_library.get_item_by_id("SQ:47", full_album_art_uri=True)
+        assert isinstance(playlist, DidlPlaylistContainer)
+        assert playlist.get_uri() == "file:///jffs/settings/savedqueues.rsq#47"
+        assert len(playlist.album_art_uris) == 4
+        original = moco.music_library.get_item_by_id("SQ:47")
+        assert all(uri.startswith("/getaa") for uri in original.album_art_uris)
+        assert playlist.album_art_uris == [
+            moco.base_url + uri for uri in original.album_art_uris
+        ]
+
+    def test_get_item_by_id_missing(self, moco, browse):
+        browse.return_value["Result"] = METADATA.load_xml("missing.xml")
+        assert moco.music_library.get_item_by_id("SQ:2147483647") is None
+
+    def test_get_item_by_id_upnp_errors(self, moco, browse):
+        # An invalid playlist ID fails before the speaker looks up the playlist.
+        browse.side_effect = SoCoUPnPException("No such object", "701", "error XML")
+        assert moco.music_library.get_item_by_id("SQ:missing") is None
+
+        browse.side_effect = SoCoUPnPException("Invalid Args", "402", "error XML")
+        with pytest.raises(SoCoUPnPException):
+            moco.music_library.get_item_by_id("SQ:47")
+
+    def test_missing_playlist_still_raises_on_edit(self, moco, browse):
+        browse.side_effect = SoCoUPnPException("No such object", "701", "error XML")
+        with pytest.raises(SoCoUPnPException):
+            moco.move_in_sonos_playlist("SQ:47", 0, 1)
+        moco.avTransport.ReorderTracksInSavedQueue.assert_not_called()
 
     @pytest.mark.parametrize(
         "category",

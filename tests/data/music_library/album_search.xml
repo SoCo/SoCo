@@ -1,0 +1,16 @@
+<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">
+  <container id="A:ALBUM/Pi%20Test%20Album/SoCo%20Test" parentID="A:ALBUM" restricted="true">
+    <dc:title>Pi Test Album</dc:title>
+    <upnp:class>object.container.album.musicAlbum</upnp:class>
+    <res protocolInfo="x-rincon-playlist:*:*:*">x-rincon-playlist:RINCON_00000000000001400#A:ALBUM/Pi%20Test%20Album</res>
+    <dc:creator>SoCo Test</dc:creator>
+    <upnp:albumArtURI>/getaa?u=x-file-cifs%3a%2f%2f192.0.2.1%2fSoCo%2520Music%2fcheck.mp3&amp;v=15468</upnp:albumArtURI>
+  </container>
+  <container id="A:ALBUM/Pi%20Test%20Album/Tester%201" parentID="A:ALBUM" restricted="true">
+    <dc:title>Pi Test Album</dc:title>
+    <upnp:class>object.container.album.musicAlbum</upnp:class>
+    <res protocolInfo="x-rincon-playlist:*:*:*">x-rincon-playlist:RINCON_00000000000001400#A:ALBUM/Pi%20Test%20Album</res>
+    <dc:creator>Tester 1</dc:creator>
+    <upnp:albumArtURI>/getaa?u=x-file-cifs%3a%2f%2f192.0.2.1%2fSoCo%2520Music%2fsoco-categories-48216%2ftest1.mp3&amp;v=15468</upnp:albumArtURI>
+  </container>
+</DIDL-Lite>
