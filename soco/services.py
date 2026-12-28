@@ -443,8 +443,9 @@ class Service:
             args (list, optional): Relevant arguments as a list of (name,
                 value) tuples, as an alternative to ``kwargs``.
             cache (Cache): A cache is operated so that the result of a
-                read-only action (one whose name starts with ``Get``, or
-                ``Browse``) will be stored for up to ``cache_timeout``
+                read-only action (one whose name starts with ``Get``, or is
+                ``Browse`` or ``ListAvailableServices``) will be stored for
+                up to ``cache_timeout``
                 seconds, and a subsequent call with the same arguments within
                 that period will be returned from the cache, saving a further
                 network call. Other actions, which may change the state of the

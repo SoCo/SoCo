@@ -241,7 +241,7 @@ def test_initialise_services():
 
 
 def test_parse_separates_strings_and_presentation_map_uris():
-    data = MusicService._get_music_services_data()
+    data = MusicService._parse_music_services_data(SERVICES_DESCRIPTOR_LIST)
     soundcloud = data["40967"]
     assert (
         soundcloud["StringsUri"] == "http://soundcloud-static.ws.sonos.com/strings.xml"
