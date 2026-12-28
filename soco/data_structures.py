@@ -30,8 +30,10 @@ helpful.
 from copy import copy, deepcopy
 from functools import lru_cache
 import logging
+import re
 import textwrap
-from urllib.parse import quote
+from typing import NamedTuple, Optional
+from urllib.parse import parse_qsl, quote, unquote, urlsplit
 import warnings
 
 import lxml.etree as ET
@@ -1117,6 +1119,19 @@ _DIRECT_FAVORITE_SCHEMES = {
 }
 
 
+class MusicServiceSource(NamedTuple):
+    """The provider item and account information stored in a Sonos favorite.
+
+    For some services, ``descriptor`` contains the account's username or email
+    address, so avoid logging or displaying it.
+    """
+
+    service_id: int
+    item_id: str
+    serial_number: Optional[int]
+    descriptor: str
+
+
 class DidlFavorite(DidlItem):
     """Class that represents a Sonos favorite.
 
@@ -1209,6 +1224,41 @@ class DidlFavorite(DidlItem):
     def reference(self, value):
         setattr(self, "resource_meta_data", to_didl_string(value))
         self.resources = value.resources
+
+    @property
+    def music_service_source(self):
+        """Return the saved music service source, or None if unidentified.
+
+        The reference ID contains an eight-digit hexadecimal Sonos prefix
+        followed by the URL-encoded provider item ID. Some shortcuts have
+        only a service descriptor and no playback URI or account serial.
+        """
+        try:
+            reference = self.reference
+        except DIDLMetadataError:
+            return None
+
+        if not re.fullmatch(r"[0-9a-fA-F]{8}.+", reference.item_id):
+            return None
+        item_id = unquote(reference.item_id[8:])
+        descriptor = reference.desc or ""
+        scheme = self._playback_scheme()
+        if scheme in ("x-rincon-cpcontainer", "soco") or (
+            scheme and scheme.startswith(("x-sonos-", "x-sonosapi-", "x-sonosprog-"))
+        ):
+            params = dict(parse_qsl(urlsplit(self.get_uri()).query))
+            sid = params.get("sid", "")
+            serial = params.get("sn", "")
+            if sid.isdecimal():
+                serial_number = int(serial) if serial.isdecimal() else None
+                return MusicServiceSource(int(sid), item_id, serial_number, descriptor)
+
+        match = re.match(r"SA_RINCON(\d+)_", descriptor)
+        if match:
+            service_id, revision = divmod(int(match[1]), 256)
+            if revision == 7:
+                return MusicServiceSource(service_id, item_id, None, descriptor)
+        return None
 
 
 ###############################################################################
