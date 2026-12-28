@@ -1,0 +1,27 @@
+{
+  "empty": {
+    "Result": "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" xmlns:r=\"urn:schemas-rinconnetworks-com:metadata-1-0/\" xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\"></DIDL-Lite>",
+    "NumberReturned": "0",
+    "TotalMatches": "0",
+    "UpdateID": "0"
+  },
+  "create": {
+    "ObjectID": "S://192.0.2.1/SoCo%20Music/Test%20%2520%20%26%20More",
+    "Result": "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" xmlns:r=\"urn:schemas-rinconnetworks-com:metadata-1-0/\" xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\"><container id=\"S://192.0.2.1/SoCo%20Music/Test%20%2520%20%26%20More\" parentID=\"S:\" restricted=\"true\"><dc:title>//192.0.2.1/SoCo Music/Test %20 &amp; More</dc:title><upnp:class>object.container</upnp:class><res protocolInfo=\"x-rincon-playlist:*:*:*\">x-rincon-playlist:RINCON_00000000000001400#S://192.0.2.1/SoCo%20Music/Test%20%2520%20%26%20More</res></container></DIDL-Lite>"
+  },
+  "shares": {
+    "Result": "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" xmlns:r=\"urn:schemas-rinconnetworks-com:metadata-1-0/\" xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\"><container id=\"S://192.0.2.1/SoCo%20Music/Test%20%2520%20%26%20More\" parentID=\"S:\" restricted=\"true\"><dc:title>//192.0.2.1/SoCo Music/Test %20 &amp; More</dc:title><upnp:class>object.container</upnp:class><res protocolInfo=\"x-rincon-playlist:*:*:*\">x-rincon-playlist:RINCON_00000000000001400#S://192.0.2.1/SoCo%20Music/Test%20%2520%20%26%20More</res></container></DIDL-Lite>",
+    "NumberReturned": "1",
+    "TotalMatches": "1",
+    "UpdateID": "1"
+  },
+  "scheduled": {
+    "CurrentDailyIndexRefreshTime": "04:23:17"
+  },
+  "disabled": {
+    "CurrentDailyIndexRefreshTime": ""
+  },
+  "last_change": {
+    "LastIndexChange": "S2026-12-27 08:49:33"
+  }
+}

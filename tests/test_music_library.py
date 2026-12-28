@@ -1,7 +1,10 @@
+from datetime import time
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
+
+from conftest import DataLoader
 
 from soco.data_structures import (
     DidlMusicAlbum,
@@ -11,8 +14,14 @@ from soco.data_structures import (
     DidlResource,
     SearchResult,
 )
+from soco.data_structures_entry import from_didl_string
 from soco.exceptions import SoCoException, SoCoUPnPException
 from soco.music_library import MusicLibrary
+from soco.services import ContentDirectory
+
+# Play:1 and Playbar SOAP responses with the host and player IDs anonymized.
+SHARES = DataLoader("music_library").load_json("shares.json")
+SHARE = "//192.0.2.1/SoCo Music/Test %20 & More"
 
 
 class TestMusicLibrary:
@@ -418,7 +427,7 @@ class TestMusicLibrary:
         )
 
     def test_soco_list_library_shares(self, moco):
-        # Tests with 2, 1 and 0 library shares
+        # Multiple shares
         moco.contentDirectory.Browse.return_value = {
             "TotalMatches": "2",
             "NumberReturned": "2",
@@ -450,44 +459,93 @@ class TestMusicLibrary:
         assert "//share_host/music_01/Music/Lossless" in results
         assert "//share_host_2/music_01" in results
 
-        moco.contentDirectory.Browse.return_value = {
-            "TotalMatches": "1",
-            "NumberReturned": "1",
-            "UpdateID": "0",
-            "Result": (
-                '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
-                'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
-                'xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" '
-                'xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
-                '<container id="S://share_host/music_01/Music/Lossless" parentID="S:" '
-                'restricted="true">'
-                "<dc:title>//share_host/music_01/Music/Lossless</dc:title>"
-                "<upnp:class>object.container</upnp:class>"
-                '<res protocolInfo="x-rincon-playlist:*:*:*">'
-                "x-rincon-playlist:RINCON_XXXXXXXXXXXXXX400#"
-                "S://share_host/music_01/Music/Lossless</res></container></DIDL-Lite>"
-            ),
-        }
-        results = moco.music_library.list_library_shares()
-        assert len(results) == 1
-        assert "//share_host/music_01/Music/Lossless" in results
+        moco.contentDirectory.Browse.return_value = SHARES["shares"]
+        assert moco.music_library.list_library_shares() == [SHARE]
+        moco.contentDirectory.Browse.return_value = SHARES["empty"]
+        assert moco.music_library.list_library_shares() == []
 
-        moco.contentDirectory.Browse.return_value = {
-            "TotalMatches": "0",
-            "NumberReturned": "0",
-            "UpdateID": "0",
-            "Result": (
-                '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
-                'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
-                'xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" '
-                'xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"/>'
-            ),
-        }
-        results = moco.music_library.list_library_shares()
-        assert len(results) == 0
+    def test_add_library_share(self, moco):
+        service = moco.contentDirectory
+        service.Browse.return_value = SHARES["empty"]
+        service.CreateObject.return_value = SHARES["create"]
+        share = moco.music_library.add_library_share(SHARE)
+        assert share.title == SHARE
+        assert share.item_id == SHARES["create"]["ObjectID"]
+
+        args = dict(service.CreateObject.call_args[0][0])
+        assert args["ContainerID"] == "S:"
+        assert from_didl_string(args["Elements"])[0].title == SHARE
+        assert "usernameX" not in args["Elements"]
+        assert "passwordX" not in args["Elements"]
+
+    @pytest.mark.parametrize("path", [SHARE.upper(), "//192.0.2.1/SoCo Music/"])
+    def test_add_share_cannot_replace_existing_share(self, moco, path):
+        moco.contentDirectory.Browse.return_value = SHARES["shares"]
+        with pytest.raises(ValueError, match="replace"):
+            moco.music_library.add_library_share(path)
+        moco.contentDirectory.CreateObject.assert_not_called()
+
+    def test_share_conflict(self, moco):
+        fault = DataLoader("music_library").load_xml("share_conflict.xml")
+        with pytest.raises(SoCoUPnPException, match="already covered") as exc:
+            ContentDirectory(moco).handle_upnp_error(fault)
+        assert exc.value.error_code == "911"
+
+    @pytest.mark.parametrize(
+        "name, object_id",
+        [
+            (SHARE, SHARES["create"]["ObjectID"]),
+            # An unknown name, or one that's already escaped, is sent unchanged
+            ("//host/My%20Music", "S://host/My%20Music"),
+        ],
+    )
+    def test_delete_share_uses_its_id(self, moco, name, object_id):
+        moco.contentDirectory.Browse.return_value = SHARES["shares"]
+        moco.music_library.delete_library_share(name)
+        moco.contentDirectory.DestroyObject.assert_called_once_with(
+            [("ObjectID", object_id)]
+        )
+
+    def test_library_index(self, moco):
+        service = moco.contentDirectory
+        service.GetLastIndexChange.return_value = SHARES["last_change"]
+        library = moco.music_library
+        assert library.last_index_change == "S2026-12-27 08:49:33"
+        library.start_library_update(full=True)
+        service.RefreshShareIndex.assert_called_once_with(
+            [("AlbumArtistDisplayOption", "FULL")]
+        )
+        with pytest.raises(ValueError):
+            library.start_library_update("WMP", full=True)
+
+    @pytest.mark.parametrize("order", ["zh-CN", "ja-JP", ""])
+    def test_request_resort(self, moco, order):
+        moco.music_library.request_resort(order)
+        moco.contentDirectory.RequestResort.assert_called_once_with(
+            [("SortOrder", order)]
+        )
+
+    @pytest.mark.parametrize(
+        "key, expected", [("scheduled", time(4, 23, 17)), ("disabled", None)]
+    )
+    def test_daily_index_refresh_time(self, moco, key, expected):
+        with patch.object(moco, "alarmClock") as alarm:
+            response = SHARES[key]
+            alarm.GetDailyIndexRefreshTime.return_value = response
+            assert moco.music_library.daily_index_refresh_time == expected
+            moco.music_library.daily_index_refresh_time = expected
+            alarm.SetDailyIndexRefreshTime.assert_called_once_with(
+                [
+                    (
+                        "DesiredDailyIndexRefreshTime",
+                        response["CurrentDailyIndexRefreshTime"],
+                    )
+                ]
+            )
 
     def test_soco_delete_library_share(self, moco):
         share = "//host/share"
+        moco.contentDirectory.Browse.return_value = SHARES["empty"]
         moco.music_library.delete_library_share(share)
         moco.contentDirectory.DestroyObject.assert_called_once_with(
             [("ObjectID", "S:" + share)]
