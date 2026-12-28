@@ -30,6 +30,8 @@ log = logging.getLogger(__name__)  # pylint: disable=C0103
 # ThirdPartyMediaServersX blob holds the household's music service accounts,
 # including access and refresh tokens. It is encrypted, but it has been
 # reported that it can be decrypted using information available on the LAN.
+# Raw event logging redacts these values; event subscribers still receive the
+# encrypted value so callers can pass it to their own decryption hook.
 # See https://github.com/SoCo/SoCo/issues/1009
 REDACTED_VARIABLES = ("ThirdPartyMediaServersX",)
 REDACTED_VALUE = "[redacted]"
@@ -63,12 +65,14 @@ def redact_event_content(content):
     return _REDACT_RE_STR.sub("\\1" + REDACTED_VALUE + "\\3", content)
 
 
-def parse_event_xml(xml_event):
+def parse_event_xml(xml_event, include_sensitive=False):
     """Parse the body of a UPnP event.
 
     Args:
         xml_event (bytes): bytes containing the body of the event encoded
             with utf-8.
+        include_sensitive (bool): Include the values of credential-bearing
+            variables instead of redacting them. Default is ``False``.
 
     Returns:
         dict: A dict with keys representing the evented variables. The
@@ -83,7 +87,7 @@ def parse_event_xml(xml_event):
         * a `SoCoFault` (if a variable contains illegal metadata)
     """
 
-    return _parse_event_xml(xml_event)[0]
+    return _parse_event_xml(xml_event, include_sensitive)[0]
 
 
 def _instance_variables(instance):
@@ -140,7 +144,7 @@ def _instance_variables(instance):
 
 
 @lru_cache()
-def _parse_event_xml(xml_event):
+def _parse_event_xml(xml_event, include_sensitive=False):
     """Keep queue identities alongside the legacy first-instance view."""
     queues = {}
     result = {}
@@ -177,7 +181,7 @@ def _parse_event_xml(xml_event):
                             result.update(fields)
                         if "val" in queue.attrib:
                             queues[queue.attrib["val"]] = fields
-            elif variable.tag in REDACTED_VARIABLES:
+            elif variable.tag in REDACTED_VARIABLES and not include_sensitive:
                 result[camel_to_underscore(variable.tag)] = REDACTED_VALUE
             else:
                 result[camel_to_underscore(variable.tag)] = variable.text
@@ -230,9 +234,11 @@ class Event:
         self.__dict__["variables"] = variables if variables is not None else {}
 
     @classmethod
-    def from_notify(cls, sid, seq, service, timestamp, content):
+    def from_notify(
+        cls, sid, seq, service, timestamp, content, include_sensitive=False
+    ):
         """Build an event from the full UPnP NOTIFY body."""
-        variables, queues = _parse_event_xml(content)
+        variables, queues = _parse_event_xml(content, include_sensitive)
         event = cls(sid, seq, service, timestamp, variables)
         event.__dict__["_queues"] = queues
         return event
@@ -311,7 +317,14 @@ class EventNotifyHandlerBase:
             service = subscription.service
             self.log_event(seq, service.service_id, timestamp)
             log.debug("Event content: %s", redact_event_content(content))
-            event = Event.from_notify(sid, seq, service, timestamp, content)
+            event = Event.from_notify(
+                sid,
+                seq,
+                service,
+                timestamp,
+                content,
+                include_sensitive=subscription.include_sensitive,
+            )
             # pass the event details on to the service so it can update
             # its cache.
             # pylint: disable=protected-access
@@ -412,7 +425,7 @@ class SubscriptionBase:
     `soco.events_twisted.Subscription`
     """
 
-    def __init__(self, service, event_queue=None):
+    def __init__(self, service, event_queue=None, include_sensitive=False):
         """
         Args:
             service (Service): The SoCo `Service` to which the subscription
@@ -420,8 +433,12 @@ class SubscriptionBase:
             event_queue (:class:`~queue.Queue`): A queue on which received
                 events will be put. If not specified, a queue will be
                 created and used.
+            include_sensitive (bool): Include credential-bearing event
+                variables instead of redacting them. Default is ``False``.
         """
         self.service = service
+        #: `bool`: Whether credential-bearing event values are included.
+        self.include_sensitive = bool(include_sensitive)
         #: `str`: A unique ID for this subscription
         self.sid = None
         #: `int`: The amount of time in seconds until the subscription expires.

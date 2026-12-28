@@ -124,11 +124,16 @@ def test_event_parsing():
     assert event_dict["zone_group_id"] == "RINCON_000XXXX01400:57"
 
 
-def test_event_parsing_redacts_third_party_media_servers():
-    """The ThirdPartyMediaServersX blob holds music service credentials, so its
-    value must not be passed on to event subscribers."""
+def test_event_parsing_redacts_third_party_media_servers_by_default():
+    """The ThirdPartyMediaServersX blob holds encrypted credentials."""
     event_dict = parse_event_xml(DUMMY_EVENT)
     assert event_dict["third_party_media_servers_x"] == "[redacted]"
+    assert (
+        parse_event_xml(DUMMY_EVENT, include_sensitive=True)[
+            "third_party_media_servers_x"
+        ]
+        == "...s+3N9Lby8yoJD/QOC4W"
+    )
 
 
 @pytest.mark.parametrize("content", [DUMMY_EVENT, DUMMY_EVENT.encode("utf-8")])
@@ -145,6 +150,27 @@ def test_redact_event_content(content):
 def test_redact_event_content_without_blob():
     content = b"<e:propertyset><e:property><Foo>bar</Foo></e:property></e:propertyset>"
     assert redact_event_content(content) == content
+
+
+def test_service_subscribe_passes_include_sensitive():
+    from soco.services import Service
+
+    service = Service(mock.Mock(base_url="http://192.0.2.1:1400"))
+    subscription = mock.Mock()
+    subscription.subscribe.return_value = subscription
+    events_module = mock.Mock()
+    events_module.Subscription.return_value = subscription
+
+    with mock.patch.object(config, "EVENTS_MODULE", events_module):
+        result = service.subscribe(include_sensitive=True)
+
+    events_module.Subscription.assert_called_once_with(
+        service, None, include_sensitive=True
+    )
+    subscription.subscribe.assert_called_once_with(
+        requested_timeout=None, auto_renew=False, strict=True
+    )
+    assert result is subscription
 
 
 def test_event_parsing_linein():

@@ -617,6 +617,7 @@ class Service:
         auto_renew=False,
         event_queue=None,
         strict=True,
+        include_sensitive=False,
         *,
         callback=None,
     ):
@@ -638,6 +639,8 @@ class Service:
                 execution, the Exception will be raised or, if False, the
                 Exception will be logged and the Subscription instance will be
                 returned. Default `True`.
+            include_sensitive (bool, optional): If True, credential-bearing
+                event variables are delivered unredacted. Default `False`.
             callback (function, optional): A function called with each event
                 instead of putting it on the event queue. It is registered
                 before subscribing and may be called before this method returns
@@ -655,7 +658,9 @@ class Service:
         To unsubscribe, call the :meth:`~soco.events.Subscription.unsubscribe`
         method on the returned object.
         """
-        subscription = config.EVENTS_MODULE.Subscription(self, event_queue)
+        subscription = config.EVENTS_MODULE.Subscription(
+            self, event_queue, include_sensitive=include_sensitive
+        )
         if callback is not None:
             subscription.callback = callback
         return subscription.subscribe(
