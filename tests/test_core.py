@@ -1137,6 +1137,18 @@ class TestAVTransport:
         assert queue.total_matches == total_matches
         assert queue.update_id == update_id
 
+    def test_get_queue_blank_result(self, moco):
+        """A blank result is treated as an empty queue."""
+        moco.contentDirectory.Browse.return_value = {
+            "Result": "",
+            "NumberReturned": "0",
+            "TotalMatches": "0",
+            "UpdateID": "1",
+        }
+        queue = moco.get_queue()
+        assert isinstance(queue, Queue)
+        assert len(queue) == 0
+
     def test_soco_queue_size(self, moco):
         moco.contentDirectory.Browse.return_value = {
             "NumberReturned": "1",

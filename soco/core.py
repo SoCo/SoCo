@@ -2789,6 +2789,11 @@ class SoCo(_SocoSingletonBase):
         for tag in ["NumberReturned", "TotalMatches", "UpdateID"]:
             metadata[camel_to_underscore(tag)] = int(response[tag])
 
+        # Speakers return a DIDL-Lite document even for an empty queue, but a
+        # blank result can't be parsed, so treat it as empty too.
+        if not result:
+            return Queue(queue, **metadata)
+
         items = from_didl_string(result)
         for item in items:
             # Check if the album art URI should be fully qualified
