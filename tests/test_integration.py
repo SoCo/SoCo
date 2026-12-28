@@ -394,7 +394,17 @@ class TestGetSpeakerInfo:
             assert value is not None
 
 
-# TODO: test GetSpeakersIp
+def test_discover(request):
+    """Check discovery in the selected household without changing playback."""
+    player = soco_module.SoCo(request.config.getoption("--ip"))
+    household = player.household_id
+    visible = soco_module.discover(household_id=household)
+    zones = soco_module.discover(household_id=household, include_invisible=True)
+
+    assert visible == player.visible_zones
+    assert zones == player.all_zones
+    assert player in zones
+    assert visible <= zones
 
 
 class TestGetQueue:
