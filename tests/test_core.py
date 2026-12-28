@@ -2550,7 +2550,8 @@ class TestDeviceProperties:
         [
             (None, "P:LF,RF;B:RR;A:LR"),
             ("P:LF,RF;S:SW", "P:LF,RF;B:RR;A:LR;S:SW"),
-            ("P:CC;S:SW", "P:CC;B:RR;A:LR;S:SW"),
+            ("P:LF,RF;X:RR;Y:LR;S:SW", "P:LF,RF;B:RR;A:LR;S:SW"),
+            ("P:CC;F:LF,RF;S:SW", "P:CC;B:RR;A:LR;F:LF,RF;S:SW"),
         ],
     )
     def test_add_satellite_speakers(self, moco, original, expected):

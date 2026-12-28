@@ -2237,7 +2237,9 @@ class SoCo(_SocoSingletonBase):
 
     @only_on_soundbars
     def add_satellite_speakers(self, left_rear, right_rear):
-        """Add rear satellite speakers to this soundbar, keeping any Sub.
+        """Add or replace this soundbar's rear satellite speakers.
+
+        Any Sub or front speakers are kept.
 
         Args:
             left_rear (SoCo): The speaker to use as the left rear satellite.
@@ -2253,9 +2255,10 @@ class SoCo(_SocoSingletonBase):
             right_rear.uid: "RR",
             left_rear.uid: "LR",
         }
+        # Keep everything else in the room, such as a Sub or front speakers
         for uid, channel in existing.items():
-            if channel in SUB_CHANNELS:
-                channels[uid] = channel
+            if channel not in ("LR", "RR"):
+                channels.setdefault(uid, channel)
         self._set_satellite_mapping(_format_channel_map(channels))
 
     @only_on_soundbars
