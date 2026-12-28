@@ -22,6 +22,57 @@ Sonos has changed the way music service authentication works, and **a number of 
 
 Support for these services is an ongoing effort. See the project's `GitHub Issues <https://github.com/SoCo/SoCo/issues>`_ for current status.
 
+Music Services
+--------------
+
+SoCo can list the household's configured music-service accounts when you
+provide one function to decrypt the account value. SoCo handles the local
+Sonos event, the account XML, service-name lookup, and typed accounts. The hook
+receives the encrypted ``ThirdPartyMediaServersX`` value and the speaker's
+household ID. It returns the decrypted XML as bytes. Decryption itself stays
+in your application.
+
+.. code:: python
+
+    from soco.discovery import any_soco
+    from my_credentials import decrypt_music_service_accounts
+
+    speaker = any_soco()
+    accounts = speaker.get_configured_music_services(
+        decrypt_music_service_accounts
+    )
+    for account in accounts:
+        print(account.service_name, account.nickname)
+
+Each returned object is a typed ``ConfiguredMusicServiceAccount``. The
+collection includes Last.fm and accounts absent from the playable catalog.
+Multiple accounts for one provider appear separately. For later changes,
+subscribe to ``speaker.zoneGroupTopology`` with ``include_sensitive=True``. Its
+``third_party_media_servers_x`` variable then contains the updated encrypted
+blob. SoCo redacts the blob in normal event variables and debug logs.
+
+.. code:: python
+
+    subscription = speaker.zoneGroupTopology.subscribe(
+        auto_renew=True, include_sensitive=True
+    )
+    try:
+        while True:
+            event = subscription.events.get()
+            encrypted = event.variables.get("third_party_media_servers_x")
+            if encrypted is None:
+                continue
+            accounts = speaker.decode_configured_music_services(
+                encrypted, decrypt_music_service_accounts
+            )
+            for account in accounts:
+                print(account.service_name, account.nickname)
+    finally:
+        subscription.unsubscribe()
+
+``speaker.get_available_music_services()`` lists the speaker's service catalog
+without a hook. The catalog includes services the household has not added.
+
 Installation
 ------------
 

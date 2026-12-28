@@ -4,5 +4,11 @@ with Sonos."""
 
 from .music_service import MusicService
 from .accounts import Account
+from .credentials import AccountTier, ConfiguredMusicServiceAccount
 
-__all__ = ["MusicService", "Account"]
+__all__ = [
+    "MusicService",
+    "Account",
+    "AccountTier",
+    "ConfiguredMusicServiceAccount",
+]

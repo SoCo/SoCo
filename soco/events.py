@@ -243,7 +243,7 @@ class Subscription(SubscriptionBase):
     Inherits from `soco.events_base.SubscriptionBase`.
     """
 
-    def __init__(self, service, event_queue=None):
+    def __init__(self, service, event_queue=None, *, include_sensitive=False):
         """
         Args:
             service (Service): The SoCo `Service` to which the subscription
@@ -251,8 +251,10 @@ class Subscription(SubscriptionBase):
             event_queue (:class:`~queue.Queue`): A queue on which received
                 events will be put. If not specified, a queue will be
                 created and used.
+            include_sensitive (bool): Include credential-bearing event
+                variables instead of redacting them. Default is ``False``.
         """
-        super().__init__(service, event_queue)
+        super().__init__(service, event_queue, include_sensitive=include_sensitive)
         # Used to keep track of the auto_renew thread
         self._auto_renew_thread = None
         self._auto_renew_thread_flag = threading.Event()

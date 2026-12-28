@@ -122,7 +122,14 @@ class EventNotifyHandler(EventNotifyHandlerBase):
             service = subscription.service
             self.log_event(seq, service.service_id, timestamp)
             log.debug("Event content: %s", redact_event_content(content))
-            args = (sid, seq, service, timestamp, content)
+            args = (
+                sid,
+                seq,
+                service,
+                timestamp,
+                content,
+                subscription.include_sensitive,
+            )
             if "x-sonos-http" in content:
                 # Parsing this metadata may involve I/O.
                 event = await asyncio.get_running_loop().run_in_executor(
@@ -409,16 +416,18 @@ class Subscription(SubscriptionBase):
     Inherits from `soco.events_base.SubscriptionBase`.
     """
 
-    def __init__(self, service, callback=None):
+    def __init__(self, service, callback=None, *, include_sensitive=False):
         """
         Args:
             service (Service): The SoCo `Service` to which the subscription
                  should be made.
             callback (function, optional): A function to be called whenever
                 an `Event` is received.
+            include_sensitive (bool): Include credential-bearing event
+                variables instead of redacting them. Default is ``False``.
 
         """
-        super().__init__(service, None)
+        super().__init__(service, None, include_sensitive=include_sensitive)
         #: :py:obj:`function`: callback function to be called whenever an
         #: `Event` is received. If it is set and is callable, the callback
         #: function will be called with the `Event` as the only parameter and

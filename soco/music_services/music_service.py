@@ -513,20 +513,11 @@ class MusicService:
         log.debug("Services descriptor list: %s", descriptor_list_xml)
         return descriptor_list_xml
 
-    @classmethod
-    def _get_music_services_data(cls):
-        """Parse raw account data xml into a useful python datastructure.
-
-        Returns:
-            dict: Each key is a service_type, and each value is a
-            `dict` containing relevant data.
-        """
-        # Return from cache if we have it
-        if cls._music_services_data is not None:
-            return cls._music_services_data
-
+    @staticmethod
+    def _parse_music_services_data(xml):
+        """Parse a music-services descriptor list into records by service type."""
         result = {}
-        root = XML.fromstring(cls._get_music_services_data_xml().encode("utf-8"))
+        root = XML.fromstring(xml.encode("utf-8"))
         # <Services SchemaVersion="1">
         #     <Service Id="163" Name="Spreaker" Version="1.1"
         #         Uri="http://sonos.spreaker.com/sonos/service/v1"
@@ -557,15 +548,14 @@ class MusicService:
             auth = auth_element.attrib
             result_value.update(auth)
 
-            # Get presentation map
+            # Get string table and presentation map
+            strings_element = service.find(".//Strings")
+            if strings_element is not None:
+                result_value["StringsUri"] = strings_element.get("Uri")
+
             presentation_element = service.find(".//PresentationMap")
             if presentation_element is not None:
                 result_value["PresentationMapUri"] = presentation_element.get("Uri")
-                # FIXME these strings seem to have definitions of
-                # custom search categories, check whether it is
-                # implemented
-                # FIXME is this right, or are we getting the same element twice?
-                result_value["StringsUri"] = presentation_element.get("Uri")
 
             # Get manifest information if available
             manifest_element = service.find("Manifest")
@@ -582,6 +572,21 @@ class MusicService:
             service_type = str(int(service.get("Id")) * 256 + 7)
             result_value["ServiceType"] = service_type
             result[service_type] = result_value
+        return result
+
+    @classmethod
+    def _get_music_services_data(cls):
+        """Parse raw account data xml into a useful python datastructure.
+
+        Returns:
+            dict: Each key is a service_type, and each value is a
+            `dict` containing relevant data.
+        """
+        # Return from cache if we have it
+        if cls._music_services_data is not None:
+            return cls._music_services_data
+
+        result = cls._parse_music_services_data(cls._get_music_services_data_xml())
 
         # Cache this so we don't need to do it again
         cls._music_services_data = result

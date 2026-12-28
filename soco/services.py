@@ -91,7 +91,7 @@ class Vartype(namedtuple("VartypeBase", "datatype, default, list, range")):
 
 def _is_read_only_action(action):
     """Return whether a UPnP action only reads state, so may be cached."""
-    return action.startswith("Get") or action == "Browse"
+    return action.startswith("Get") or action in ("Browse", "ListAvailableServices")
 
 
 class Service:
@@ -443,8 +443,9 @@ class Service:
             args (list, optional): Relevant arguments as a list of (name,
                 value) tuples, as an alternative to ``kwargs``.
             cache (Cache): A cache is operated so that the result of a
-                read-only action (one whose name starts with ``Get``, or
-                ``Browse``) will be stored for up to ``cache_timeout``
+                read-only action (one whose name starts with ``Get``, or is
+                ``Browse`` or ``ListAvailableServices``) will be stored for
+                up to ``cache_timeout``
                 seconds, and a subsequent call with the same arguments within
                 that period will be returned from the cache, saving a further
                 network call. Other actions, which may change the state of the
@@ -619,6 +620,7 @@ class Service:
         strict=True,
         *,
         callback=None,
+        include_sensitive=False,
     ):
         """Subscribe to the service's events.
 
@@ -638,6 +640,8 @@ class Service:
                 execution, the Exception will be raised or, if False, the
                 Exception will be logged and the Subscription instance will be
                 returned. Default `True`.
+            include_sensitive (bool, optional): If True, credential-bearing
+                event variables are delivered unredacted. Default `False`.
             callback (function, optional): A function called with each event
                 instead of putting it on the event queue. It is registered
                 before subscribing and may be called before this method returns
@@ -655,7 +659,9 @@ class Service:
         To unsubscribe, call the :meth:`~soco.events.Subscription.unsubscribe`
         method on the returned object.
         """
-        subscription = config.EVENTS_MODULE.Subscription(self, event_queue)
+        subscription = config.EVENTS_MODULE.Subscription(
+            self, event_queue, include_sensitive=include_sensitive
+        )
         if callback is not None:
             subscription.callback = callback
         return subscription.subscribe(
