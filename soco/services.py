@@ -617,9 +617,9 @@ class Service:
         auto_renew=False,
         event_queue=None,
         strict=True,
-        include_sensitive=False,
         *,
         callback=None,
+        include_sensitive=False,
     ):
         """Subscribe to the service's events.
 

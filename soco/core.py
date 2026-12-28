@@ -509,10 +509,11 @@ class SoCo(_SocoSingletonBase):
         The local catalog contains service IDs and endpoints. It does not
         identify which accounts the household has linked.
         """
-        return {
-            int(record["Id"]): record
-            for record in MusicService._get_music_services_data().values()
-        }
+        response = self.musicServices.ListAvailableServices(cache_timeout=300)
+        records = MusicService._parse_music_services_data(
+            response["AvailableServiceDescriptorList"]
+        )
+        return {int(record["Id"]): record for record in records.values()}
 
     def get_configured_music_services(self, decrypt, timeout=8):
         """Return typed accounts from the current ZoneGroupTopology event.
@@ -524,14 +525,14 @@ class SoCo(_SocoSingletonBase):
         receive later encrypted values as ordinary
         ``third_party_media_servers_x`` event variables.
         """
+        if config.EVENTS_MODULE.__name__ != "soco.events":
+            raise MusicServiceException(
+                "Configured music services require the synchronous soco.events module"
+            )
         subscription = self.zoneGroupTopology.subscribe(
             requested_timeout=max(int(timeout) + 10, 15), include_sensitive=True
         )
         try:
-            if not hasattr(subscription, "events"):
-                raise MusicServiceException(
-                    "Account events need synchronous subscriptions"
-                )
             deadline = monotonic() + timeout
             while True:
                 try:
@@ -546,8 +547,7 @@ class SoCo(_SocoSingletonBase):
                 if encrypted is not None:
                     return self.decode_configured_music_services(encrypted, decrypt)
         finally:
-            if hasattr(subscription, "unsubscribe"):
-                subscription.unsubscribe()
+            subscription.unsubscribe()
 
     def decode_configured_music_services(self, encrypted, decrypt):
         """Decode one account event value with a caller-supplied decrypt hook."""

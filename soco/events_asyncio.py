@@ -416,7 +416,7 @@ class Subscription(SubscriptionBase):
     Inherits from `soco.events_base.SubscriptionBase`.
     """
 
-    def __init__(self, service, callback=None, include_sensitive=False):
+    def __init__(self, service, callback=None, *, include_sensitive=False):
         """
         Args:
             service (Service): The SoCo `Service` to which the subscription

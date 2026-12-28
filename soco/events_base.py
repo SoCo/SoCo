@@ -425,7 +425,7 @@ class SubscriptionBase:
     `soco.events_twisted.Subscription`
     """
 
-    def __init__(self, service, event_queue=None, include_sensitive=False):
+    def __init__(self, service, event_queue=None, *, include_sensitive=False):
         """
         Args:
             service (Service): The SoCo `Service` to which the subscription

@@ -6,9 +6,9 @@ from unittest import mock
 
 import pytest
 
-from soco import SoCo
+from soco import SoCo, config
 from soco.events_base import EventNotifyHandlerBase, REDACTED_VARIABLES
-from soco.exceptions import MusicServiceException
+from soco.exceptions import MusicServiceAuthException, MusicServiceException
 from soco.music_services import ConfiguredMusicServiceAccount
 from soco.music_services.credentials import parse_configured_accounts
 from soco.music_services.music_service import MusicService
@@ -62,6 +62,26 @@ def test_lastfm_mask_does_not_capture_other_services():
 def test_invalid_decrypted_accounts_do_not_expose_xml():
     with pytest.raises(MusicServiceException, match="Invalid decrypted"):
         parse_configured_accounts(b"<Accounts><private-token>")
+
+
+def test_missing_serial_number_is_not_treated_as_zero():
+    xml = b"""<Accounts>
+      <Account UDN="SA_RINCON3079_" SerialNum0="0"/>
+      <Account UDN="SA_RINCON3079_"/>
+      <Account UDN="SA_RINCON3079_" SerialNum0=""/>
+    </Accounts>"""
+    accounts = parse_configured_accounts(xml)
+    assert [a.serial_number for a in accounts] == [0, None, None]
+
+
+def test_account_uid_error_does_not_expose_udn():
+    account = ConfiguredMusicServiceAccount(
+        12, 1, "SA_RINCON3079_X_#Svc3079-not-hex-Token"
+    )
+    with pytest.raises(MusicServiceAuthException) as error:
+        _ = account.account_uid
+    assert "SA_RINCON" not in str(error.value)
+    assert "not-hex" not in str(error.value)
 
 
 @pytest.mark.parametrize("include_sensitive", [False, True])
@@ -177,31 +197,54 @@ def test_get_configured_music_services_times_out_and_unsubscribes():
     subscription.unsubscribe.assert_called_once_with()
 
 
-def test_get_configured_music_services_requires_synchronous_subscription():
-    subscription = SimpleNamespace(unsubscribe=mock.Mock())
+@pytest.mark.parametrize("module_name", ["soco.events_asyncio", "soco.events_twisted"])
+def test_get_configured_music_services_checks_backend_before_subscribing(
+    monkeypatch, module_name
+):
+    monkeypatch.setattr(config, "EVENTS_MODULE", SimpleNamespace(__name__=module_name))
     device = mock.Mock(household_id="household")
-    device.zoneGroupTopology.subscribe.return_value = subscription
 
     with pytest.raises(MusicServiceException, match="synchronous"):
         SoCo.get_configured_music_services(device, mock.Mock())
 
-    subscription.unsubscribe.assert_called_once_with()
+    device.zoneGroupTopology.subscribe.assert_not_called()
+
+
+DESCRIPTOR_XML = """<Services SchemaVersion="1">
+  <Service Id="12" Name="Spotify" Version="1.1"
+      Uri="https://spotify.ws.sonos.com/smapi"
+      SecureUri="https://spotify.ws.sonos.com/smapi"
+      ContainerType="MService" Capabilities="2563" MaxMessagingChars="0">
+    <Policy Auth="DeviceLink" PollInterval="30"/>
+  </Service>
+  <Service Id="254" Name="TuneIn" Version="1.1"
+      Uri="http://legato.radiotime.com/Radio.asmx"
+      SecureUri="http://legato.radiotime.com/Radio.asmx"
+      ContainerType="MService" Capabilities="0" MaxMessagingChars="0">
+    <Policy Auth="Anonymous" PollInterval="0"/>
+  </Service>
+</Services>"""
 
 
 def test_get_available_music_services_maps_catalog_by_id(monkeypatch):
+    # A stale global cache must not redirect the lookup to another speaker.
     monkeypatch.setattr(
         MusicService,
-        "_get_music_services_data",
-        mock.Mock(
-            return_value={
-                "3079": {"Name": "Spotify", "Id": "12", "ServiceType": "3079"},
-                "65031": {"Name": "TuneIn", "Id": "254", "ServiceType": "65031"},
-            }
-        ),
+        "_music_services_data",
+        {"999": {"Name": "Wrong Household", "Id": "999"}},
     )
-    device = mock.Mock(spec=SoCo)
-
-    assert SoCo.get_available_music_services(device) == {
-        12: {"Name": "Spotify", "Id": "12", "ServiceType": "3079"},
-        254: {"Name": "TuneIn", "Id": "254", "ServiceType": "65031"},
+    device = mock.Mock()
+    device.musicServices.ListAvailableServices.return_value = {
+        "AvailableServiceDescriptorList": DESCRIPTOR_XML
     }
+
+    services = SoCo.get_available_music_services(device)
+
+    device.musicServices.ListAvailableServices.assert_called_once_with(
+        cache_timeout=300
+    )
+    assert set(services) == {12, 254}
+    assert services[12]["Name"] == "Spotify"
+    assert services[12]["ServiceType"] == "3079"
+    assert services[254]["Name"] == "TuneIn"
+    assert services[254]["ServiceType"] == "65031"

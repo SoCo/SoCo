@@ -8,6 +8,7 @@ Callers supply plaintext account XML through a decryption hook (see
 import re
 from dataclasses import dataclass, field
 from enum import IntEnum
+from typing import Optional
 
 from ..exceptions import MusicServiceAuthException, MusicServiceException
 from ..xml import XML
@@ -57,7 +58,7 @@ class ConfiguredMusicServiceAccount:
     """Credentials for one music-service account supplied by the caller."""
 
     service_id: int
-    serial_number: int
+    serial_number: Optional[int]
     udn: str = field(repr=False)
     username: str = field(default="", repr=False)
     password: str = field(default="", repr=False)
@@ -71,7 +72,8 @@ class ConfiguredMusicServiceAccount:
     metadata: str = field(default="", repr=False)
 
     def __post_init__(self):
-        self.serial_number = int(self.serial_number)
+        if self.serial_number is not None:
+            self.serial_number = int(self.serial_number)
         self.service_id = int(self.service_id)
         self.schema_revision = int(self.schema_revision)
         self.tier = AccountTier.parse(self.tier)
@@ -89,7 +91,7 @@ class ConfiguredMusicServiceAccount:
         if re.match(r"SA_RINCON\d+_$", self.udn):
             return 0
         raise MusicServiceAuthException(
-            f"Account UDN does not contain a numeric AccountUID: {self.udn}"
+            "Account UDN does not contain a numeric AccountUID"
         )
 
 
@@ -117,7 +119,7 @@ def parse_configured_accounts(payload, service_names=None):
             accounts.append(
                 ConfiguredMusicServiceAccount(
                     service_id=service_id,
-                    serial_number=attrs.get(f"SerialNum{slot}", "0") or 0,
+                    serial_number=attrs.get(f"SerialNum{slot}") or None,
                     udn=attrs["UDN"],
                     username=attrs.get(f"Username{slot}", ""),
                     password=attrs.get(f"Password{slot}", ""),

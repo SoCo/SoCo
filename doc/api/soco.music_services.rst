@@ -25,8 +25,8 @@ Decryption is supplied by the caller and only occurs on an explicit request.
 
 For later updates, subscribe to ``speaker.zoneGroupTopology`` with
 ``include_sensitive=True`` and read its ``third_party_media_servers_x`` event
-variable. It then contains the encrypted blob; other event variables remain
-redacted and normal event logging remains redacted.
+variable. It then contains the encrypted blob for that subscription only;
+default subscriptions and normal event logging remain redacted.
 ``speaker.decode_configured_music_services(encrypted, decrypt)`` converts that
 event value to typed account records with the same caller-supplied hook.
 

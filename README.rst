@@ -57,12 +57,16 @@ blob. SoCo redacts the blob in normal event variables and debug logs.
         auto_renew=True, include_sensitive=True
     )
     try:
-        event = subscription.events.get()
-        encrypted = event.variables.get("third_party_media_servers_x")
-        if encrypted is not None:
+        while True:
+            event = subscription.events.get()
+            encrypted = event.variables.get("third_party_media_servers_x")
+            if encrypted is None:
+                continue
             accounts = speaker.decode_configured_music_services(
                 encrypted, decrypt_music_service_accounts
             )
+            for account in accounts:
+                print(account.service_name, account.nickname)
     finally:
         subscription.unsubscribe()
 
