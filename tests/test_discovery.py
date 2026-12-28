@@ -57,15 +57,22 @@ class TestDiscover:
         config.SOCO_CLASS.assert_called_with(IP_ADDR)
 
     def test_discover_timeout(self, monkeypatch):
-        """No SSDP reply means no player and no topology request."""
+        """Limit the final wait to the time left after the first poll."""
         monkeypatch.setattr("socket.socket", Mock())
         monkeypatch.setattr("select.select", Mock(return_value=([], [], [])))
         monkeypatch.setattr("soco.config.SOCO_CLASS", Mock())
         clock = Mock()
-        clock.time.side_effect = [0, 0, 2]
+        clock.monotonic.side_effect = [0, 0, 0.1, 0.15]
         monkeypatch.setattr("soco.discovery.time", clock)
 
-        assert discover(interface_addr=IP_ADDR, timeout=1) is None
+        assert discover(interface_addr=IP_ADDR, timeout=0.15) is None
+
+        sock = socket.socket.return_value
+        assert select.select.call_args_list == [
+            call([sock], [], [], 0.1),
+            call([sock], [], [], pytest.approx(0.05)),
+        ]
+        sock.close.assert_called_once_with()
         config.SOCO_CLASS.assert_not_called()
 
     @pytest.mark.parametrize(
