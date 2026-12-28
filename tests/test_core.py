@@ -11,6 +11,7 @@ from soco.data_structures import (
     DidlMusicTrack,
     DidlPlaylistContainer,
     DidlResource,
+    Queue,
     playlist_track_from_queue,
     to_didl_string,
 )
@@ -1107,6 +1108,46 @@ class TestAVTransport:
         assert queue is not None
         assert len(queue) == 1
         moco.contentDirectory.reset_mock()
+
+    @pytest.mark.parametrize(
+        "start, total_matches, update_id",
+        [(0, 0, 125), (1, 1, 66), (2, 1, 66)],
+    )
+    def test_get_queue_empty_page(self, moco, start, total_matches, update_id):
+        # An empty Playbar queue and reads at or beyond the end of a Play:1
+        # queue returned the same DIDL-Lite document from Browse("Q:0").
+        moco.contentDirectory.Browse.return_value = {
+            "Result": (
+                "<DIDL-Lite "
+                'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+                'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+                'xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" '
+                'xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"></DIDL-Lite>'
+            ),
+            "NumberReturned": "0",
+            "TotalMatches": str(total_matches),
+            "UpdateID": str(update_id),
+        }
+
+        queue = moco.get_queue(start=start)
+
+        assert isinstance(queue, Queue)
+        assert len(queue) == 0
+        assert queue.number_returned == 0
+        assert queue.total_matches == total_matches
+        assert queue.update_id == update_id
+
+    def test_get_queue_blank_result(self, moco):
+        """A blank result is treated as an empty queue."""
+        moco.contentDirectory.Browse.return_value = {
+            "Result": "",
+            "NumberReturned": "0",
+            "TotalMatches": "0",
+            "UpdateID": "1",
+        }
+        queue = moco.get_queue()
+        assert isinstance(queue, Queue)
+        assert len(queue) == 0
 
     def test_soco_queue_size(self, moco):
         moco.contentDirectory.Browse.return_value = {

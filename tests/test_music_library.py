@@ -218,6 +218,37 @@ class TestMusicLibrary:
         moco.avTransport.ReorderTracksInSavedQueue.assert_not_called()
 
     @pytest.mark.parametrize(
+        "search_type, idstring, object_id",
+        [
+            ("albums", "/Album", "A:ALBUM/Album"),
+            ("albums", "A:ALBUM/Album", "A:ALBUM/Album"),
+            ("sonos_playlists", "12", "SQ:12"),
+            ("sonos_playlists", "SQ:12", "SQ:12"),
+            (
+                "playlists",
+                "S://host/My%20Music/list.m3u",
+                "S://host/My%20Music/list.m3u",
+            ),
+        ],
+    )
+    def test_browse_by_idstring(self, moco, browse, search_type, idstring, object_id):
+        result = moco.music_library.browse_by_idstring(
+            search_type, idstring, start=3, max_items=7
+        )
+        browse.assert_called_once_with(
+            [
+                ("ObjectID", object_id),
+                ("BrowseFlag", "BrowseDirectChildren"),
+                ("Filter", "*"),
+                ("StartingIndex", 3),
+                ("RequestedCount", 7),
+                ("SortCriteria", ""),
+            ]
+        )
+        assert result.search_type == "browse"
+        assert result.update_id == 7
+
+    @pytest.mark.parametrize(
         "category",
         [
             "all",

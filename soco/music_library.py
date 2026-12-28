@@ -13,7 +13,6 @@ from .data_structures import (
     DidlContainer,
     DidlMusicAlbum,
     DidlObject,
-    DidlResource,
     SearchResult,
     to_didl_string,
 )
@@ -642,15 +641,7 @@ class MusicLibrary:
         if idstring.startswith(search) or (search_type == "playlists"):
             search = ""
 
-        search_item_id = search + idstring
-        search_uri = "#" + search_item_id
-        # Not sure about the res protocol. But this seems to work
-        res = [DidlResource(uri=search_uri, protocol_info="x-rincon-playlist:*:*:*")]
-        search_item = DidlObject(
-            resources=res, title="", parent_id="", item_id=search_item_id
-        )
-
-        # Call the base version
+        search_item = DidlObject(title="", parent_id="", item_id=search + idstring)
         return self.browse(search_item, start, max_items, full_album_art_uri)
 
     def _music_lib_search(self, search, start, max_items):
