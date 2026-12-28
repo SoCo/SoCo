@@ -5,6 +5,7 @@ import pytest
 from soco.xml import XML, ns_tag
 from soco.data_structures_entry import from_didl_string
 from soco.data_structures import (
+    didl_class_to_soco_class,
     to_didl_string,
     DidlMusicTrack,
     DidlMusicArtist,
@@ -40,6 +41,14 @@ TEST_ITEMS_DATA = (
     (DidlMusicGenre, *DATA_LOADER.load_xml_and_json("genre")),
     (DidlContainer, *DATA_LOADER.load_xml_and_json("share")),
     (DidlPlaylistContainer, *DATA_LOADER.load_xml_and_json("playlist")),
+    (
+        DidlPlaylistContainerFavorite,
+        *DATA_LOADER.load_xml_and_json("playlist_favorite"),
+    ),
+    (
+        DidlPlaylistContainerFavorite,
+        *DATA_LOADER.load_xml_and_json("playlist_favorite_swedish"),
+    ),
     (DidlAudioBroadcast, *DATA_LOADER.load_xml_and_json("audio_broadcast")),
     (DidlFavorite, *DATA_LOADER.load_xml_and_json("favorite")),
     (DidlPodcast, *DATA_LOADER.load_xml_and_json("podcast")),
@@ -71,8 +80,6 @@ def test_items(klass, didl_xml_string, data):
         # Android 7.4 replay with TuneIn metadata and sanitized favorite resMD.
         ("recent_show", DidlRecentShow),
         ("album_favorite", DidlMusicAlbumFavorite),
-        ("playlist_favorite", DidlPlaylistContainerFavorite),
-        ("playlist_favorite_swedish", DidlPlaylistContainerFavorite),
         # Playbar 86.8 replay with Deezer charts and a simulated compilation row.
         ("tracklist", DidlPlaylistContainerTracklist),
         ("album_compilation", DidlMusicAlbumCompilation),
@@ -93,24 +100,37 @@ def test_vendor_extended_didl_class(fixture, klass):
 
 
 @pytest.mark.parametrize(
-    "fixture,klass",
+    "base,view,expected",
     [
-        ("playlist_view", DidlPlaylistContainer),
-        ("playlist_favorite", DidlPlaylistContainerFavorite),
-        ("playlist_favorite_swedish", DidlPlaylistContainerFavorite),
+        (
+            DidlPlaylistContainer,
+            "#PlaylistView.sonos-favorite",
+            DidlPlaylistContainerFavorite,
+        ),
+        (DidlMusicAlbum, ".#AlbumView.sonos-favorite", DidlMusicAlbumFavorite),
+        (DidlAudioBroadcast, ".#Station.sonos-favorite", DidlAudioBroadcastFavorite),
+        (
+            DidlPlaylistContainer,
+            ".#PlaylistView.sonos-favoriteX",
+            DidlPlaylistContainer,
+        ),
+        (DidlMusicTrack, ".#TrackView.sonos-favorite", DidlMusicTrack),
     ],
 )
-def test_playlist_view_round_trip(fixture, klass):
-    """Keep the exact service view in XML and through a dictionary copy."""
-    xml = DATA_LOADER.load_xml(f"{fixture}.xml")
-    class_tag = ns_tag("upnp", "class")
-    original_class = XML.fromstring(xml)[0].findtext(class_tag)
+def test_service_view_class(base, view, expected):
+    """Only known favorite classes get the exact trailing marker."""
+    assert didl_class_to_soco_class(base.item_class + view) is expected
+
+
+def test_playlist_view_is_ignored():
+    """An ordinary service view does not change the serialized playlist."""
+    xml = DATA_LOADER.load_xml("playlist_view.xml")
     item = from_didl_string(xml)[0]
-    assert type(item) is klass
-    assert item.item_class == klass.item_class
-    for candidate in (item, klass.from_dict(item.to_dict())):
-        serialized = to_didl_string(candidate)
-        assert XML.fromstring(serialized)[0].findtext(class_tag) == original_class
+    plain = from_didl_string(xml.replace(".#PlaylistView", ""))[0]
+    assert type(item) is DidlPlaylistContainer
+    assert item == plain
+    assert item.to_dict() == plain.to_dict()
+    assert to_didl_string(item) == to_didl_string(plain)
 
 
 def test_tracklist_empty_resource():

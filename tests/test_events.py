@@ -11,7 +11,11 @@ import pytest
 import requests
 
 from soco import config
-from soco.data_structures import DidlAudioBroadcast, DidlAudioLineIn
+from soco.data_structures import (
+    DidlAudioBroadcast,
+    DidlAudioLineIn,
+    DidlPlaylistContainerFavorite,
+)
 from soco.events import (
     STOP_LISTENING_TIMEOUT,
     EventListener,
@@ -228,6 +232,15 @@ def test_event_parsing_didl_with_xml_declaration(prefix):
     metadata = result["enqueued_transport_uri_meta_data"]
     assert isinstance(metadata, DidlAudioBroadcast)
     assert metadata.title == "Zone 1"
+
+
+def test_playlist_favorite_in_last_change():
+    """Playbar 86.8 reports the favorite marker after the Apple Music view."""
+    xml = DATA_LOADER.load_xml("playlist_favorite.xml")
+    result = parse_event_xml(_metadata_event(xml))
+    playlist = result["enqueued_transport_uri_meta_data"]
+    assert isinstance(playlist, DidlPlaylistContainerFavorite)
+    assert playlist.title == "New Nordic Folk & Roots"
 
 
 def test_event_parsing_non_didl_after_xml_declaration_is_str():

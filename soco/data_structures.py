@@ -134,33 +134,29 @@ def playlist_track_from_queue(item, playlist_id):
     return track
 
 
-def _normalize_didl_class(didl_class):
-    """Ignore service views while retaining a Sonos favorite marker."""
-    if didl_class is None:
-        raise DIDLMetadataError("DIDL class is None")
-    base, separator, view = didl_class.partition("#")
-    if separator and base.endswith("."):
-        base = base[:-1]
+def _canonical_didl_class(didl_class):
+    """Ignore service views, keeping a trailing Sonos favorite marker."""
+    if "#" not in didl_class:
+        return didl_class
 
-    # Controllers can append the marker after a service view, or more than once.
-    marker = ".sonos-favorite"
-    if marker not in didl_class:
-        return base
-    parent = base
-    while parent.endswith(marker):
-        parent = parent[: -len(marker)]
-    if parent in (
+    # Services use both .#View and #View. The controller can append
+    # .sonos-favorite after the view in EnqueuedTransportURIMetaData.
+    base, view = didl_class.split("#", 1)
+    base = base.rstrip(".")
+    if view.endswith(".sonos-favorite") and base in (
         DidlPlaylistContainer.item_class,
         DidlMusicAlbum.item_class,
         DidlAudioBroadcast.item_class,
-    ) and (parent != base or "sonos-favorite" in view.split(".")[1:]):
-        return parent + marker
+    ):
+        return base + ".sonos-favorite"
     return base
 
 
 def didl_class_to_soco_class(didl_class):
     """Translate a DIDL-Lite class to the corresponding SoCo data structures class"""
-    didl_class = _normalize_didl_class(didl_class)
+    if didl_class is None:
+        raise DIDLMetadataError("DIDL class is None")
+    didl_class = _canonical_didl_class(didl_class)
 
     try:
         cls = _DIDL_CLASS_TO_CLASS[didl_class]
@@ -594,7 +590,6 @@ class DidlObject(metaclass=DidlMetaClass):
         restricted=True,
         resources=None,
         desc="RINCON_AssociatedZPUDN",
-        original_item_class=None,
         **kwargs,
     ):
         """
@@ -609,8 +604,6 @@ class DidlObject(metaclass=DidlMetaClass):
                 ``'RINCON_AssociatedZPUDN'``. This is not the same as
                 "description". It is used for identifying the relevant
                 third party music service.
-            original_item_class (str, optional): Original UPnP class including
-                any service view. Must resolve to this object's DIDL class.
             **kwargs: Extra metadata. What is allowed depends on the
                 ``_translation`` class attribute, which in turn depends on the
                 DIDL class.
@@ -657,17 +650,6 @@ class DidlObject(metaclass=DidlMetaClass):
         # According to the spec, there may be one or more desc values. Sonos
         # only seems to use one, so we won't bother with a list
         self.desc = desc
-        if original_item_class == self.item_class:
-            original_item_class = None
-        self.original_item_class = original_item_class
-        if (
-            original_item_class is not None
-            and _normalize_didl_class(original_item_class) != self.item_class
-        ):
-            raise DIDLMetadataError(
-                f"UPnP class is incorrect. Expected '{self.item_class}',"
-                f" got '{original_item_class}'"
-            )
 
         allowed_keys = (*self._translation, *self._repeated_fields.values())
         for key, value in kwargs.items():
@@ -707,9 +689,14 @@ class DidlObject(metaclass=DidlMetaClass):
                 "Wrong element. Expected <item> or <container>,"
                 " got <{}> for class {}'".format(tag, cls.item_class)
             )
-        raw_class = element.findtext(ns_tag("upnp", "class"))
-        if raw_class is None:
-            raise DIDLMetadataError("DIDL element has no upnp:class child element")
+        # and that the upnp matches what we are expecting
+        item_class = element.find(ns_tag("upnp", "class")).text
+        item_class = _canonical_didl_class(item_class)
+        if item_class != cls.item_class:
+            raise DIDLMetadataError(
+                "UPnP class is incorrect. Expected '{}',"
+                " got '{}'".format(cls.item_class, item_class)
+            )
 
         # Check for and fix non-spec compliant behavior in the incoming data
         element = apply_object_quirks(element)
@@ -779,7 +766,6 @@ class DidlObject(metaclass=DidlMetaClass):
             restricted=restricted,
             resources=resources,
             desc=desc,
-            original_item_class=raw_class,
             **content,
         )
 
@@ -890,8 +876,6 @@ class DidlObject(metaclass=DidlMetaClass):
                 for resource in self.resources
             ]
         content["desc"] = self.desc
-        if self.original_item_class is not None:
-            content["original_item_class"] = self.original_item_class
         return content
 
     def to_element(self, include_namespaces=False):
@@ -943,9 +927,7 @@ class DidlObject(metaclass=DidlMetaClass):
                     tag = "%s:%s" % value if value[0] else "%s" % value[1]
                     XML.SubElement(elt, tag).text = "%s" % item
         # Now add in the item class
-        XML.SubElement(elt, "upnp:class").text = (
-            self.original_item_class or self.item_class
-        )
+        XML.SubElement(elt, "upnp:class").text = self.item_class
 
         # And the desc element
         desc_attrib = {
