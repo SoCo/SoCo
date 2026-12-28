@@ -60,6 +60,18 @@ are:
   be put on the Subscription's event queue, in the same way as for the events
   module.
 
+If a topology query fails, SoCo uses a temporary threaded subscription
+to receive the initial topology event. Existing Twisted subscriptions
+stay active. From an event callback, use `deferToThread`_ so the reactor
+can acknowledge the current notification while discovery waits for the
+next one::
+
+    import soco
+    from twisted.internet.threads import deferToThread
+
+    def on_event(event):
+        deferToThread(soco.discover).addCallback(print)
+
 Please note that all network calls in soco (other than those in
 events_twisted) are made using the requests_ library, which blocks. In an
 application based on twisted, it may be desirable to make these network calls

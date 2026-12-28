@@ -686,15 +686,17 @@ def test_list_of_music_info_items_indexing(list_class, extra_args):
         result[4]  # pylint: disable=pointless-statement
 
 
-def test_list_of_music_info_items_legacy_metadata_access():
-    """Test that the deprecated dict-style metadata access still works"""
+def test_search_result_metadata():
+    """Search results expose metadata as attributes and use list indexing."""
     result = data_structures.SearchResult(["a", "b"], "tracks", 2, 5, 1)
-    with pytest.warns(UserWarning):
-        assert result["total_matches"] == 5
-    with pytest.warns(UserWarning):
-        assert result["search_type"] == "tracks"
-    with pytest.warns(UserWarning):
-        assert result["item_list"] == ["a", "b"]
+    assert result.number_returned == 2
+    assert result.total_matches == 5
+    assert result.search_type == "tracks"
+    assert result.update_id == 1
+    with pytest.raises(TypeError):
+        result["total_matches"]  # pylint: disable=pointless-statement
+    with pytest.raises(TypeError):
+        result["item_list"]  # pylint: disable=pointless-statement
 
 
 def test_from_didl_string_import_locations():

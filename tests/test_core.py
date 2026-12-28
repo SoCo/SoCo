@@ -6,6 +6,8 @@ from conftest import IP_ADDR
 from soco import SoCo
 from soco.core import AUDIO_INPUT_FORMATS, _decode_audio_input_format
 from soco.data_structures import (
+    DidlAudioBroadcast,
+    DidlFavorite,
     DidlMusicTrack,
     DidlPlaylistContainer,
     DidlResource,
@@ -888,6 +890,54 @@ class TestAVTransport:
                 ),
             ]
         )
+
+    def test_play_uri_with_radio_station(self, moco):
+        station = DidlAudioBroadcast(
+            "Rock & Roll", "R:0/0", "R:0/0/1", desc="SA_RINCON65031_"
+        )
+        station.set_uri("x-sonosapi-stream:s123?sid=254&flags=32&sn=0")
+
+        moco.play_uri(station, start=False)
+
+        args = dict(moco.avTransport.SetAVTransportURI.call_args.args[0])
+        assert args["CurrentURI"] == station.get_uri()
+        (metadata,) = from_didl_string(args["CurrentURIMetaData"])
+        assert isinstance(metadata, DidlAudioBroadcast)
+        assert metadata.title == station.title
+        assert metadata.desc == station.desc
+        assert metadata.get_uri() == station.get_uri()
+        moco.avTransport.Play.assert_not_called()
+
+    def test_play_uri_with_track_and_explicit_metadata(self, moco):
+        track = DidlMusicTrack("Song", "0", "1")
+        track.set_uri("https://example.com/song.mp3")
+
+        moco.play_uri(track, meta="<DIDL-Lite />")
+
+        args = dict(moco.avTransport.SetAVTransportURI.call_args.args[0])
+        assert args["CurrentURI"] == track.get_uri()
+        assert args["CurrentURIMetaData"] == "<DIDL-Lite />"
+        moco.avTransport.Play.assert_called_once()
+
+    def test_play_uri_with_favorite(self, moco):
+        """A favorite is played with the metadata of the item it refers to."""
+        station = DidlAudioBroadcast(
+            "Rock & Roll", "R:0/0", "R:0/0/1", desc="SA_RINCON65031_"
+        )
+        station.set_uri("x-sonosapi-stream:s123?sid=254&flags=32&sn=0")
+        favorite = DidlFavorite("My favorite", "FV:2", "FV:2/1")
+        favorite.reference = station
+
+        moco.play_uri(favorite, start=False)
+
+        args = dict(moco.avTransport.SetAVTransportURI.call_args.args[0])
+        assert args["CurrentURI"] == station.get_uri()
+        assert args["CurrentURIMetaData"] == favorite.resource_meta_data
+
+    def test_play_uri_with_object_without_uri(self, moco):
+        with pytest.raises(ValueError, match="no URI to play"):
+            moco.play_uri(DidlFavorite("Artist", "FV:2", "FV:2/2"))
+        moco.avTransport.SetAVTransportURI.assert_not_called()
 
     def test_soco_play_uri_with_mime_type(self, moco):
         uri = "https://example.com/audio/stream"

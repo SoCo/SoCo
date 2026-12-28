@@ -38,20 +38,9 @@ class SoCoUPnPException(SoCoException):
         return self.message
 
 
-class CannotCreateDIDLMetadata(SoCoException):
-    """
-    ..  deprecated:: 0.11
-        Use `DIDLMetadataError` instead.
-    """
-
-
-class DIDLMetadataError(CannotCreateDIDLMetadata):
+class DIDLMetadataError(SoCoException):
     """Raised if a data container class cannot create the DIDL metadata due to
     missing information.
-
-    For backward compatibility, this is currently a subclass of
-    `CannotCreateDIDLMetadata`. In a future version, it will likely become
-    a direct subclass of `SoCoException`.
     """
 
 

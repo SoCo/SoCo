@@ -30,9 +30,9 @@ helpful.
 from copy import copy, deepcopy
 from functools import lru_cache
 import logging
-import textwrap
-from urllib.parse import quote
-import warnings
+import re
+from typing import NamedTuple, Optional
+from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 import lxml.etree as ET
 
@@ -1117,6 +1117,19 @@ _DIRECT_FAVORITE_SCHEMES = {
 }
 
 
+class MusicServiceSource(NamedTuple):
+    """The provider item and account information stored in a Sonos favorite.
+
+    For some services, ``descriptor`` contains the account's username or email
+    address, so avoid logging or displaying it.
+    """
+
+    service_id: int
+    item_id: str
+    serial_number: Optional[int]
+    descriptor: str
+
+
 class DidlFavorite(DidlItem):
     """Class that represents a Sonos favorite.
 
@@ -1209,6 +1222,41 @@ class DidlFavorite(DidlItem):
     def reference(self, value):
         setattr(self, "resource_meta_data", to_didl_string(value))
         self.resources = value.resources
+
+    @property
+    def music_service_source(self):
+        """Return the saved music service source, or None if unidentified.
+
+        The reference ID contains an eight-digit hexadecimal Sonos prefix
+        followed by the URL-encoded provider item ID. Some shortcuts have
+        only a service descriptor and no playback URI or account serial.
+        """
+        try:
+            reference = self.reference
+        except DIDLMetadataError:
+            return None
+
+        if not re.fullmatch(r"[0-9a-fA-F]{8}.+", reference.item_id):
+            return None
+        item_id = unquote(reference.item_id[8:])
+        descriptor = reference.desc or ""
+        scheme = self._playback_scheme()
+        if scheme in ("x-rincon-cpcontainer", "soco") or (
+            scheme and scheme.startswith(("x-sonos-", "x-sonosapi-", "x-sonosprog-"))
+        ):
+            params = dict(parse_qsl(urlsplit(self.get_uri()).query))
+            sid = params.get("sid", "")
+            serial = params.get("sn", "")
+            if sid.isdecimal():
+                serial_number = int(serial) if serial.isdecimal() else None
+                return MusicServiceSource(int(sid), item_id, serial_number, descriptor)
+
+        match = re.match(r"SA_RINCON(\d+)_", descriptor)
+        if match:
+            service_id, revision = divmod(int(match[1]), 256)
+            if revision == 7:
+                return MusicServiceSource(service_id, item_id, None, descriptor)
+        return None
 
 
 ###############################################################################
@@ -1459,43 +1507,10 @@ class ListOfMusicInfoItems(list):
     def __init__(self, items, number_returned, total_matches, update_id):
         super().__init__(items)
         self._metadata = {
-            "item_list": list(items),
             "number_returned": number_returned,
             "total_matches": total_matches,
             "update_id": update_id,
         }
-
-    def __getitem__(self, key):
-        """Legacy get metadata by string key or list item(s) by index.
-
-        .. deprecated:: 0.8
-
-            This overriding form of __getitem__ will be removed in the 3rd
-            release after 0.8. The metadata can be fetched via the named
-            attributes.
-        """
-        # Only a string can be a metadata key. Checking other keys against
-        # the dict would fail for slices, which are unhashable before
-        # Python 3.12.
-        if isinstance(key, str) and key in self._metadata:
-            if key == "item_list":
-                message = """
-                Calling [\'item_list\'] on search results to obtain the objects
-                is no longer necessary, since the object returned from searches
-                now is a list. This deprecated way of getting the items will
-                be removed from the third release after 0.8."""
-            else:
-                message = """
-                Getting metadata items by indexing the search result like a
-                dictionary [\'{0}\'] is deprecated. Please use the named
-                attribute {1}.{0} instead. The deprecated way of retrieving the
-                metadata will be removed from the third release after
-                0.8""".format(key, self.__class__.__name__)
-            message = textwrap.dedent(message).replace("\n", " ").lstrip()
-            warnings.warn(message, stacklevel=2)
-            return self._metadata[key]
-        else:
-            return super().__getitem__(key)
 
     @property
     def number_returned(self):

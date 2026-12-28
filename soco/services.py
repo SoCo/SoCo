@@ -769,27 +769,21 @@ class Service:
                     else None
                 )
                 vartypes[name] = Vartype(datatype, default, value_list, value_range)
-        # find all the actions
-        actionLists = tree.findall(f"{ns}actionList")
-        for actionList in actionLists:
-            actions = actionList.findall(f"{ns}action")
-            for i in actions:
-                action_name = i.findtext(f"{ns}name")
-                argLists = i.findall(f"{ns}argumentList")
-                for argList in argLists:
-                    args_iter = argList.findall(f"{ns}argument")
-                    in_args = []
-                    out_args = []
-                    for arg in args_iter:
-                        arg_name = arg.findtext(f"{ns}name")
-                        direction = arg.findtext(f"{ns}direction")
-                        related_variable = arg.findtext(f"{ns}relatedStateVariable")
-                        vartype = vartypes[related_variable]
-                        if direction == "in":
-                            in_args.append(Argument(arg_name, vartype))
-                        else:
-                            out_args.append(Argument(arg_name, vartype))
-                    yield Action(action_name, in_args, out_args)
+
+        for action in tree.findall(f"{ns}actionList/{ns}action"):
+            action_name = action.findtext(f"{ns}name")
+            in_args = []
+            out_args = []
+            for arg in action.findall(f"{ns}argumentList/{ns}argument"):
+                arg_name = arg.findtext(f"{ns}name")
+                direction = arg.findtext(f"{ns}direction")
+                related_variable = arg.findtext(f"{ns}relatedStateVariable")
+                vartype = vartypes[related_variable]
+                if direction == "in":
+                    in_args.append(Argument(arg_name, vartype))
+                else:
+                    out_args.append(Argument(arg_name, vartype))
+            yield Action(action_name, in_args, out_args)
 
     @property
     def event_vars(self):
@@ -922,6 +916,10 @@ class ContentDirectory(Service):
                 718: "No such destination resource",
                 719: "Destination resource access denied",
                 720: "Cannot process the request",
+                802: "Maximum number of music shares reached",
+                901: "Malformed share path",
+                906: "Access to share denied",
+                911: "Path already covered by an existing share",
             }
         )
         self.additional_headers = {"USER-AGENT": "Sonos/83.1-61210"}

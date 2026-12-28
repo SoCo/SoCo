@@ -1,0 +1,7 @@
+<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">
+  <container id="S://192.0.2.1/SoCo%20Music" parentID="S:" restricted="true">
+    <dc:title>//192.0.2.1/SoCo Music</dc:title>
+    <upnp:class>object.container</upnp:class>
+    <res protocolInfo="x-rincon-playlist:*:*:*">x-rincon-playlist:RINCON_00000000000001400#S://192.0.2.1/SoCo%20Music</res>
+  </container>
+</DIDL-Lite>

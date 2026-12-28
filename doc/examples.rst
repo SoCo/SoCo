@@ -311,6 +311,21 @@ To remove a favorite, use :meth:`~soco.favorites.Favorites.remove`::
 
   >>> device.favorites.remove(favorite)
 
+Identifying the source of a favorite
+------------------------------------
+
+Use ``music_service_source`` to recover the provider's original item ID
+without contacting the music service. A local track or custom radio stream
+may have no identifiable service. Shortcuts can lack an account serial::
+
+  >>> for favorite in device.favorites.get():
+  ...     source = favorite.music_service_source
+  ...     if source is not None:
+  ...         print(favorite.title, source.service_id, source.item_id, source.serial_number)
+
+For some services, ``source.descriptor`` contains the account's username or
+email address, so avoid logging or displaying it, or the whole ``source``.
+
 Listing and deleting music library shares
 -----------------------------------------
 
