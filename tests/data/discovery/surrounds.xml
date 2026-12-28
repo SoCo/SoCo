@@ -1,0 +1,11 @@
+<ZoneGroupState>
+  <ZoneGroups>
+    <ZoneGroup Coordinator="RINCON_00000000000101400" ID="RINCON_00000000000101400:1">
+      <ZoneGroupMember UUID="RINCON_00000000000101400" ZoneName="Room" Location="http://192.168.1.101:1400/xml/device_description.xml" HTSatChanMapSet="RINCON_00000000000101400:LF,RF;RINCON_00000000000301400:LR;RINCON_00000000000201400:RR">
+        <Satellite UUID="RINCON_00000000000201400" ZoneName="Room" Location="http://192.168.1.102:1400/xml/device_description.xml" Invisible="1" HTSatChanMapSet="RINCON_00000000000101400:LF,RF;RINCON_00000000000201400:RR" />
+        <Satellite UUID="RINCON_00000000000301400" ZoneName="Room" Location="http://192.168.1.103:1400/xml/device_description.xml" Invisible="1" HTSatChanMapSet="RINCON_00000000000101400:LF,RF;RINCON_00000000000301400:LR" />
+      </ZoneGroupMember>
+    </ZoneGroup>
+  </ZoneGroups>
+  <VanishedDevices />
+</ZoneGroupState>
