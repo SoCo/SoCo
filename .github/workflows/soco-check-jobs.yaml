@@ -57,7 +57,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        # macos-latest is parked, as its jobs are often cancelled without
+        # getting a runner. Run the tests locally on macOS instead.
+        os: [windows-latest]
         python-version: ["3.15"]
     steps:
       - uses: actions/checkout@v7
