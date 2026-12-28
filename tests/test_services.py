@@ -4,6 +4,7 @@
 
 
 import copy
+from pathlib import Path
 import time
 
 import pytest
@@ -499,7 +500,122 @@ def test_handle_upnp_error_with_empty_response(service):
         service.handle_upnp_error(DUMMY_ERROR_EMPTY_RESPONSE)
 
 
-# TODO: test iter_actions
+def test_iter_actions_arguments(service):
+    """Resolve input and output arguments against the ConnectionManager SCPD."""
+    fixture = Path(__file__).parent / "data" / "services" / "connection_manager.xml"
+    with mock.patch("requests.get") as get:
+        get.return_value.content = fixture.read_bytes()
+        protocols, ids, info = service.iter_actions()
+
+    integer = Vartype("i4", None, None, None)
+    string = Vartype("string", None, None, None)
+    assert protocols == Action(
+        "GetProtocolInfo", [], [Argument("Source", string), Argument("Sink", string)]
+    )
+    assert ids == Action(
+        "GetCurrentConnectionIDs", [], [Argument("ConnectionIDs", string)]
+    )
+    assert info.name == "GetCurrentConnectionInfo"
+    assert info.in_args == [Argument("ConnectionID", integer)]
+    direction = Vartype("string", None, ["Input", "Output"], None)
+    statuses = [
+        "OK",
+        "ContentFormatMismatch",
+        "InsufficientBandwidth",
+        "UnreliableChannel",
+        "Unknown",
+    ]
+    assert info.out_args == [
+        Argument("RcsID", integer),
+        Argument("AVTransportID", integer),
+        Argument("ProtocolInfo", string),
+        Argument("PeerConnectionManager", string),
+        Argument("PeerConnectionID", integer),
+        Argument("Direction", direction),
+        Argument("Status", Vartype("string", None, statuses, None)),
+    ]
+
+
+def test_iter_actions_without_arguments(service):
+    """Sonos omits argumentList on some actions and leaves it empty on others."""
+    # Action elements from SystemProperties, MusicServices, ZoneGroupTopology
+    # and Queue on a Sonos Move.
+    scpd = b"""
+    <scpd xmlns="urn:schemas-upnp-org:service-1-0">
+      <actionList>
+        <action>
+          <name>DoPostUpdateTasks</name>
+        </action>
+        <action>
+          <name>ResetThirdPartyCredentials</name>
+        </action>
+        <action>
+          <name>UpdateAvailableServices</name>
+        </action>
+        <action>
+          <name>ReportAlarmStartedRunning</name>
+        </action>
+        <action>
+          <name>Backup</name>
+          <argumentList>
+          </argumentList>
+        </action>
+      </actionList>
+    </scpd>
+    """
+    with mock.patch("requests.get") as get:
+        get.return_value.content = scpd
+        assert list(service.iter_actions()) == [
+            Action("DoPostUpdateTasks", [], []),
+            Action("ResetThirdPartyCredentials", [], []),
+            Action("UpdateAvailableServices", [], []),
+            Action("ReportAlarmStartedRunning", [], []),
+            Action("Backup", [], []),
+        ]
+
+
+def test_iter_actions_constraints(service):
+    """Keep input order and resolve defaults and ranges from state variables."""
+    scpd = b"""
+    <scpd xmlns="urn:schemas-upnp-org:service-1-0">
+      <actionList>
+        <action>
+          <name>SetLevel</name>
+          <argumentList>
+            <argument>
+              <name>Channel</name><direction>in</direction>
+              <relatedStateVariable>A_ARG_TYPE_Channel</relatedStateVariable>
+            </argument>
+            <argument>
+              <name>DesiredLevel</name><direction>in</direction>
+              <relatedStateVariable>Level</relatedStateVariable>
+            </argument>
+          </argumentList>
+        </action>
+      </actionList>
+      <serviceStateTable>
+        <stateVariable>
+          <name>Level</name><dataType>ui2</dataType>
+          <allowedValueRange>
+            <minimum>0</minimum><maximum>100</maximum><step>1</step>
+          </allowedValueRange>
+        </stateVariable>
+        <stateVariable sendEvents="no">
+          <name>A_ARG_TYPE_Channel</name><dataType>string</dataType>
+          <defaultValue>Master</defaultValue>
+        </stateVariable>
+      </serviceStateTable>
+    </scpd>
+    """
+    with mock.patch("requests.get") as get:
+        get.return_value.content = scpd
+        (set_level,) = service.iter_actions()
+
+    channel = Vartype("string", "Master", None, None)
+    level = Vartype("ui2", None, None, ["0", "100", "1"])
+    assert set_level == Action(
+        "SetLevel", [Argument("Channel", channel), Argument("DesiredLevel", level)], []
+    )
 
 
 def test_event_vars(service):
