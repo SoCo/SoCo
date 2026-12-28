@@ -323,6 +323,9 @@ may have no identifiable service. Shortcuts can lack an account serial::
   ...     if source is not None:
   ...         print(favorite.title, source.service_id, source.item_id, source.serial_number)
 
+For some services, ``source.descriptor`` contains the account's username or
+email address, so avoid logging or displaying it, or the whole ``source``.
+
 Listing and deleting music library shares
 -----------------------------------------
 

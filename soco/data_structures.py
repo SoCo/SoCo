@@ -1120,7 +1120,11 @@ _DIRECT_FAVORITE_SCHEMES = {
 
 
 class MusicServiceSource(NamedTuple):
-    """The provider item and account information stored in a Sonos favorite."""
+    """The provider item and account information stored in a Sonos favorite.
+
+    For some services, ``descriptor`` contains the account's username or email
+    address, so avoid logging or displaying it.
+    """
 
     service_id: int
     item_id: str
