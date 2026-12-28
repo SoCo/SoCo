@@ -1,5 +1,7 @@
 """Tests for the semantic event data view."""
 
+import subprocess
+import sys
 from types import SimpleNamespace
 from unittest import mock
 from xml.sax.saxutils import escape
@@ -499,6 +501,24 @@ async def test_asyncio_notification(notification):
     response = await handler.notify(request)
     assert response.status == 200
     _assert_delivered_event(subscription)
+
+
+def test_twisted_with_sphinx_loaded():
+    """Importing Sphinx first must not replace Twisted's Resource class."""
+    pytest.importorskip("twisted")
+    pytest.importorskip("sphinx")
+    # Use a fresh interpreter so earlier imports cannot mask the import order.
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sphinx\n"
+            "from soco.events_twisted import EventNotifyHandler\n"
+            "from twisted.web.resource import Resource\n"
+            "assert issubclass(EventNotifyHandler, Resource)",
+        ],
+        check=True,
+    )
 
 
 def test_twisted_notification(notification):
