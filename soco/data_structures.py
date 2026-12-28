@@ -31,10 +31,8 @@ from copy import copy, deepcopy
 from functools import lru_cache
 import logging
 import re
-import textwrap
 from typing import NamedTuple, Optional
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
-import warnings
 
 import lxml.etree as ET
 
@@ -1509,43 +1507,10 @@ class ListOfMusicInfoItems(list):
     def __init__(self, items, number_returned, total_matches, update_id):
         super().__init__(items)
         self._metadata = {
-            "item_list": list(items),
             "number_returned": number_returned,
             "total_matches": total_matches,
             "update_id": update_id,
         }
-
-    def __getitem__(self, key):
-        """Legacy get metadata by string key or list item(s) by index.
-
-        .. deprecated:: 0.8
-
-            This overriding form of __getitem__ will be removed in the 3rd
-            release after 0.8. The metadata can be fetched via the named
-            attributes.
-        """
-        # Only a string can be a metadata key. Checking other keys against
-        # the dict would fail for slices, which are unhashable before
-        # Python 3.12.
-        if isinstance(key, str) and key in self._metadata:
-            if key == "item_list":
-                message = """
-                Calling [\'item_list\'] on search results to obtain the objects
-                is no longer necessary, since the object returned from searches
-                now is a list. This deprecated way of getting the items will
-                be removed from the third release after 0.8."""
-            else:
-                message = """
-                Getting metadata items by indexing the search result like a
-                dictionary [\'{0}\'] is deprecated. Please use the named
-                attribute {1}.{0} instead. The deprecated way of retrieving the
-                metadata will be removed from the third release after
-                0.8""".format(key, self.__class__.__name__)
-            message = textwrap.dedent(message).replace("\n", " ").lstrip()
-            warnings.warn(message, stacklevel=2)
-            return self._metadata[key]
-        else:
-            return super().__getitem__(key)
 
     @property
     def number_returned(self):
