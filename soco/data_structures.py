@@ -32,7 +32,7 @@ from functools import lru_cache
 import logging
 import re
 from typing import NamedTuple, Optional
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlsplit
 
 import lxml.etree as ET
 
@@ -40,7 +40,6 @@ from .exceptions import DIDLMetadataError
 from .uri import (
     PLAYLIST_TRACK_SCHEMES,
     is_direct_favorite_scheme,
-    playback_scheme,
     service_account_from_uri,
 )
 from .utils import really_unicode, first_cap
@@ -92,7 +91,7 @@ def playlist_track_from_queue(item, playlist_id):
         not isinstance(item, DidlMusicTrack)
         or item.parent_id != "Q:0"
         or not item.resources
-        or playback_scheme(item.get_uri()) not in PLAYLIST_TRACK_SCHEMES
+        or urlsplit(item.get_uri() or "").scheme not in PLAYLIST_TRACK_SCHEMES
     ):
         return item
 

@@ -65,12 +65,6 @@ SOURCES = {
 }
 
 
-def playback_scheme(uri):
-    """Return the scheme as written, or an empty string if the colon is missing."""
-    scheme, separator, _ = (uri or "").partition(":")
-    return scheme if separator else ""
-
-
 def is_direct_favorite_scheme(scheme):
     """Return whether the URI alone identifies a directly played favorite."""
     return scheme in DIRECT_FAVORITE_SCHEMES or scheme.startswith("x-sonosapi-radio")

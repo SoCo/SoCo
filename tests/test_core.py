@@ -1621,6 +1621,7 @@ class TestAVTransport:
         [
             "x-sonos-http:librarytrack%3ai.abc.mp4?sid=204&flags=8232&sn=2",
             "x-sonos-http:song%3a123.mp4?sid=204&flags=8232&sn=1",
+            "X-Sonos-Http:Song.mp4?sid=204&sn=1",
             "x-sonos-http:server:4:15308:track.mp4?sid=212&flags=24616&sn=9",
             "x-sonos-spotify:spotify%3atrack%3aabc?sid=9&flags=8224&sn=3",
             "x-sonosapi-hls-static:song%3a1814436323?sid=204&flags=8232&sn=5",
