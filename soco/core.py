@@ -10,6 +10,7 @@ import re
 import socket
 import urllib.parse
 from functools import wraps
+from typing import Dict, Optional
 from xml.parsers.expat import ExpatError
 from xml.sax.saxutils import escape
 
@@ -454,7 +455,7 @@ class SoCo(_SocoSingletonBase):
         """Return the network endpoint used to identify a player instance."""
         return (ip_address, int(port))
 
-    def __init__(self, ip_address, port=1400):
+    def __init__(self, ip_address: str, port: int = 1400) -> None:
         # Note: Creation of a SoCo instance should be as cheap and quick as
         # possible. Do not make any network calls here
         super().__init__()
@@ -890,7 +891,9 @@ class SoCo(_SocoSingletonBase):
             [("InstanceID", 0), ("CrossfadeMode", crossfade_value)]
         )
 
-    def ramp_to_volume(self, volume, ramp_type="SLEEP_TIMER_RAMP_TYPE"):
+    def ramp_to_volume(
+        self, volume: int, ramp_type: str = "SLEEP_TIMER_RAMP_TYPE"
+    ) -> int:
         """Smoothly change the volume.
 
         There are three ramp types available:
@@ -932,7 +935,7 @@ class SoCo(_SocoSingletonBase):
         )
         return int(response["RampTime"])
 
-    def set_relative_volume(self, relative_volume):
+    def set_relative_volume(self, relative_volume: int) -> int:
         """Adjust the volume up or down by a relative amount.
 
         If the adjustment causes the volume to overshoot the maximum value
@@ -964,7 +967,7 @@ class SoCo(_SocoSingletonBase):
         return int(response["NewVolume"])
 
     @only_on_master
-    def play_from_queue(self, index, start=True):
+    def play_from_queue(self, index: int, start: bool = True) -> None:
         """Play a track from the queue by index.
 
         The index number is required as an argument, where the first index
@@ -995,7 +998,7 @@ class SoCo(_SocoSingletonBase):
             self.play()
 
     @only_on_master
-    def play(self, **kwargs):
+    def play(self, **kwargs: object) -> None:
         """Play the currently selected track.
 
         Args:
@@ -1130,7 +1133,7 @@ class SoCo(_SocoSingletonBase):
         return False
 
     @only_on_master
-    def pause(self):
+    def pause(self) -> None:
         """Pause the currently playing track.
 
         Raises:
@@ -1141,7 +1144,7 @@ class SoCo(_SocoSingletonBase):
         self.avTransport.Pause([("InstanceID", 0), ("Speed", 1)])
 
     @only_on_master
-    def stop(self):
+    def stop(self) -> None:
         """Stop the currently playing track."""
         self.avTransport.Stop([("InstanceID", 0), ("Speed", 1)])
 
@@ -1151,7 +1154,7 @@ class SoCo(_SocoSingletonBase):
         self.avTransport.EndDirectControlSession([("InstanceID", 0)])
 
     @only_on_master
-    def seek(self, position=None, track=None):
+    def seek(self, position: Optional[str] = None, track: Optional[int] = None) -> None:
         """Seek to a given position.
 
         You can seek both a relative position in the current track and a track
@@ -1202,7 +1205,7 @@ class SoCo(_SocoSingletonBase):
             )
 
     @only_on_master
-    def next(self):
+    def next(self) -> None:
         """Go to the next track.
 
         Keep in mind that next() can return errors
@@ -1214,7 +1217,7 @@ class SoCo(_SocoSingletonBase):
         self.avTransport.Next([("InstanceID", 0), ("Speed", 1)])
 
     @only_on_master
-    def previous(self):
+    def previous(self) -> None:
         """Go back to the previously played track.
 
         Keep in mind that previous() can return errors
@@ -1225,7 +1228,7 @@ class SoCo(_SocoSingletonBase):
         self.avTransport.Previous([("InstanceID", 0), ("Speed", 1)])
 
     @property
-    def mute(self):
+    def mute(self) -> bool:
         """bool: The speaker's mute state.
 
         True if muted, False otherwise.
@@ -1238,7 +1241,7 @@ class SoCo(_SocoSingletonBase):
         return bool(int(mute_state))
 
     @mute.setter
-    def mute(self, mute):
+    def mute(self, mute: bool) -> None:
         """Mute (or unmute) the speaker."""
         mute_value = "1" if mute else "0"
         self.renderingControl.SetMute(
@@ -1246,7 +1249,7 @@ class SoCo(_SocoSingletonBase):
         )
 
     @property
-    def volume(self):
+    def volume(self) -> int:
         """int: The speaker's volume.
 
         An integer between 0 and 100.
@@ -1262,7 +1265,7 @@ class SoCo(_SocoSingletonBase):
         return int(volume)
 
     @volume.setter
-    def volume(self, volume):
+    def volume(self, volume: int) -> None:
         """Set the speaker's volume."""
         volume = int(volume)
         volume = max(0, min(volume, 100))  # Coerce in range
@@ -2853,7 +2856,7 @@ class SoCo(_SocoSingletonBase):
             return None
         return bool(int(self._mic_enabled))
 
-    def get_current_track_info(self):
+    def get_current_track_info(self) -> Dict[str, str]:
         """Get information about the currently playing track.
 
         Returns:
@@ -3113,7 +3116,7 @@ class SoCo(_SocoSingletonBase):
         self._features = get_device_features(None)
         return None
 
-    def get_current_transport_info(self):
+    def get_current_transport_info(self) -> Dict[str, str]:
         """Get the current playback state.
 
         Returns:
