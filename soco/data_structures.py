@@ -87,7 +87,12 @@ def playlist_track_from_queue(item, playlist_id):
         or item.parent_id != "Q:0"
         or not item.resources
         or not (item.get_uri() or "").startswith(
-            ("x-sonos-http:", "x-sonosprog-http:", "x-sonos-spotify:")
+            (
+                "x-sonos-http:",
+                "x-sonosprog-http:",
+                "x-sonos-spotify:",
+                "x-sonosapi-hls-static:",
+            )
         )
     ):
         return item

@@ -1622,6 +1622,7 @@ class TestAVTransport:
             "x-sonos-http:song%3a123.mp4?sid=204&flags=8232&sn=1",
             "x-sonos-http:server:4:15308:track.mp4?sid=212&flags=24616&sn=9",
             "x-sonos-spotify:spotify%3atrack%3aabc?sid=9&flags=8224&sn=3",
+            "x-sonosapi-hls-static:song%3a1814436323?sid=204&flags=8232&sn=5",
         ],
     )
     def test_save_queue_track(self, moco, uri):
@@ -1647,7 +1648,7 @@ class TestAVTransport:
         args = dict(add.call_args[0][0])
         saved = from_didl_string(args["EnqueuedURIMetaData"])[0]
         assert saved.parent_id == "SQ:1"
-        assert saved.item_id.startswith("SQ:1/x-sonos-")
+        assert saved.item_id.startswith("SQ:1/x-sonos")
         assert saved.item_id.endswith(
             ":AA%20%26%20B%3A%20%E9%9B%AA,Artist%5C,%20Guest,One%5C%5CTwo,0000003817,0"
         )
