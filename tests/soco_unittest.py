@@ -224,10 +224,13 @@ class GetCurrentTrackInfo(unittest.TestCase):
         # the test_get doc string
         self.info_keys = sorted(
             [
+                "account_serial",
+                "service_id",
                 "album",
                 "artist",
                 "title",
                 "uri",
+                "metadata",
                 "playlist_position",
                 "duration",
                 "album_art",
@@ -237,8 +240,8 @@ class GetCurrentTrackInfo(unittest.TestCase):
 
     def test_get(self):
         """Test if the return value is a dictionary and contains the following
-        keys: album, artist, title, uri, playlist_position, duration,
-        album_art and position
+        keys: account_serial, service_id, album, artist, title, uri, metadata,
+        playlist_position, duration, album_art and position
         """
         info = SOCO.get_current_track_info()
         self.assertIsInstance(info, dict, "Returned info is not a dict")

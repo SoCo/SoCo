@@ -76,3 +76,32 @@ def test_radio_album_art(moco, stream_content, art_uri):
     track = moco.get_current_track_info()
     expected = f"http://{moco.ip_address}:1400{art_uri}" if art_uri else ""
     assert track["album_art"] == expected
+
+
+@pytest.mark.parametrize(
+    "uri, service_id, account_serial",
+    [
+        ("x-sonos-spotify:spotify%3atrack%3aabc?sid=9&flags=8224&sn=3", "9", "3"),
+        ("soco://track?sid=9&sn=3", "9", "3"),
+        ("x-rincon-cpcontainer:album?sid=9&sn=3", "9", "3"),
+        ("x-sonos-http:track.mp3?sn=0&sid=9", "9", "0"),
+        ("x-sonosapi-radio:ST:123?sid=2&flags=32", "2", ""),
+        ("x-sonosapi-stream:s1?sid=bad&sn=4", "", "4"),
+        ("x-sonosapi-stream:s1?sn=3", "", "3"),
+        ("x-sonos-http:track.mp3?sid=9&sn=-1", "9", ""),
+        ("https://example.com/song?sid=9&sn=3", "", ""),
+        ("", "", ""),
+    ],
+)
+def test_track_service_account(moco, uri, service_id, account_serial):
+    """Read the playback identifiers even without track metadata."""
+    moco.avTransport.GetPositionInfo.return_value = {
+        "Track": "1",
+        "TrackDuration": "0:03:00",
+        "RelTime": "0:00:01",
+        "TrackURI": uri,
+        "TrackMetaData": "",
+    }
+    track = moco.get_current_track_info()
+    assert track["service_id"] == service_id
+    assert track["account_serial"] == account_serial

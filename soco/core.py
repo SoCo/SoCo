@@ -27,6 +27,7 @@ from .data_structures import (
     DidlPlaylistContainer,
     DidlResource,
     Queue,
+    _service_account_from_uri,
     playlist_track_from_queue,
     to_didl_string,
 )
@@ -2589,10 +2590,10 @@ class SoCo(_SocoSingletonBase):
         Returns:
             dict: A dictionary containing information about the currently
             playing track: playlist_position, duration, title, artist, album,
-            position and an album_art link. ``playlist_position`` is the
-            1-based position of the track in the queue, as a string. Convert
-            it with ``int()`` and subtract one before passing it to
-            `play_from_queue`, which takes a 0-based index.
+            position, uri, metadata, album_art, service_id and account_serial.
+            ``playlist_position`` is the 1-based position of the track in the
+            queue, as a string. Convert it with ``int()`` and subtract one
+            before passing it to `play_from_queue`, which takes a 0-based index.
 
         If we're unable to return data for a field, we'll return an empty
         string. This can happen for all kinds of reasons so be sure to check
@@ -2619,6 +2620,9 @@ class SoCo(_SocoSingletonBase):
         track["playlist_position"] = response["Track"]
         track["duration"] = response["TrackDuration"]
         track["uri"] = response["TrackURI"]
+        service_id, serial = _service_account_from_uri(track["uri"])
+        track["service_id"] = str(service_id) if service_id is not None else ""
+        track["account_serial"] = str(serial) if serial is not None else ""
         track["position"] = response["RelTime"]
 
         metadata = response["TrackMetaData"]
