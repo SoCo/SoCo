@@ -19,7 +19,7 @@ import requests
 from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import ConnectTimeout, ReadTimeout
 
-from . import config, uri as playback_uri
+from . import config
 from .data_structures import (
     DidlFavorite,
     DidlMusicTrack,
@@ -61,6 +61,19 @@ from .services import (
     MR_ConnectionManager,
     Queue as QueueService,
     VirtualLineIn,
+)
+from .uri import (  # noqa: F401  # pylint: disable=unused-import
+    MUSIC_SRC_AIRPLAY,
+    MUSIC_SRC_LIBRARY,
+    MUSIC_SRC_LINE_IN,
+    MUSIC_SRC_NONE,
+    MUSIC_SRC_RADIO,
+    MUSIC_SRC_SPOTIFY_CONNECT,
+    MUSIC_SRC_TV,
+    MUSIC_SRC_UNKNOWN,
+    MUSIC_SRC_WEB_FILE,
+    SOURCES,
+    service_account_from_uri,
 )
 from .utils import (
     camel_to_underscore,
@@ -2880,7 +2893,7 @@ class SoCo(_SocoSingletonBase):
         track["playlist_position"] = response["Track"]
         track["duration"] = response["TrackDuration"]
         track["uri"] = response["TrackURI"]
-        service_id, serial = playback_uri.service_account_from_uri(track["uri"])
+        service_id, serial = service_account_from_uri(track["uri"])
         track["service_id"] = str(service_id) if service_id is not None else ""
         track["account_serial"] = str(serial) if serial is not None else ""
         track["position"] = response["RelTime"]
@@ -4056,18 +4069,6 @@ PLAY_MODES = {
 }
 # Inverse mapping of PLAY_MODES
 PLAY_MODE_BY_MEANING = {meaning: mode for mode, meaning in PLAY_MODES.items()}
-
-# Keep the existing soco.core imports available.
-MUSIC_SRC_LIBRARY = playback_uri.MUSIC_SRC_LIBRARY
-MUSIC_SRC_RADIO = playback_uri.MUSIC_SRC_RADIO
-MUSIC_SRC_WEB_FILE = playback_uri.MUSIC_SRC_WEB_FILE
-MUSIC_SRC_LINE_IN = playback_uri.MUSIC_SRC_LINE_IN
-MUSIC_SRC_TV = playback_uri.MUSIC_SRC_TV
-MUSIC_SRC_AIRPLAY = playback_uri.MUSIC_SRC_AIRPLAY
-MUSIC_SRC_SPOTIFY_CONNECT = playback_uri.MUSIC_SRC_SPOTIFY_CONNECT
-MUSIC_SRC_UNKNOWN = playback_uri.MUSIC_SRC_UNKNOWN
-MUSIC_SRC_NONE = playback_uri.MUSIC_SRC_NONE
-SOURCES = playback_uri.SOURCES
 
 # Soundbar product names
 SOUNDBARS = (
