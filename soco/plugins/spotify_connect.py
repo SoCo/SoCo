@@ -6,8 +6,8 @@ import requests
 
 from ..exceptions import MusicServiceAuthException, MusicServiceException
 from . import SoCoPlugin
+from .sharelink import SpotifyShare, SpotifyUSShare
 
-SPOTIFY_SERVICE_ID = 12
 # X-Sonos-Api-Key is a non-secret client identifier. The desktop app uses its
 # own generated ID; the player only checks presence/format. SoCo's fixed
 # identifier follows the protocol as designed, not as an exploit.
@@ -19,32 +19,38 @@ class SpotifyConnect(SoCoPlugin):
 
     name = "Spotify Connect"
 
-    def play(self, container, *, account_serial, timeout=10):
+    def play(self, container, *, account_serial=0, service_id=None, timeout=10):
         """Play a Spotify URI using the specified Sonos account.
 
         Args:
-            container: Spotify URI, e.g. ``spotify:playlist:...``.
-            account_serial: Numeric Sonos account serial.
+            container: Spotify URI or open.spotify.com link.
+            account_serial: Sonos account serial, or 0 for the default account.
+            service_id: Spotify service ID, overriding automatic selection.
             timeout: Request timeout in seconds.
 
         A successful request does not guarantee that playback has started.
         """
-        _, item_type, _ = container.split(":", 2)
+        container = SpotifyShare().canonical_uri(container, direct=True)
+        if not container:
+            raise ValueError("Expected a Spotify URI or open.spotify.com link")
+        _, item_type, _ = container.split(":")
 
         group = self.soco.group
         coordinator = group.coordinator
+        if service_id is None:
+            service_id = _spotify_service_id(coordinator)
         group_id = quote(group.uid, safe=":")
 
-        # The player treats containerMetadata as a fallback; Spotify's resolved
-        # container and track metadata replace it in Now Playing.
+        # Sonos rejects "track" as a loadContainer type. Let the player
+        # resolve the Spotify track URI using the generic container type.
         body = {
             "containerId": {
                 "objectId": container,
-                "serviceId": SPOTIFY_SERVICE_ID,
+                "serviceId": service_id,
                 "accountId": f"sn_{account_serial}",
             },
             "containerMetadata": {
-                "type": item_type,
+                "type": "container" if item_type == "track" else item_type,
                 "name": "Spotify",
                 "imageUrl": "",
                 "tags": [],
@@ -66,9 +72,21 @@ class SpotifyConnect(SoCoPlugin):
     def resume(self):
         """Resume the existing Spotify Connect session."""
         coordinator = self.soco.group.coordinator
-        return coordinator.play_uri(
-            f"x-sonos-vli:{coordinator.uid}:2,spotify:soco"
-        )
+        return coordinator.play_uri(f"x-sonos-vli:{coordinator.uid}:2,spotify:soco")
+
+
+def _spotify_service_id(coordinator):
+    """Get the Spotify service advertised by this group coordinator."""
+    services = coordinator.musicServices.ListAvailableServices()
+    types = services["AvailableServiceTypeList"].split(",")
+    spotify = {SpotifyShare().service_number(), SpotifyUSShare().service_number()}
+    available = {number for number in spotify if str(number) in types}
+    if not available:
+        raise MusicServiceException("Spotify is unavailable on this player")
+    if len(available) > 1:
+        raise ValueError("Pass service_id from the Spotify account's sid parameter")
+    # Sonos service types encode (service ID << 8) | 7.
+    return available.pop() >> 8
 
 
 def _check_response(response):

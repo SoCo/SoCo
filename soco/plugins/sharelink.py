@@ -82,13 +82,13 @@ class ShareClass:
 class SpotifyShare(ShareClass):
     """Spotify share class."""
 
-    def canonical_uri(self, uri):
-        match = re.search(
-            r"spotify.*[:/](album|episode|playlist|show|track)[:/](\w+)", uri
-        )
+    def canonical_uri(self, uri, *, direct=False):
+        kinds = "album|episode|playlist|show|track"
+        if direct:
+            kinds += "|artist|audiobook"
+        match = re.search(rf"spotify[^?#]*[:/]({kinds})[:/](\w+)", uri)
         if match:
-            return "spotify:" + match.group(1) + ":" + match.group(2)
-
+            return f"spotify:{match[1]}:{match[2]}"
         return None
 
     def service_number(self):

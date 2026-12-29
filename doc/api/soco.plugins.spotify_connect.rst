@@ -7,8 +7,9 @@ or resume an existing Spotify Connect session.
 Start playback
 --------------
 
-Create the plugin with a player or group coordinator. Pass a Spotify URI and
-the numeric Sonos account serial for the linked Spotify account:
+Create the plugin with a player or group coordinator. Pass a Spotify URI or an
+``open.spotify.com`` link. The player uses its default Spotify account unless
+you select one:
 
 .. code-block:: python
 
@@ -16,13 +17,19 @@ the numeric Sonos account serial for the linked Spotify account:
     from soco.plugins.spotify_connect import SpotifyConnect
 
     player = SoCo("192.168.1.42")
-    SpotifyConnect(player).play(
-        "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M",
-        account_serial=127,
-    )
+    SpotifyConnect(player).play("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M")
 
-``account_serial`` is the Sonos Spotify account number, not a Spotify
-username or password.
+For an individual track, pass its URI or link in the same way:
+
+.. code-block:: python
+
+    SpotifyConnect(player).play("spotify:track:4uLU6hMCjMI75M1A2tKUQC")
+
+The player resolves the track through Spotify Connect. Playback remains
+subject to the linked account's Spotify playback permissions.
+
+To select a particular linked account, pass its numeric Sonos account
+serial as ``account_serial``.
 
 Finding ``account_serial``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -34,15 +41,26 @@ reports:
 
 .. code-block:: python
 
-    track = speaker.get_current_track_info()
+    track = player.get_current_track_info()
     print(track["uri"])
     # e.g. ...?sid=12&flags=8224&sn=127
 
-The ``sn`` value is the serial (``127`` in this example). For Direct
-Control/VLI playback the track URI is ``x-sonos-vli:...``, so look at the
-resource URI inside ``track["metadata"]`` instead; it contains
-``...&amp;sn=127``. Automatic account discovery is proposed in the unmerged
-SoCo PR #1010 and is not part of this standalone plugin.
+Here ``sn=127`` identifies the account and ``sid=12`` identifies the service.
+These numbers are independent. If the group coordinator lists both Spotify
+services, pass the ``sid`` from the same URI explicitly:
+
+.. code-block:: python
+
+    SpotifyConnect(player).play(
+        "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M",
+        account_serial=127,
+        service_id=12,
+    )
+
+If the coordinator lists a single Spotify service, the plugin selects it
+automatically. A direct control URI (``x-sonos-vli:...``) may lack both
+values. Check the resource URI in the track metadata or play a track
+through the Sonos app using the desired account.
 
 The request sends the desktop HTTPS ``loadContainer`` command with the only
 required header, ``X-Sonos-Api-Key``. A successful response acknowledges the
@@ -62,8 +80,15 @@ container:
 
     SpotifyConnect(player).resume()
 
-Resume uses SOAP, leaves the Sonos queue intact, and lets Spotify control the
-account and playback context.
+The plugin selects the coordinator's Spotify source with SOAP and requests
+playback. It does not save a track, position or account. The result depends
+on the Spotify context still available to the player. A successful SOAP
+response alone does not mean that the previous track resumed.
+
+Unlike ShareLink, neither operation adds items to the Sonos queue. Use
+ShareLink when you want to build a Sonos queue.
+
+The plugin has been tested on S2. S1 compatibility is unverified.
 
 .. automodule:: soco.plugins.spotify_connect
     :members:
