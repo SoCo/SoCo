@@ -323,6 +323,8 @@ class TestGetCurrentTrackInfo:
 
     info_keys = sorted(
         [
+            "account_serial",
+            "service_id",
             "album",
             "artist",
             "title",
@@ -337,8 +339,8 @@ class TestGetCurrentTrackInfo:
 
     def test_get(self, soco):
         """Test that the return value is a dictionary and contains the following
-        keys: album, artist, title, uri, playlist_position, duration,
-        album_art and position.
+        keys: account_serial, service_id, album, artist, title, uri, metadata,
+        playlist_position, duration, album_art and position.
         """
         info = soco.get_current_track_info()
         assert isinstance(info, dict)

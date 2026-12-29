@@ -1117,6 +1117,22 @@ _DIRECT_FAVORITE_SCHEMES = {
 }
 
 
+def _service_account_from_uri(uri):
+    """Return the service ID and account serial from a Sonos playback URI."""
+    scheme = (uri or "").partition(":")[0]
+    if scheme in ("x-rincon-cpcontainer", "soco") or (
+        scheme and scheme.startswith(("x-sonos-", "x-sonosapi-", "x-sonosprog-"))
+    ):
+        params = dict(parse_qsl(urlsplit(uri).query))
+        sid = params.get("sid", "")
+        serial = params.get("sn", "")
+        return (
+            int(sid) if sid.isdecimal() else None,
+            int(serial) if serial.isdecimal() else None,
+        )
+    return None, None
+
+
 class MusicServiceSource(NamedTuple):
     """The provider item and account information stored in a Sonos favorite.
 
@@ -1240,16 +1256,10 @@ class DidlFavorite(DidlItem):
             return None
         item_id = unquote(reference.item_id[8:])
         descriptor = reference.desc or ""
-        scheme = self._playback_scheme()
-        if scheme in ("x-rincon-cpcontainer", "soco") or (
-            scheme and scheme.startswith(("x-sonos-", "x-sonosapi-", "x-sonosprog-"))
-        ):
-            params = dict(parse_qsl(urlsplit(self.get_uri()).query))
-            sid = params.get("sid", "")
-            serial = params.get("sn", "")
-            if sid.isdecimal():
-                serial_number = int(serial) if serial.isdecimal() else None
-                return MusicServiceSource(int(sid), item_id, serial_number, descriptor)
+        if self.is_playable:
+            service_id, serial = _service_account_from_uri(self.get_uri())
+            if service_id is not None:
+                return MusicServiceSource(service_id, item_id, serial, descriptor)
 
         match = re.match(r"SA_RINCON(\d+)_", descriptor)
         if match:
