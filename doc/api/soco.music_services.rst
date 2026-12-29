@@ -27,6 +27,13 @@ not download the images::
     for placement, urls in placements.items():
         print(placement, urls)
 
+.. note::
+
+   The catalog comes from Sonos's website, not the speaker, so these methods
+   need internet access. It isn't a documented Sonos API, and could change or
+   be withdrawn. The download is over 1 MB, so save the URLs you need instead
+   of looking them up repeatedly.
+
 Submodules
 ----------
 
