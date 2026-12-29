@@ -340,6 +340,7 @@ class SoCo(_SocoSingletonBase):
         sub_crossover
         sub_enabled
         sub_gain
+        sub_polarity
         is_subwoofer
         has_subwoofer
         channel
@@ -348,6 +349,9 @@ class SoCo(_SocoSingletonBase):
         loudness
         balance
         audio_delay
+        height_channel_level
+        surround_distance_left
+        surround_distance_right
         night_mode
         dialog_mode
         surround_enabled
@@ -1369,6 +1373,80 @@ class SoCo(_SocoSingletonBase):
         """
         self.renderingControl.ResetExtEQ([("InstanceID", 0), ("EQType", eq_type)])
 
+    def _get_eq(self, eq_type):
+        """Read an integer RenderingControl EQ setting."""
+        response = self.renderingControl.GetEQ([("InstanceID", 0), ("EQType", eq_type)])
+        return int(response["CurrentValue"])
+
+    def _set_eq(self, eq_type, value):
+        """Write one RenderingControl EQ setting."""
+        self.renderingControl.SetEQ(
+            [("InstanceID", 0), ("EQType", eq_type), ("DesiredValue", value)]
+        )
+
+    @property
+    def height_channel_level(self):
+        """int: Height channel level from -10 to 10, or None if unsupported.
+
+        Only available on players advertising height channel tuning.
+        """
+        if not self.features["HEIGHT_CHANNEL_TUNING"]:
+            return None
+        return self._get_eq("HeightChannelLevel")
+
+    @height_channel_level.setter
+    def height_channel_level(self, level):
+        if not self.features["HEIGHT_CHANNEL_TUNING"]:
+            raise NotSupportedException("This player does not support height tuning")
+        if (
+            isinstance(level, bool)
+            or not isinstance(level, int)
+            or not -10 <= level <= 10
+        ):
+            raise ValueError("Height channel level must be an integer from -10 to 10")
+        self._set_eq("HeightChannelLevel", level)
+
+    @property
+    def surround_distance_left(self):
+        """int: Left rear speaker distance from the listening position.
+
+        Set on the home theater source. The presets are 0 (over 10 ft),
+        1 (2 to 10 ft), and 2 (under 2 ft). Returns None on other players.
+        """
+        if not self.is_home_theater_source:
+            return None
+        return self._get_eq("AudioDelayLeftRear")
+
+    @surround_distance_left.setter
+    @only_on_soundbars
+    def surround_distance_left(self, distance):
+        self._set_surround_distance("AudioDelayLeftRear", distance)
+
+    @property
+    def surround_distance_right(self):
+        """int: Right rear speaker distance from the listening position.
+
+        Uses the same presets as :attr:`surround_distance_left`.
+        Returns None unless the player is a home theater source.
+        """
+        if not self.is_home_theater_source:
+            return None
+        return self._get_eq("AudioDelayRightRear")
+
+    @surround_distance_right.setter
+    @only_on_soundbars
+    def surround_distance_right(self, distance):
+        self._set_surround_distance("AudioDelayRightRear", distance)
+
+    def _set_surround_distance(self, eq_type, distance):
+        if (
+            isinstance(distance, bool)
+            or not isinstance(distance, int)
+            or distance not in (0, 1, 2)
+        ):
+            raise ValueError("Surround distance must be 0, 1 or 2")
+        self._set_eq(eq_type, distance)
+
     @property
     def surround_enabled(self):
         """bool: Reports if the home theater surround speakers are enabled.
@@ -1515,6 +1593,27 @@ class SoCo(_SocoSingletonBase):
                 ("DesiredValue", int(level)),
             ]
         )
+
+    @property
+    def sub_polarity(self):
+        """bool: True for inverted (180°) or False for normal (0°) Sub phase.
+
+        Returns None if the room has no Sub or wired subwoofer output.
+        Trueplay sets the phase automatically when enabled.
+        """
+        if not self.has_subwoofer:
+            return None
+        return bool(self._get_eq("SubPolarity"))
+
+    @sub_polarity.setter
+    def sub_polarity(self, inverted):
+        if not self.has_subwoofer:
+            raise NotSupportedException("This group does not have a subwoofer")
+        if not isinstance(inverted, bool):
+            raise ValueError("Sub polarity must be True or False")
+        if self.trueplay:
+            raise NotSupportedException("Trueplay controls Sub phase while enabled")
+        self._set_eq("SubPolarity", int(inverted))
 
     @property
     def balance(self):
