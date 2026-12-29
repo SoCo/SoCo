@@ -85,8 +85,35 @@ playback. It does not save a track, position or account. The result depends
 on the Spotify context still available to the player. A successful SOAP
 response alone does not mean that the previous track resumed.
 
+Pause and transport controls
+----------------------------
+
+For an active Connect session, use the normal SoCo transport methods:
+
+.. code-block:: python
+
+    player.pause()
+    player.play()
+    player.next()
+
+``player.play()`` resumes whichever source is currently selected. In
+contrast, ``SpotifyConnect.resume()`` switches the coordinator back to the
+Spotify virtual line-in source before sending Play. Use ``resume()`` when
+another source has taken over; use ``player.play()`` for an ordinary pause.
+
+On tested S2 players, ``player.stop()`` on a Connect session leaves the
+transport in ``PAUSED_PLAYBACK`` rather than ``STOPPED``. Use ``player.pause()``
+for normal pause control.
+
+Playback actions depend on the Spotify account and context. For example, a
+Free account may disallow seeking, skip-to-previous or disabling shuffle.
+The Sonos queue's play mode (``player.play_mode``, ``player.repeat`` and
+``player.shuffle``) does not control an active Spotify Connect session.
+
 Unlike ShareLink, neither operation adds items to the Sonos queue. Use
-ShareLink when you want to build a Sonos queue.
+ShareLink when you want to build a Sonos queue. Spotify Free accounts cannot
+play Spotify content from the Sonos queue on the tested firmware; use
+``SpotifyConnect.play()`` for Spotify playback.
 
 The plugin has been tested on S2. S1 compatibility is unverified.
 

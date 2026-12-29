@@ -70,7 +70,11 @@ class SpotifyConnect(SoCoPlugin):
         _check_response(response)
 
     def resume(self):
-        """Resume the existing Spotify Connect session."""
+        """Select the Spotify Connect source and resume its existing context.
+
+        Unlike ``player.play()``, this switches back to the Spotify virtual
+        line-in source if another source is currently selected.
+        """
         coordinator = self.soco.group.coordinator
         return coordinator.play_uri(f"x-sonos-vli:{coordinator.uid}:2,spotify:soco")
 
