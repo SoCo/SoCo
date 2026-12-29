@@ -1,7 +1,7 @@
 
 lint: soco
-	flake8 soco
-	flake8 tests
+	ruff check .
+	ruff format --check soco tests dev_tools
 	pylint soco
 
 test:

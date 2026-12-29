@@ -5,7 +5,7 @@ disable=
 #  consider-using-f-string - str.format sometimes more readable
 #  cyclic-import - doesn't test if both import on load
 #  duplicate-code - unavoidable
-#  format - handled by black
+#  format - handled by Ruff
 #  locally-disabled - it spams too much
 #  too-many-* - can harm readability
 #  too-few-* - can harm readability
