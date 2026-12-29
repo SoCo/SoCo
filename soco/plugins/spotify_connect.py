@@ -35,11 +35,9 @@ class SpotifyConnect(SoCoPlugin):
             raise ValueError("Expected a Spotify URI or open.spotify.com link")
         _, item_type, _ = container.split(":")
 
-        group = self.soco.group
-        coordinator = group.coordinator
+        coordinator = self.soco.group.coordinator
         if service_id is None:
             service_id = _spotify_service_id(coordinator)
-        group_id = quote(group.uid, safe=":")
 
         # Sonos rejects "track" as a loadContainer type. Let the player
         # resolve the Spotify track URI using the generic container type.
@@ -57,17 +55,12 @@ class SpotifyConnect(SoCoPlugin):
             },
             "playOnCompletion": True,
         }
-
-        response = requests.post(
-            f"https://{coordinator.ip_address}:1443/api/v1/groups/"
-            f"{group_id}/playback/loadContainer",
-            json=body,
-            headers={"X-Sonos-Api-Key": DIRECT_CONTROL_API_KEY},
+        self._post(
+            "/playback/loadContainer",
+            body,
             timeout=timeout,
-            verify=False,
-            allow_redirects=False,
+            operation="Failed to load Spotify container",
         )
-        _check_response(response)
 
     def resume(self):
         """Select the Spotify Connect source and resume its existing context.
@@ -77,6 +70,127 @@ class SpotifyConnect(SoCoPlugin):
         """
         coordinator = self.soco.group.coordinator
         return coordinator.play_uri(f"x-sonos-vli:{coordinator.uid}:2,spotify:soco")
+
+    def playback_status(self, timeout=10):
+        """Return the player's Spotify Connect playback status and capabilities."""
+        return self._get("/playback", timeout=timeout).json()
+
+    def play_modes(self, timeout=10):
+        """Return the current Spotify Connect play modes."""
+        return self.playback_status(timeout=timeout).get("playModes", {})
+
+    def set_play_modes(
+        self,
+        *,
+        repeat=None,
+        repeat_one=None,
+        shuffle=None,
+        crossfade=None,
+        timeout=10,
+    ):
+        """Change one or more Spotify Connect play modes.
+
+        Only modes permitted by the player and Spotify account can change.
+        The player can return success while ignoring a disallowed mode, so
+        the resulting modes are read back and returned.
+        """
+        modes = {}
+        for name, value in (
+            ("repeat", repeat),
+            ("repeatOne", repeat_one),
+            ("shuffle", shuffle),
+            ("crossfade", crossfade),
+        ):
+            if value is not None:
+                modes[name] = bool(value)
+        if not modes:
+            return self.play_modes(timeout=timeout)
+        self._post("/playback/playMode", {"playModes": modes}, timeout=timeout)
+        return self.play_modes(timeout=timeout)
+
+    def play_current(self, timeout=10):
+        """Resume the current Spotify Connect transport."""
+        self._post("/playback/play", timeout=timeout)
+
+    def pause(self, timeout=10):
+        """Pause the current Spotify Connect transport."""
+        self._post("/playback/pause", timeout=timeout)
+
+    def toggle_play_pause(self, timeout=10):
+        """Toggle Spotify Connect play/pause."""
+        self._post("/playback/togglePlayPause", timeout=timeout)
+
+    def next(self, timeout=10):
+        """Skip to the next Spotify Connect track."""
+        self._post("/playback/skipToNextTrack", timeout=timeout)
+
+    def previous(self, timeout=10):
+        """Skip to the previous Spotify Connect track."""
+        self._post("/playback/skipToPreviousTrack", timeout=timeout)
+
+    def skip_to_track(self, track_number, timeout=10):
+        """Skip to a track number within the current Spotify context."""
+        self._post(
+            "/playback/skipToTrack",
+            {"trackNumber": track_number},
+            timeout=timeout,
+        )
+
+    def skip_back(self, *, delta_milliseconds=None, timeout=10):
+        """Skip backwards in the current Spotify Connect item."""
+        body = {}
+        if delta_milliseconds is not None:
+            body["deltaMillis"] = delta_milliseconds
+        self._post("/playback/skipBack", body, timeout=timeout)
+
+    def seek(self, position_milliseconds, timeout=10):
+        """Seek to an absolute position in the current Spotify item."""
+        self._post(
+            "/playback/seek",
+            {"positionMillis": position_milliseconds},
+            timeout=timeout,
+        )
+
+    def seek_relative(self, delta_milliseconds, timeout=10):
+        """Seek relative to the current Spotify item position."""
+        self._post(
+            "/playback/seekRelative",
+            {"deltaMillis": delta_milliseconds},
+            timeout=timeout,
+        )
+
+    def _url(self, path):
+        group = self.soco.group
+        coordinator = group.coordinator
+        group_id = quote(group.uid, safe=":")
+        return (
+            f"https://{coordinator.ip_address}:1443/api/v1/groups/" f"{group_id}{path}"
+        )
+
+    def _get(self, path, timeout=10):
+        response = requests.get(
+            self._url(path),
+            headers={"X-Sonos-Api-Key": DIRECT_CONTROL_API_KEY},
+            timeout=timeout,
+            verify=False,
+            allow_redirects=False,
+        )
+        _check_response(response)
+        return response
+
+    def _post(
+        self, path, body=None, timeout=10, operation="Spotify Connect request failed"
+    ):
+        response = requests.post(
+            self._url(path),
+            json={} if body is None else body,
+            headers={"X-Sonos-Api-Key": DIRECT_CONTROL_API_KEY},
+            timeout=timeout,
+            verify=False,
+            allow_redirects=False,
+        )
+        _check_response(response, operation)
+        return response
 
 
 def _spotify_service_id(coordinator):
@@ -93,7 +207,7 @@ def _spotify_service_id(coordinator):
     return available.pop() >> 8
 
 
-def _check_response(response):
+def _check_response(response, operation="Spotify Connect request failed"):
     """Raise an exception if the player rejected the request."""
     if 200 <= response.status_code < 300:
         return
@@ -118,6 +232,5 @@ def _check_response(response):
         raise MusicServiceAuthException("The controller is not authorized")
 
     raise MusicServiceException(
-        f"Failed to load Spotify container: "
-        f"{reason or code or response.status_code}"
+        f"{operation}: {reason or code or response.status_code}"
     )
