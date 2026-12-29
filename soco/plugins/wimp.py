@@ -1,6 +1,12 @@
 # pylint: disable=star-args
 
-"""Plugin for the Wimp music service (Service ID 20)"""
+"""Plugin for the WiMP music service (service ID 20).
+
+.. deprecated:: 0.34
+
+   WiMP was folded into TIDAL in 2015. This plugin targets the original
+   WiMP service and does not support the TIDAL integration on Sonos.
+"""
 
 import locale
 import socket
@@ -163,6 +169,10 @@ class Wimp(SoCoPlugin):
             -jeg-ikke-logge-p%C3%A5-WiMP-med-min-Sonos-n%C3%A5r-jeg-har-et
             -gyldigt-abonnement->`_ (In Danish)
         """
+        warnings.warn(
+            "The WiMP plugin is deprecated. WiMP was discontinued in 2015.",
+            stacklevel=2,
+        )
         super().__init__(soco)
 
         # Instantiate variables

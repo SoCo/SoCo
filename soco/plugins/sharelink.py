@@ -84,7 +84,7 @@ class SpotifyShare(ShareClass):
 
     def canonical_uri(self, uri):
         match = re.search(
-            r"spotify.*[:/](album|episode|playlist|show|track)[:/](\w+)", uri
+            r"spotify[^?#]*[:/](album|episode|playlist|show|track)[:/](\w+)", uri
         )
         if match:
             return "spotify:" + match.group(1) + ":" + match.group(2)
@@ -113,7 +113,8 @@ class TIDALShare(ShareClass):
 
     def canonical_uri(self, uri):
         match = re.search(
-            r"https://(?:listen\.)?tidal.*[:/](album|track|playlist)[:/]([\w-]+)", uri
+            r"https://(?:listen\.)?tidal[^?#]*[:/](album|track|playlist)[:/]([\w-]+)",
+            uri,
         )
         if match:
             return "tidal:" + match.group(1) + ":" + match.group(2)
@@ -135,7 +136,7 @@ class DeezerShare(ShareClass):
 
     def canonical_uri(self, uri):
         match = re.search(
-            r"https://(?:www\.)?deezer.*[:/](album|track|playlist)[:/]([\w-]+)", uri
+            r"https://(?:www\.)?deezer[^?#]*[:/](album|track|playlist)[:/]([\w-]+)", uri
         )
         if match:
             return "deezer:" + match.group(1) + ":" + match.group(2)
