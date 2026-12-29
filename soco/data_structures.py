@@ -32,11 +32,17 @@ from functools import lru_cache
 import logging
 import re
 from typing import NamedTuple, Optional
-from urllib.parse import parse_qsl, quote, unquote, urlsplit
+from urllib.parse import quote, unquote
 
 import lxml.etree as ET
 
 from .exceptions import DIDLMetadataError
+from .uri import (
+    PLAYLIST_TRACK_SCHEMES,
+    is_direct_favorite_scheme,
+    playback_scheme,
+    service_account_from_uri,
+)
 from .utils import really_unicode, first_cap
 from .xml import XML, ns_tag
 from .data_structure_quirks import apply_object_quirks, apply_resource_quirks
@@ -86,14 +92,7 @@ def playlist_track_from_queue(item, playlist_id):
         not isinstance(item, DidlMusicTrack)
         or item.parent_id != "Q:0"
         or not item.resources
-        or not (item.get_uri() or "").startswith(
-            (
-                "x-sonos-http:",
-                "x-sonosprog-http:",
-                "x-sonos-spotify:",
-                "x-sonosapi-hls-static:",
-            )
-        )
+        or playback_scheme(item.get_uri()) not in PLAYLIST_TRACK_SCHEMES
     ):
         return item
 
@@ -1116,36 +1115,6 @@ class DidlAudioBroadcastFavorite(DidlAudioBroadcast):
     item_class = "object.item.audioItem.audioBroadcast.sonos-favorite"
 
 
-# Desktop controllers route these schemes directly. Static HLS
-# (x-sonosapi-hls-static) goes through the queue.
-_DIRECT_FAVORITE_SCHEMES = {
-    "hls-aac",
-    "hls-radio",
-    "x-rincon-buzzer",
-    "x-rincon-mp3radio",
-    "x-rincon-stream",
-    "x-sonos-htastream",
-    "x-sonosapi-hls",
-    "x-sonosapi-stream",
-}
-
-
-def _service_account_from_uri(uri):
-    """Return the service ID and account serial from a Sonos playback URI."""
-    scheme = (uri or "").partition(":")[0]
-    if scheme in ("x-rincon-cpcontainer", "soco") or (
-        scheme and scheme.startswith(("x-sonos-", "x-sonosapi-", "x-sonosprog-"))
-    ):
-        params = dict(parse_qsl(urlsplit(uri).query))
-        sid = params.get("sid", "")
-        serial = params.get("sn", "")
-        return (
-            int(sid) if sid.isdecimal() else None,
-            int(serial) if serial.isdecimal() else None,
-        )
-    return None, None
-
-
 class MusicServiceSource(NamedTuple):
     """The provider item and account information stored in a Sonos favorite.
 
@@ -1206,12 +1175,9 @@ class DidlFavorite(DidlItem):
             DIDLMetadataError: If the referenced item cannot be read.
         """
         scheme = self._playback_scheme()
-        if scheme is None or scheme in _DIRECT_FAVORITE_SCHEMES:
+        if scheme is None or is_direct_favorite_scheme(scheme):
             return False
-        return not (
-            scheme.startswith("x-sonosapi-radio")
-            or isinstance(self.reference, (DidlAudioBook, DidlAudioBroadcast))
-        )
+        return not isinstance(self.reference, (DidlAudioBook, DidlAudioBroadcast))
 
     # The resMD tag contains the metadata of the Didl object referenced by this
     # favorite. For user convenience, we will parse this metadata and make the
@@ -1270,7 +1236,7 @@ class DidlFavorite(DidlItem):
         item_id = unquote(reference.item_id[8:])
         descriptor = reference.desc or ""
         if self.is_playable:
-            service_id, serial = _service_account_from_uri(self.get_uri())
+            service_id, serial = service_account_from_uri(self.get_uri())
             if service_id is not None:
                 return MusicServiceSource(service_id, item_id, serial, descriptor)
 
