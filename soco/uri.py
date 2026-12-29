@@ -78,7 +78,7 @@ def is_direct_favorite_scheme(scheme):
 
 def service_account_from_uri(uri):
     """Return the service ID and account serial from a Sonos playback URI."""
-    scheme = playback_scheme(uri)
+    scheme = (uri or "").partition(":")[0]
     if scheme in ("x-rincon-cpcontainer", "soco") or scheme.startswith(
         ("x-sonos-", "x-sonosapi-", "x-sonosprog-")
     ):
