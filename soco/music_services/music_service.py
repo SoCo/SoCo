@@ -31,7 +31,8 @@ import json
 import requests
 from xmltodict import parse
 
-from .. import discovery
+from .. import config, discovery
+from ..cache import Cache
 from ..exceptions import MusicServiceException, MusicServiceAuthException
 from .data_structures import parse_response, MusicServiceItem
 from .token_store import JsonFileTokenStore
@@ -423,6 +424,7 @@ class MusicService:
     """
 
     _music_services_data = None
+    _logo_cache = Cache(default_timeout=300)
 
     def __init__(
         self, service_name, token_store=None, device=None, *, account_serial=0
@@ -597,6 +599,66 @@ class MusicService:
             list: A list of strings.
         """
         return [service["Name"] for service in cls._get_music_services_data().values()]
+
+    @classmethod
+    def _get_logo_catalog(cls, cache=None):
+        """Group the Sonos logo catalog by service type and placement."""
+        if cache is None:
+            cache = cls._logo_cache
+        url = "https://update-services.sonos.com/services/mslogo.xml"
+        logos = cache.get(url)
+        if logos is not None:
+            return logos
+
+        response = requests.get(url, timeout=config.REQUEST_TIMEOUT)
+        response.raise_for_status()
+        logos = {}
+        for section in XML.fromstring(response.content):
+            for service in section:
+                placements = logos.setdefault(service.attrib["id"], {})
+                for image in service:
+                    placement = image.attrib["placement"]
+                    priority = int(image.get("priority", 0))
+                    placements.setdefault(placement, []).append((priority, image.text))
+        cache.put(logos, url)
+        return logos
+
+    @classmethod
+    def get_service_logos(cls, cache=None):
+        """Return all logo URLs without requiring a speaker or an account.
+
+        Args:
+            cache (Cache, optional): Cache to use instead of the shared
+                five-minute logo cache.
+
+        Returns:
+            dict: Service type strings mapped to placements, each with a list
+            of URLs in catalog order. Use `get_logo_url` to select one.
+        """
+        return {
+            service_type: {
+                placement: [url for _, url in images]
+                for placement, images in placements.items()
+            }
+            for service_type, placements in cls._get_logo_catalog(cache).items()
+        }
+
+    def get_logo_url(self, placement="square"):
+        """Return the preferred URL for a logo placement, or None if unavailable.
+
+        A placement such as "square:medium" falls back to "square".
+        """
+        placements = self._get_logo_catalog().get(self.service_type, {})
+        best_priority = -1
+        logo = None
+        # On ties, keep the first image from the most specific placement.
+        while placement:
+            for priority, url in placements.get(placement, ()):
+                if priority > best_priority:
+                    best_priority = priority
+                    logo = url
+            placement = placement.rpartition(":")[0]
+        return logo
 
     @classmethod
     def get_data_for_name(cls, service_name):

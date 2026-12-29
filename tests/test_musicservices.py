@@ -1,11 +1,14 @@
 """Tests for the music_service module."""
 
 import logging
+from time import time
 from unittest import mock
 from xml.etree import ElementTree
 import pytest
+import requests
 
 import soco.soap
+from soco.cache import TimedCache
 from soco.exceptions import MusicServiceException
 from soco.music_services.accounts import Account
 from soco.music_services.data_structures import form_uri, get_class
@@ -237,6 +240,81 @@ def test_initialise_services():
         == "http://sonos-pmap.ws.sonos.com/deezer_pmap.4.xml"
     )
     assert deezer["ServiceType"] == "519"
+
+
+@pytest.fixture
+def logo_catalog(requests_mock, request):
+    MusicService._logo_cache.clear()
+    request.addfinalizer(MusicService._logo_cache.clear)
+    return requests_mock
+
+
+def test_service_logos(logo_catalog):
+    catalog = logo_catalog.get(
+        "https://update-services.sonos.com/services/mslogo.xml",
+        text="""<images>
+          <sized>
+            <service id="3079">
+              <image placement="square">https://example.com/icon.svg</image>
+              <image placement="square">https://example.com/icon.png</image>
+              <image placement="square:small">https://example.com/small.png</image>
+            </service>
+            <service id="2311">
+              <image placement="square">https://example.com/other.png</image>
+            </service>
+          </sized>
+          <presentationmap>
+            <service id="3079">
+              <image placement="AttributionFullLogo">https://example.com/a.svg</image>
+            </service>
+          </presentationmap>
+        </images>""",
+    )
+    logos = MusicService.get_service_logos()
+    assert logos == {
+        "3079": {
+            "square": ["https://example.com/icon.svg", "https://example.com/icon.png"],
+            "square:small": ["https://example.com/small.png"],
+            "AttributionFullLogo": ["https://example.com/a.svg"],
+        },
+        "2311": {"square": ["https://example.com/other.png"]},
+    }
+    logos["3079"]["square"].clear()
+    assert len(MusicService.get_service_logos()["3079"]["square"]) == 2
+    assert catalog.call_count == 1
+    with mock.patch("soco.cache.time", return_value=time() + 301):
+        MusicService.get_service_logos()
+    assert catalog.call_count == 2
+
+
+def test_logo_placement(logo_catalog):
+    logo_catalog.get(
+        "https://update-services.sonos.com/services/mslogo.xml",
+        text="""<images><sized><service id="2311">
+          <image placement="square">base.png</image>
+          <image placement="square:medium">first.svg</image>
+          <image placement="square:medium">second.png</image>
+          <image placement="BrandLogo-v2:small">small.svg</image>
+          <image placement="BrandLogo-v2" priority="1">brand.svg</image>
+        </service></sized></images>""",
+    )
+    service = MusicService("Spotify")
+    assert service.get_logo_url() == "base.png"
+    assert service.get_logo_url("square:medium") == "first.svg"
+    assert service.get_logo_url("square:x-large") == "base.png"
+    assert service.get_logo_url("BrandLogo-v2:small") == "brand.svg"
+    assert service.get_logo_url("AttributionBrandmark") is None
+
+
+def test_service_logos_retry_after_http_error(requests_mock):
+    cache = TimedCache(default_timeout=60)
+    url = "https://update-services.sonos.com/services/mslogo.xml"
+    requests_mock.get(url, [{"status_code": 503}, {"text": "<images/>"}])
+    with pytest.raises(requests.HTTPError):
+        MusicService.get_service_logos(cache=cache)
+    assert cache.get(url) is None
+    assert MusicService.get_service_logos(cache=cache) == {}
+    assert cache.get(url) == {}
 
 
 def test_get_data_for_name():
