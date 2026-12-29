@@ -2366,6 +2366,80 @@ class TestRenderingControl:
             else:
                 raise Exception("unhandled type %s" % type)
 
+    @pytest.mark.parametrize(
+        "prop,eq_type,values,invalid",
+        [
+            ("surround_distance_left", "AudioDelayLeftRear", (0, 1, 2), (-1, 3)),
+            ("surround_distance_right", "AudioDelayRightRear", (0, 1, 2), (-1, 3)),
+            ("height_channel_level", "HeightChannelLevel", (-10, 0, 10), (-11, 11)),
+        ],
+    )
+    def test_home_theater_eq(self, moco, prop, eq_type, values, invalid):
+        """Check independent rear channels, signed height and valid presets."""
+        moco._features = {
+            "HT_SOURCE": prop.startswith("surround_"),
+            "HEIGHT_CHANNEL_TUNING": prop == "height_channel_level",
+        }
+        rc = moco.renderingControl
+        args = [("InstanceID", 0), ("EQType", eq_type)]
+        for value in (*invalid, None, True, 1.0, "1"):
+            with pytest.raises(ValueError):
+                setattr(moco, prop, value)
+        rc.SetEQ.assert_not_called()
+        for value in values:
+            setattr(moco, prop, value)
+            rc.SetEQ.assert_called_with(args + [("DesiredValue", value)])
+            rc.GetEQ.return_value = {"CurrentValue": str(value)}
+            assert getattr(moco, prop) == value
+            rc.GetEQ.assert_called_with(args)
+
+    @pytest.mark.parametrize(
+        "prop,value",
+        [
+            ("surround_distance_left", 0),
+            ("surround_distance_right", 2),
+            ("height_channel_level", 1),
+            ("sub_polarity", True),
+        ],
+    )
+    def test_unsupported_home_theater_eq(self, moco, prop, value):
+        """An EQ read can return a default on unsupported speakers."""
+        moco._features = {
+            "HT_SOURCE": prop == "height_channel_level",
+            "HEIGHT_CHANNEL_TUNING": None,
+        }
+        with mock.patch.object(SoCo, "has_subwoofer", False):
+            assert getattr(moco, prop) is None
+            with pytest.raises(NotSupportedException):
+                setattr(moco, prop, value)
+        moco.renderingControl.GetEQ.assert_not_called()
+        moco.renderingControl.SetEQ.assert_not_called()
+
+    def test_sub_polarity(self, moco):
+        """Trueplay manages phase, but the current setting can still be read."""
+        rc = moco.renderingControl
+        args = [("InstanceID", 0), ("EQType", "SubPolarity")]
+        with mock.patch.object(SoCo, "has_subwoofer", True):
+            rc.GetRoomCalibrationStatus.return_value = {
+                "RoomCalibrationAvailable": "1",
+                "RoomCalibrationEnabled": "1",
+            }
+            rc.GetEQ.return_value = {"CurrentValue": "1"}
+            assert moco.sub_polarity is True
+            rc.GetEQ.assert_called_once_with(args)
+            with pytest.raises(NotSupportedException):
+                moco.sub_polarity = False
+            rc.GetRoomCalibrationStatus.return_value["RoomCalibrationEnabled"] = "0"
+            for invalid in ("0", 180, None):
+                with pytest.raises(ValueError):
+                    moco.sub_polarity = invalid
+            rc.SetEQ.assert_not_called()
+            for inverted in (True, False):
+                moco.sub_polarity = inverted
+                rc.SetEQ.assert_called_with(args + [("DesiredValue", int(inverted))])
+                rc.GetEQ.return_value = {"CurrentValue": str(int(inverted))}
+                assert moco.sub_polarity is inverted
+
 
 class TestDeviceProperties:
     @pytest.mark.parametrize("source", ["Line", "TV", "RCA", "LINEIN0", "LINEIN1"])
