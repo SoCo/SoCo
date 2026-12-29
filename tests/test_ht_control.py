@@ -238,9 +238,9 @@ def test_learning_request_without_http_timeout(theater, requests_mock, monkeypat
     "method,args,action,error_code,description",
     [
         ("identify_ir_remote", (60001,), "IdentifyIRRemote", 402, "Invalid Args"),
-        ("identify_ir_remote", (), "IdentifyIRRemote", 801, "IR operation timed out"),
+        ("identify_ir_remote", (), "IdentifyIRRemote", 801, "IR capture"),
         ("identify_ir_remote", (), "IdentifyIRRemote", 802, "not found in database"),
-        ("learn_ir_code", ("VolUp",), "LearnIRCode", 801, "IR operation timed out"),
+        ("learn_ir_code", ("VolUp",), "LearnIRCode", 801, "IR capture"),
         ("learn_ir_code", ("VolUp", 60001), "LearnIRCode", 402, "Invalid Args"),
         (
             "commit_learned_ir_codes",
@@ -312,7 +312,7 @@ def test_invalid_button_name(theater, requests_mock, code):
 def test_ht_fault_map_is_service_specific(theater):
     """IR errors must not replace the meanings used by other services."""
     assert theater.htControl.UPNP_ERRORS[801] == (
-        "IR operation timed out or code submission failed"
+        "IR capture or code submission failed"
     )
     assert theater.htControl.UPNP_ERRORS[802] == "IR remote code not found in database"
     assert (

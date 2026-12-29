@@ -846,7 +846,7 @@ class HTControl(Service):
         super().__init__(soco)
         self.UPNP_ERRORS.update(
             {
-                801: "IR operation timed out or code submission failed",
+                801: "IR capture or code submission failed",
                 802: "IR remote code not found in database",
                 803: "Not all required IR codes have been learned",
             }

@@ -1769,8 +1769,8 @@ class SoCo(_SocoSingletonBase):
     def learn_ir_code(self, code, timeout_ms=0):
         """Learn an individual infrared remote button.
 
-        Call once for each of ``VolUp``, ``VolDown`` and ``VolMute``, pressing
-        the corresponding button on the remote when prompted by the caller.
+        Call once for each of ``VolUp``, ``VolDown`` and ``VolMute``. During
+        each call, press the corresponding button three times.
         Save the learned codes using :meth:`commit_learned_ir_codes`. Do not
         overlap learning calls for the same player.
 
@@ -1785,7 +1785,8 @@ class SoCo(_SocoSingletonBase):
         Raises:
             NotSupportedException: If the player does not advertise HTControl.
             ValueError: If code is not one of the three supported button names.
-            SoCoUPnPException: On failure, including 801 (timeout).
+            SoCoUPnPException: Error 801 can indicate a timeout or inconsistent
+                signals, for example if different buttons were pressed.
         """
         if not self.has_ht_control:
             raise NotSupportedException("This device does not support HTControl")
