@@ -244,20 +244,40 @@ def only_on_master(function):
     return inner_function
 
 
-def only_on_soundbars(function):
-    """Decorator to raise an exception on soundbar property access on non-soundbars."""
+def requires(attribute=None, *, feature=None):
+    """Require a player property or a named device feature.
 
-    @wraps(function)
-    def inner_function(self, *args, **kwargs):
-        if not self.is_home_theater_source:
+    Place above @property to return None for unsupported reads.
+    Place below @name.setter or on a method to raise NotSupportedException.
+    """
+    if (attribute is None) == (feature is None):
+        raise TypeError("Specify exactly one attribute or feature")
+
+    def decorate(target):
+        is_getter = isinstance(target, property)
+        function = target.fget if is_getter else target
+
+        @wraps(function)
+        def checked(self, *args, **kwargs):
+            supported = (
+                self.features[feature]
+                if feature is not None
+                else getattr(self, attribute)
+            )
+            if supported:
+                return function(self, *args, **kwargs)
+            if is_getter:
+                return None
             raise NotSupportedException(
-                "The device is not a soundbar and doesn't support %s."
-                % function.__name__
+                f"This device does not support {function.__name__}."
             )
 
-        return function(self, *args, **kwargs)
+        return target.getter(checked) if is_getter else checked
 
-    return inner_function
+    return decorate
+
+
+only_on_soundbars = requires("is_home_theater_source")
 
 
 # pylint: disable=R0904
@@ -1369,6 +1389,7 @@ class SoCo(_SocoSingletonBase):
         """
         self.renderingControl.ResetExtEQ([("InstanceID", 0), ("EQType", eq_type)])
 
+    @requires("is_home_theater_source")
     @property
     def surround_enabled(self):
         """bool: Reports if the home theater surround speakers are enabled.
@@ -1377,9 +1398,6 @@ class SoCo(_SocoSingletonBase):
 
         True if on, False if off, None if not supported.
         """
-        if not self.is_home_theater_source:
-            return None
-
         response = self.renderingControl.GetEQ(
             [("InstanceID", 0), ("EQType", "SurroundEnable")]
         )
@@ -1406,6 +1424,7 @@ class SoCo(_SocoSingletonBase):
         """bool: Does this player support tunable subwoofer crossover?"""
         return self._feature_or_model("TUNABLE_CROSSOVER", "sonos amp")
 
+    @requires("supports_sub_crossover")
     @property
     def sub_crossover(self):
         """int: Reports the current subwoofer crossover frequency in Hz.
@@ -1413,15 +1432,13 @@ class SoCo(_SocoSingletonBase):
         Only supported on players with tunable crossover. A Sub can report
         0, which is outside the usual 50-110 Hz range.
         """
-        if not self.supports_sub_crossover:
-            return None
-
         response = self.renderingControl.GetEQ(
             [("InstanceID", 0), ("EQType", "SubCrossover")]
         )
         return int(response["CurrentValue"])
 
     @sub_crossover.setter
+    @requires("supports_sub_crossover")
     def sub_crossover(self, frequency):
         """Set the subwoofer crossover frequency on a supported player.
 
@@ -1429,10 +1446,6 @@ class SoCo(_SocoSingletonBase):
             (50 to 110), or 0 to restore the value that a Sub can report
         :type frequency: int
         """
-        if not self.supports_sub_crossover:
-            message = "Subwoofer crossover not supported on this device."
-            raise NotSupportedException(message)
-
         if frequency != 0 and not 50 <= frequency <= 110:
             raise ValueError(
                 "Invalid value, must be 0 or an integer between 50 and 110 inclusive"
@@ -1446,31 +1459,26 @@ class SoCo(_SocoSingletonBase):
             ]
         )
 
+    @requires("has_subwoofer")
     @property
     def sub_enabled(self):
         """bool: Reports if the subwoofer is enabled.
 
         True if on, False if off, None if not supported.
         """
-        if not self.has_subwoofer:
-            return None
-
         response = self.renderingControl.GetEQ(
             [("InstanceID", 0), ("EQType", "SubEnable")]
         )
         return bool(int(response["CurrentValue"]))
 
     @sub_enabled.setter
+    @requires("has_subwoofer")
     def sub_enabled(self, enable):
         """Enable/disable the connected subwoofer.
 
         :param enable: Enable or disable the subwoofer
         :type enable: bool
         """
-        if not self.has_subwoofer:
-            message = "This group does not have a subwoofer"
-            raise NotSupportedException(message)
-
         self.renderingControl.SetEQ(
             [
                 ("InstanceID", 0),
@@ -1479,30 +1487,26 @@ class SoCo(_SocoSingletonBase):
             ]
         )
 
+    @requires("has_subwoofer")
     @property
     def sub_gain(self):
         """int: The current subwoofer gain level.
 
         Returns the current value or None if not supported.
         """
-        if not self.has_subwoofer:
-            return None
-
         response = self.renderingControl.GetEQ(
             [("InstanceID", 0), ("EQType", "SubGain")]
         )
         return int(response["CurrentValue"])
 
     @sub_gain.setter
+    @requires("has_subwoofer")
     def sub_gain(self, level):
         """Set the subwoofer gain level.
 
         :param level: Desired subwoofer gain level (-15 to 15)
         :type level: int
         """
-        if not self.has_subwoofer:
-            raise NotSupportedException("This group does not have a subwoofer")
-
         if not -15 <= level <= 15:
             raise ValueError(
                 "Invalid value, must be integer between -15 and 15 inclusive"
@@ -1559,21 +1563,20 @@ class SoCo(_SocoSingletonBase):
             [("InstanceID", 0), ("Channel", "RF"), ("DesiredVolume", right)]
         )
 
+    @requires("is_home_theater_source")
     @property
     def audio_delay(self):
         """int: The TV Dialog Sync audio delay.
 
         Returns the current value or None if not supported.
         """
-        if not self.is_home_theater_source:
-            return None
-
         response = self.renderingControl.GetEQ(
             [("InstanceID", 0), ("EQType", "AudioDelay")]
         )
         return int(response["CurrentValue"])
 
     @audio_delay.setter
+    @requires("is_home_theater_source")
     def audio_delay(self, delay):
         """Control the delay added to incoming audio sources. Also called
         TV Dialog Sync in Home Theater settings.
@@ -1583,10 +1586,6 @@ class SoCo(_SocoSingletonBase):
         :raises NotSupportedException: If device does not support audio delay.
         :raises ValueError: If provided delay is not an acceptable value.
         """
-        if not self.is_home_theater_source:
-            message = "This device does not support audio delay"
-            raise NotSupportedException(message)
-
         if not 0 <= delay <= 5:
             raise ValueError("invalid value, must be integer between 0 and 5 inclusive")
 
@@ -1598,15 +1597,13 @@ class SoCo(_SocoSingletonBase):
             ]
         )
 
+    @requires("is_home_theater_source")
     @property
     def night_mode(self):
         """bool: The speaker's night mode.
 
         True if on, False if off, None if not supported.
         """
-        if not self.is_home_theater_source:
-            return None
-
         response = self.renderingControl.GetEQ(
             [("InstanceID", 0), ("EQType", "NightMode")]
         )
@@ -1630,15 +1627,13 @@ class SoCo(_SocoSingletonBase):
             ]
         )
 
+    @requires("is_home_theater_source")
     @property
     def dialog_mode(self):
         """bool: The speaker's dialog mode.
 
         True if on, False if off, None if not supported.
         """
-        if not self.is_home_theater_source:
-            return None
-
         response = self.renderingControl.GetEQ(
             [("InstanceID", 0), ("EQType", "DialogLevel")]
         )
@@ -1662,6 +1657,7 @@ class SoCo(_SocoSingletonBase):
             ]
         )
 
+    @requires("is_home_theater_source")
     @property
     def surround_full_volume_enabled(self):
         """Return True if surround full volume is enabled for surround music
@@ -1671,9 +1667,6 @@ class SoCo(_SocoSingletonBase):
 
         Note: does not apply to TV playback.
         """
-        if not self.is_home_theater_source:
-            return None
-
         response = self.renderingControl.GetEQ(
             [("InstanceID", 0), ("EQType", "SurroundMode")]
         )
@@ -1706,13 +1699,11 @@ class SoCo(_SocoSingletonBase):
         """Convenience surround_full_volume_enabled setter to match raw Sonos API."""
         self.surround_full_volume_enabled = value
 
+    @requires("is_home_theater_source")
     @property
     def surround_volume_tv(self):
         """Get the relative volume for surround speakers in TV
         playback mode. Ranges from -15 to +15."""
-        if not self.is_home_theater_source:
-            return None
-
         response = self.renderingControl.GetEQ(
             [("InstanceID", 0), ("EQType", "SurroundLevel")]
         )
@@ -1745,14 +1736,12 @@ class SoCo(_SocoSingletonBase):
         """Convenience setter for surround_volume_tv to match raw Sonos API."""
         self.surround_volume_tv = relative_volume
 
+    @requires("is_home_theater_source")
     @property
     def surround_volume_music(self):
         """Return the relative volume for surround speakers in music mode,
         in the range -15 to +15.
         """
-        if not self.is_home_theater_source:
-            return None
-
         response = self.renderingControl.GetEQ(
             [("InstanceID", 0), ("EQType", "MusicSurroundLevel")]
         )
@@ -1794,21 +1783,20 @@ class SoCo(_SocoSingletonBase):
         """Convenience wrapper for dialog_mode setter to match raw Sonos API."""
         self.dialog_mode = dialog_level
 
+    @requires("supports_multilevel_speech_enhancement")
     @property
     def speech_enhance_enabled(self):
         """bool: The speaker's speech enhancement mode.
 
         True if on, False if off, None if not supported.
         """
-        if not self.supports_multilevel_speech_enhancement:
-            return None
-
         response = self.renderingControl.GetEQ(
             [("InstanceID", 0), ("EQType", "SpeechEnhanceEnabled")]
         )
         return bool(int(response["CurrentValue"]))
 
     @speech_enhance_enabled.setter
+    @requires("supports_multilevel_speech_enhancement")
     def speech_enhance_enabled(self, speech_mode):
         """Switch on/off the Ultra soundbar speech enhancement.
 
@@ -1817,10 +1805,6 @@ class SoCo(_SocoSingletonBase):
         :raises NotSupportedException: If the device does not support
         speech enhancement.
         """
-        if not self.supports_multilevel_speech_enhancement:
-            raise NotSupportedException(
-                "The device does not support speech_enhance_enabled."
-            )
         self.renderingControl.SetEQ(
             [
                 ("InstanceID", 0),
@@ -1829,6 +1813,7 @@ class SoCo(_SocoSingletonBase):
             ]
         )
 
+    @requires("supports_multilevel_speech_enhancement")
     @property
     def speech_enhance_level(self):
         """int: The Ultra soundbar speech enhancement level.
@@ -1840,15 +1825,13 @@ class SoCo(_SocoSingletonBase):
         Note that setting `dialog_mode` or `dialog_level` to True sets
         this level to 1.
         """
-        if not self.supports_multilevel_speech_enhancement:
-            return None
-
         response = self.renderingControl.GetEQ(
             [("InstanceID", 0), ("EQType", "DialogLevel")]
         )
         return int(response["CurrentValue"])
 
     @speech_enhance_level.setter
+    @requires("supports_multilevel_speech_enhancement")
     def speech_enhance_level(self, level):
         """Set the Ultra soundbar speech enhancement level.
 
@@ -1858,10 +1841,6 @@ class SoCo(_SocoSingletonBase):
         speech enhancement levels.
         :raises ValueError: If the level is out of range.
         """
-        if not self.supports_multilevel_speech_enhancement:
-            raise NotSupportedException(
-                "The device does not support speech_enhance_level."
-            )
         if not 0 <= level <= 4:
             raise ValueError("Value must be [0, 4]")
         self.renderingControl.SetEQ(
@@ -1918,6 +1897,7 @@ class SoCo(_SocoSingletonBase):
             ]
         )
 
+    @requires("is_home_theater_source")
     @property
     def soundbar_audio_input_format_code(self):
         """Return audio input format code as reported by the device.
@@ -1930,13 +1910,11 @@ class SoCo(_SocoSingletonBase):
         See also :func:`soundbar_audio_input_format` for obtaining a
         human-readable description of the format.
         """
-        if not self.is_home_theater_source:
-            return None
-
         response = self.deviceProperties.GetZoneInfo()
 
         return int(response["HTAudioIn"])
 
+    @requires("is_home_theater_source")
     @property
     def soundbar_audio_input_format(self):
         """Return a string presentation of the audio input format.
@@ -1947,9 +1925,6 @@ class SoCo(_SocoSingletonBase):
 
         See also :func:`soundbar_audio_input_format_code` for the raw value.
         """
-        if not self.is_home_theater_source:
-            return None
-
         format_code = self.soundbar_audio_input_format_code
 
         return _decode_audio_input_format(format_code)

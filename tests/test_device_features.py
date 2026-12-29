@@ -4,6 +4,7 @@ from unittest import mock
 
 import pytest
 
+from soco.core import requires
 from soco.device_features import FEATURE_GROUP_TO_MAP, get_device_features
 from soco.exceptions import NotSupportedException
 from soco.xml import XML
@@ -377,3 +378,60 @@ def test_sub_crossover(moco, requests_mock, model, word, supported):
         with pytest.raises(NotSupportedException):
             moco.sub_crossover = 90
         moco.renderingControl.SetEQ.assert_not_called()
+
+
+def test_requires_feature():
+    """A flag can be absent or change after refreshing the description."""
+
+    class Player:
+        @requires(feature="HEIGHT_CHANNEL_TUNING")
+        @property
+        def level(self):
+            """Current height level."""
+            return self._level
+
+        @level.setter
+        @requires(feature="HEIGHT_CHANNEL_TUNING")
+        def level(self, value):
+            self._level = value
+
+    player = Player()
+    for flag in (None, False):
+        player.features = {"HEIGHT_CHANNEL_TUNING": flag}
+        assert player.level is None
+        with pytest.raises(NotSupportedException, match="does not support level"):
+            player.level = 5
+        assert not hasattr(player, "_level")
+
+    player.features["HEIGHT_CHANNEL_TUNING"] = True
+    player.level = 5
+    assert player.level == 5
+    assert Player.level.__doc__ == "Current height level."
+
+
+def test_requires_subwoofer(moco):
+    """Recheck the room topology on every read and write."""
+    with mock.patch.object(
+        type(moco), "has_subwoofer", new_callable=mock.PropertyMock
+    ) as has_sub:
+        has_sub.return_value = False
+        assert moco.sub_gain is None
+        with pytest.raises(NotSupportedException, match="does not support sub_gain"):
+            moco.sub_gain = 2
+        moco.renderingControl.GetEQ.assert_not_called()
+        moco.renderingControl.SetEQ.assert_not_called()
+
+        has_sub.return_value = True
+        moco.renderingControl.GetEQ.return_value = {"CurrentValue": "2"}
+        assert moco.sub_gain == 2
+        moco.sub_gain = 3
+        moco.renderingControl.SetEQ.assert_called_once_with(
+            [("InstanceID", 0), ("EQType", "SubGain"), ("DesiredValue", 3)]
+        )
+
+
+def test_requires_exactly_one_check():
+    with pytest.raises(TypeError):
+        requires()
+    with pytest.raises(TypeError):
+        requires("has_subwoofer", feature="SUB")
