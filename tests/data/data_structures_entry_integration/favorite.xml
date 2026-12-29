@@ -1,0 +1,11 @@
+<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">
+  <item id="FV:2/1" parentID="FV:2" restricted="false">
+    <dc:title>359 - North Americana</dc:title>
+    <upnp:class>object.itemobject.item.sonos-favorite</upnp:class>
+    <r:ordinal>0</r:ordinal>
+    <res protocolInfo="x-sonosapi-hls:*:*:*">x-sonosapi-hls:live%3a9468?sid=37&amp;flags=8480&amp;sn=1</res>
+    <upnp:albumArtURI>https://ce-sonos.siriusxm.com/image/aem/85/8591f2f47ee35f4bfd88e8107913ea6a_1699375270.jpeg.600.png</upnp:albumArtURI>
+    <r:type>instantPlay</r:type>
+    <r:resMD>&lt;DIDL-Lite xmlns=&quot;urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/&quot; xmlns:dc=&quot;http://purl.org/dc/elements/1.1/&quot; xmlns:upnp=&quot;urn:schemas-upnp-org:metadata-1-0/upnp/&quot; xmlns:r=&quot;urn:schemas-rinconnetworks-com:metadata-1-0/&quot;&gt;&lt;item parentID=&quot;100820e4live_category%3a00000000-0000-0000-0000-000000000000&quot; restricted=&quot;false&quot; id=&quot;10092120live%3a9468&quot;&gt;&lt;dc:title&gt;359 - North Americana&lt;/dc:title&gt;&lt;res protocolInfo=&quot;x-sonosapi-hls:*:*:*&quot;&gt;x-sonosapi-hls:live%3a9468?sid=37&amp;amp;flags=8480&amp;amp;sn=1&lt;/res&gt;&lt;upnp:class&gt;object.item.audioItem.audioBroadcast&lt;/upnp:class&gt;&lt;desc id=&quot;cdudn&quot; nameSpace=&quot;urn:schemas-rinconnetworks-com:metadata-1-0/&quot;&gt;SA_RINCON9479_X_#Svc9479-example&lt;/desc&gt;&lt;/item&gt;&lt;/DIDL-Lite&gt;</r:resMD>
+  </item>
+</DIDL-Lite>
