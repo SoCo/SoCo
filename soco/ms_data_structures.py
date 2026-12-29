@@ -20,6 +20,7 @@ from .xml import NAMESPACES, XML, ns_tag
 warnings.warn(
     "The soco.ms_data_structures module is deprecated and will be removed in a "
     "future version. Use soco.music_services.data_structures instead.",
+    DeprecationWarning,
     stacklevel=2,
 )
 
