@@ -33,5 +33,6 @@ Submodules
    soco.snapshot
    soco.soap
    soco.update
+   soco.uri
    soco.utils
    soco.xml

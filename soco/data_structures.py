@@ -32,7 +32,7 @@ from functools import lru_cache
 import logging
 import re
 from typing import NamedTuple, Optional
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import quote, unquote
 
 import lxml.etree as ET
 
@@ -91,8 +91,12 @@ def playlist_track_from_queue(item, playlist_id):
         not isinstance(item, DidlMusicTrack)
         or item.parent_id != "Q:0"
         or not item.resources
-        or urlsplit(item.get_uri() or "").scheme not in PLAYLIST_TRACK_SCHEMES
     ):
+        return item
+
+    uri = item.get_uri() or ""
+    scheme, separator, _ = uri.partition(":")
+    if not separator or scheme.lower() not in PLAYLIST_TRACK_SCHEMES:
         return item
 
     def field(value, size):
@@ -125,9 +129,7 @@ def playlist_track_from_queue(item, playlist_id):
     )
     track = copy(item)
     track.parent_id = playlist_id
-    track.item_id = (
-        f"{playlist_id}/{quote(item.get_uri(), safe='')}:{quote(record, safe=',')}"
-    )
+    track.item_id = f"{playlist_id}/{quote(uri, safe='')}:{quote(record, safe=',')}"
     if len(track.item_id) > 1024:
         # Only the suffix is read. The full URI is already in the resource.
         encoded = quote(record, safe=",\\")

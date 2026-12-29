@@ -1731,6 +1731,7 @@ class TestAVTransport:
             "x-sonosapi-stream:station?sid=1",
             "x-sonosapi-hls-static",
             "x-sonosapi-hls-static-other:track",
+            "http://[bad/x",
         ],
     )
     def test_playlist_unhandled_uri(self, uri):
