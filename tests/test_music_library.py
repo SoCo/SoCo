@@ -408,6 +408,8 @@ class TestMusicLibrary:
             ("HTTPS://example.com/art.jpg", "HTTPS://example.com/art.jpg"),
             ("//cdn.example.com/art.jpg", "http://cdn.example.com/art.jpg"),
             ("/getaa?u=artwork", None),  # relative to the speaker
+            # Malformed absolute link: returned unchanged, must not raise
+            ("http://[bad/x", "http://[bad/x"),
         ],
     )
     def test_build_album_art_full_uri(self, moco, url, expected):

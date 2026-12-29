@@ -130,7 +130,10 @@ class MusicLibrary:
         # does not include the ipaddress. URI schemes are
         # case-insensitive, and a protocol-relative URI inherits
         # the speaker's scheme rather than its host.
-        if urlsplit(url).scheme.lower() in ("http", "https"):
+        # A plain prefix check (not urlsplit) so a malformed link such
+        # as "http://[bad/x" is returned unchanged instead of raising
+        # ValueError and failing the caller.
+        if url.lower().startswith(("http:", "https:")):
             return url
         if url.startswith("//"):
             return urlsplit(self.soco.base_url).scheme + ":" + url
