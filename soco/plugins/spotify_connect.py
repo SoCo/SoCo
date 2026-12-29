@@ -14,10 +14,18 @@ from .sharelink import SpotifyShare, SpotifyUSShare
 DIRECT_CONTROL_API_KEY = "SOCO-DIRECTPLAY"
 
 
+API_PREFIX = "/api/v1"
+LEGACY_API_PREFIX = "/api"
+
+
 class SpotifyConnect(SoCoPlugin):
     """Control Spotify Connect playback for a Sonos group."""
 
     name = "Spotify Connect"
+
+    def __init__(self, soco):
+        super().__init__(soco)
+        self._api_prefix = None
 
     def play(self, container, *, account_serial=0, service_id=None, timeout=10):
         """Play a Spotify URI using the specified Sonos account.
@@ -159,38 +167,73 @@ class SpotifyConnect(SoCoPlugin):
             timeout=timeout,
         )
 
-    def _url(self, path):
+    def _url(self, path, prefix):
         group = self.soco.group
         coordinator = group.coordinator
         group_id = quote(group.uid, safe=":")
         return (
-            f"https://{coordinator.ip_address}:1443/api/v1/groups/" f"{group_id}{path}"
+            f"https://{coordinator.ip_address}:1443{prefix}/groups/" f"{group_id}{path}"
         )
 
-    def _get(self, path, timeout=10):
-        response = requests.get(
-            self._url(path),
-            headers={"X-Sonos-Api-Key": DIRECT_CONTROL_API_KEY},
-            timeout=timeout,
-            verify=False,
-            allow_redirects=False,
+    def _request(
+        self,
+        method,
+        path,
+        body=None,
+        timeout=10,
+        operation="Spotify Connect request failed",
+    ):
+        prefixes = (
+            (self._api_prefix,)
+            if self._api_prefix
+            else (
+                API_PREFIX,
+                LEGACY_API_PREFIX,
+            )
         )
-        _check_response(response)
-        return response
+        last_response = None
+        for index, prefix in enumerate(prefixes):
+            url = self._url(path, prefix)
+            headers = {"X-Sonos-Api-Key": DIRECT_CONTROL_API_KEY}
+            if method == "GET":
+                response = requests.get(
+                    url,
+                    headers=headers,
+                    timeout=timeout,
+                    verify=False,
+                    allow_redirects=False,
+                )
+            else:
+                response = requests.post(
+                    url,
+                    json={} if body is None else body,
+                    headers=headers,
+                    timeout=timeout,
+                    verify=False,
+                    allow_redirects=False,
+                )
+            if response.status_code == 404 and index == 0 and len(prefixes) > 1:
+                # S1 firmware registers the same routes without the v1 segment.
+                last_response = response
+                continue
+            _check_response(response, operation)
+            self._api_prefix = prefix
+            return response
+        _check_response(last_response, operation)
+
+    def _get(self, path, timeout=10):
+        return self._request("GET", path, timeout=timeout)
 
     def _post(
         self, path, body=None, timeout=10, operation="Spotify Connect request failed"
     ):
-        response = requests.post(
-            self._url(path),
-            json={} if body is None else body,
-            headers={"X-Sonos-Api-Key": DIRECT_CONTROL_API_KEY},
+        return self._request(
+            "POST",
+            path,
+            body=body,
             timeout=timeout,
-            verify=False,
-            allow_redirects=False,
+            operation=operation,
         )
-        _check_response(response, operation)
-        return response
 
 
 def _spotify_service_id(coordinator):

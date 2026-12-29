@@ -146,7 +146,24 @@ queue methods or ShareLink to build a Sonos queue. Spotify Free accounts
 cannot play Spotify content from the Sonos queue on the tested firmware;
 use ``SpotifyConnect.play()`` for Spotify playback.
 
-The plugin has been tested on S2. S1 compatibility is unverified.
+Firmware compatibility
+----------------------
+
+The plugin has been tested live on S2 (Play:1 build ``86.8-78270``).
+
+S1 (Play:1 build ``57.23-83121``) is analyzed statically only. Its local
+playback API provides playback status, play, pause, toggle, play mode,
+skip-to-next, skip-to-previous, seek, seek-relative and load-container routes.
+It does not provide ``skip_to_track()``, ``skip_back()`` or
+``/playback/content``, and its playback status does not include
+``canSkipToPrevious``. The plugin falls back from ``/api/v1/...`` to
+``/api/...`` when the former returns HTTP 404, matching the S1 route layout.
+
+S1's ``loadContainer`` rejects an explicit ``track`` container type.
+Similarly to S2, the plugin sends the generic ``container`` type for tracks.
+On S1, Spotify Free accounts take the Connect path for converted types; for
+other account tiers the static routing only qualifies the playlist
+``x-rincon-cpcontainer`` case.
 
 .. automodule:: soco.plugins.spotify_connect
     :members:
