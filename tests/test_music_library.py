@@ -402,6 +402,19 @@ class TestMusicLibrary:
     def test_build_track_album_art_invalid_wmp(self, moco, uri):
         assert moco.music_library.build_track_album_art_uri(uri) is None
 
+    @pytest.mark.parametrize(
+        "url,expected",
+        [
+            ("HTTPS://example.com/art.jpg", "HTTPS://example.com/art.jpg"),
+            ("//cdn.example.com/art.jpg", "http://cdn.example.com/art.jpg"),
+            ("/getaa?u=artwork", None),  # relative to the speaker
+        ],
+    )
+    def test_build_album_art_full_uri(self, moco, url, expected):
+        if expected is None:
+            expected = moco.base_url + url
+        assert moco.music_library.build_album_art_full_uri(url) == expected
+
     def test_search_track_no_result(self, moco):
         moco.contentDirectory.reset_mock()
         # Browse returns an exception if the artist can't be found

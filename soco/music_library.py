@@ -127,10 +127,14 @@ class MusicLibrary:
             str: An absolute URI.
         """
         # Add on the full album art link, as the URI version
-        # does not include the ipaddress
-        if not url.startswith(("http:", "https:")):
-            url = self.soco.base_url + url
-        return url
+        # does not include the ipaddress. URI schemes are
+        # case-insensitive, and a protocol-relative URI inherits
+        # the speaker's scheme rather than its host.
+        if urlsplit(url).scheme.lower() in ("http", "https"):
+            return url
+        if url.startswith("//"):
+            return urlsplit(self.soco.base_url).scheme + ":" + url
+        return self.soco.base_url + url
 
     def build_track_album_art_uri(self, track_uri):
         """Build the speaker's artwork URL for a track's playback URI.
