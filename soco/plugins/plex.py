@@ -27,17 +27,17 @@ Requires:
         >>> plugin.play_now(artist)     # Play all tracks from an artist
         >>> plugin.add_to_queue(track)  # Add track to the end of queue
         >>> pos = plugin.add_to_queue([album, playlist])  # Enqueue multiple
-        >>> s.play_from_queue(pos)      # Play items just enqueued
+        >>> s.play_from_queue(pos - 1)  # Play items just enqueued
 """
 
 from urllib.parse import quote
 
-from ..core import to_didl_string
 from ..data_structures import (
     DidlMusicAlbum,
     DidlMusicArtist,
     DidlMusicTrack,
     DidlPlaylistContainer,
+    to_didl_string,
 )
 from ..exceptions import SoCoException
 from ..music_services import MusicService
@@ -126,31 +126,21 @@ class PlexPlugin(SoCoPlugin):
                 remaining tracks throughout the queue.
 
         Returns:
-            int: The index of the first item added to the queue.
+            int: The one-based position of the first item added to the queue.
         """
         # Handle a list of Plex media items
         if isinstance(plex_media, list):
-            position_result = first_added_position = None
-
-            # If inserting into the queue, repeatedly insert the items in reverse order
-            media_items = reversed(plex_media) if (as_next or position) else plex_media
-
+            # Insert in reverse order at a fixed position to preserve list order.
+            inserting = as_next or position
+            media_items = reversed(plex_media) if inserting else plex_media
+            first = last = None
             for media_item in media_items:
-                if as_next or position:
-                    # Insert each item at the initial queue position in reverse order
-                    position_result = self.add_to_queue(
-                        media_item,
-                        as_next=as_next,
-                        position=(first_added_position or position),
-                    )
-                else:
-                    # Append each item to the end of the queue in order
-                    position_result = self.add_to_queue(media_item)
-                first_added_position = first_added_position or position_result
-
-            if not as_next:
-                return first_added_position
-            return position_result
+                last = self.add_to_queue(media_item, position, as_next, **kwargs)
+                if first is None:
+                    first = last
+                    if inserting:
+                        position = first
+            return last if as_next else first
 
         plex_server = plex_media._server  # pylint: disable=protected-access
         try:

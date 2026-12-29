@@ -5,18 +5,17 @@
 
 import time
 
-from soco import SoCo
+from soco.discovery import any_soco
 from soco.plugins import SoCoPlugin
 
 
 def main():
-    speakers = [speaker.ip_address for speaker in SoCo.discover()]
-
-    if not speakers:
+    speaker = any_soco()
+    if speaker is None:
         print("no speakers found, exiting.")
         return
 
-    soco = SoCo(speakers[0])
+    soco = speaker.group.coordinator
 
     # get a plugin by name (eg from a config file)
     myplugin = SoCoPlugin.from_name(
