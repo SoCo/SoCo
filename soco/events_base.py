@@ -1,9 +1,3 @@
-# pylint: disable=not-context-manager
-
-# NOTE: The pylint not-context-manager warning is disabled pending the fix of
-# a bug in pylint. See https://github.com/PyCQA/pylint/issues/782
-
-
 """Base classes used by :py:mod:`soco.events` and
 :py:mod:`soco.events_twisted`."""
 
@@ -24,7 +18,7 @@ from .exceptions import DIDLMetadataError, SoCoException, SoCoFault, EventParseE
 from .utils import camel_to_underscore
 from .xml import XML
 
-log = logging.getLogger(__name__)  # pylint: disable=C0103
+log = logging.getLogger(__name__)
 
 # Evented variables whose values contain credentials. The
 # ThirdPartyMediaServersX blob holds the household's music service accounts,
@@ -321,7 +315,7 @@ class EventNotifyHandlerBase:
         else:
             log.info("No service registered for %s", sid)
 
-    # pylint: disable=missing-docstring
+    # pylint: disable=missing-function-docstring
     def log_event(self, seq, service_id, timestamp):
         raise NotImplementedError
 
@@ -379,7 +373,6 @@ class EventListenerBase:
         self.stop_listening(self.address)
         log.debug("Event Listener stopped")
 
-    # pylint: disable=missing-docstring
     def listen(self, ip_address):
         """Start the event listener listening on the local machine.
         This method is called by `start`.
@@ -396,7 +389,6 @@ class EventListenerBase:
         """
         raise NotImplementedError
 
-    # pylint: disable=missing-docstring
     def stop_listening(self, address):
         """Stop the listener.
 
@@ -490,7 +482,6 @@ class SubscriptionBase:
         # NT: upnp:event
         # TIMEOUT: Second-requested subscription duration (optional)
 
-        # pylint: disable=unbalanced-tuple-unpacking
         ip_address, port = self.event_listener.address
 
         if config.EVENT_ADVERTISE_IP:
@@ -503,7 +494,6 @@ class SubscriptionBase:
         if requested_timeout is not None:
             headers["TIMEOUT"] = f"Second-{requested_timeout}"
 
-        # pylint: disable=missing-docstring
         def success(headers):
             self.sid = headers["sid"]
             timeout = headers["timeout"]
@@ -585,7 +575,6 @@ class SubscriptionBase:
         if requested_timeout is not None:
             headers["TIMEOUT"] = f"Second-{requested_timeout}"
 
-        # pylint: disable=missing-docstring
         def success(headers):
             timeout = headers["timeout"]
             # According to the spec, timeout can be "infinite" or "second-123"
@@ -631,7 +620,7 @@ class SubscriptionBase:
         # SID: uuid:subscription UUID
         headers = {"SID": self.sid}
 
-        # pylint: disable=missing-docstring, unused-argument
+        # pylint: disable=unused-argument
         def success(*arg):
             log.debug(
                 "Unsubscribed from %s, sid: %s",
@@ -660,7 +649,6 @@ class SubscriptionBase:
 
         """
         if hasattr(self, "callback"):
-            # pylint: disable=no-member
             callback = self.callback
         else:
             callback = None
@@ -672,7 +660,6 @@ class SubscriptionBase:
             except Exception as ex:  # pylint: disable=broad-exception-caught
                 log.warning("Error putting event %s, ex=%s", event, ex)
 
-    # pylint: disable=missing-docstring
     def _auto_renew_start(self, interval):
         """Starts the auto_renew thread.
 
@@ -682,7 +669,6 @@ class SubscriptionBase:
         """
         raise NotImplementedError
 
-    # pylint: disable=missing-docstring
     def _auto_renew_cancel(self):
         """Cancels the auto_renew thread.
 
@@ -692,7 +678,6 @@ class SubscriptionBase:
         """
         raise NotImplementedError
 
-    # pylint: disable=missing-docstring
     def _request(self, method, url, headers, success, unconditional=None):
         """Send a HTTP request
 
@@ -714,7 +699,6 @@ class SubscriptionBase:
         """
         raise NotImplementedError
 
-    # pylint: disable=missing-docstring
     def _cancel_subscription(self, msg=None):
         # unregister subscription
         # pylint: disable=no-member

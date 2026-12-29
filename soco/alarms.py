@@ -268,7 +268,7 @@ class Alarms(_SocoSingletonBase):
         if self.household_id is None:
             return discovery.any_soco()
         cls = config.SOCO_CLASS
-        # pylint: disable=no-member, protected-access
+        # pylint: disable=protected-access
         for zone in list(cls._instances.get(cls._class_group, {}).values()):
             if zone is exclude:
                 continue

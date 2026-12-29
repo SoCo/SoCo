@@ -229,7 +229,7 @@ def any_soco(allow_network_scan=False, **network_scan_kwargs):
     """
 
     cls = config.SOCO_CLASS
-    # pylint: disable=no-member, protected-access
+    # pylint: disable=protected-access
     try:
         # Try to get the first pre-existing soco instance we know about,
         # as long as it is visible (i.e. not a bridge etc). Otherwise,

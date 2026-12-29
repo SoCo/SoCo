@@ -1,5 +1,3 @@
-# pylint: disable=star-args, fixme, import-outside-toplevel
-
 # pylint: disable=bad-mcs-classmethod-argument
 
 """
@@ -640,7 +638,6 @@ class DidlObject(metaclass=DidlMetaClass):
         # Not all properties referred to there are catered for, since Sonos
         # does not use some of them.
 
-        # pylint: disable=super-on-old-class
         super().__init__()
         self.title = title
         self.parent_id = parent_id
@@ -674,7 +671,7 @@ class DidlObject(metaclass=DidlMetaClass):
             setattr(self, key, value)
 
     @classmethod
-    def from_element(cls, element):  # pylint: disable=R0914
+    def from_element(cls, element):
         """Create an instance of this class from an ElementTree xml Element.
 
         An alternative constructor. The element must be a DIDL-Lite <item> or
@@ -1325,7 +1322,6 @@ class DidlMusicAlbum(DidlAlbum):
     # sometimes uses <item>. <container> seems to work here for the moment.
     tag = "container"
     # name: (ns, tag)
-    # pylint: disable=protected-access
     #:
     _translation = DidlAlbum._translation.copy()
     _translation.update(

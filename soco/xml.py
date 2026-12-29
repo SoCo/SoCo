@@ -1,5 +1,3 @@
-# pylint: disable=invalid-name,wrong-import-position,redefined-builtin
-
 """This module contains XML related utility functions."""
 
 import sys

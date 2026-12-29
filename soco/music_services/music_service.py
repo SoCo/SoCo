@@ -39,10 +39,9 @@ from .token_store import JsonFileTokenStore
 from ..soap import SoapFault, SoapMessage
 from ..xml import XML
 
-log = logging.getLogger(__name__)  # pylint: disable=C0103
+log = logging.getLogger(__name__)
 
 
-# pylint: disable=protected-access
 class MusicServiceSoapClient:
     """A SOAP client for accessing Music Services.
 
@@ -924,7 +923,7 @@ class MusicService:
 
         """
         if isinstance(item, MusicServiceItem):
-            item_id = item.id  # pylint: disable=no-member
+            item_id = item.id
         else:
             item_id = item
         response = self.soap_client.call(

@@ -1,9 +1,3 @@
-# pylint: disable=not-context-manager
-
-# NOTE: The pylint not-context-manager warning is disabled pending the fix of
-# a bug in pylint. See https://github.com/PyCQA/pylint/issues/782
-
-
 """Classes to handle Sonos UPnP Events and Subscriptions.
 
 The `Subscription` class from this module will be used in
@@ -73,7 +67,7 @@ from .events_base import (
 
 from .exceptions import SoCoException
 
-log = logging.getLogger(__name__)  # pylint: disable=C0103
+log = logging.getLogger(__name__)
 
 # Seconds to wait for the dummy request that wakes the event server when
 # stopping it, so that stopping can never block indefinitely.
@@ -110,7 +104,6 @@ class EventNotifyHandler(BaseHTTPRequestHandler, EventNotifyHandlerBase):
         self.send_response(200)
         self.end_headers()
 
-    # pylint: disable=no-self-use, missing-docstring
     def log_event(self, seq, service_id, timestamp):
         log.debug(
             "Event %s received for %s service on thread %s at %s",
@@ -265,7 +258,6 @@ class Subscription(SubscriptionBase):
         # Used to stop race conditions, as autorenewal may occur from a thread
         self._lock = threading.Lock()
 
-    # pylint: disable=arguments-differ
     def subscribe(self, requested_timeout=None, auto_renew=False, strict=True):
         """Subscribe to the service.
 
@@ -375,7 +367,6 @@ class Subscription(SubscriptionBase):
         """Cancels the auto_renew thread"""
         self._auto_renew_thread_flag.set()
 
-    # pylint: disable=no-self-use
     def _request(self, method, url, headers, success, unconditional=None):
         """Sends an HTTP request.
 
@@ -441,7 +432,7 @@ class Subscription(SubscriptionBase):
             try:
                 method(*args, **kwargs)
 
-            except Exception as exc:  # pylint: disable=broad-except
+            except Exception as exc:  # pylint: disable=broad-exception-caught
                 # If an Exception occurred during execution of subscribe,
                 # renew or unsubscribe, set the cancel flag to True unless
                 # the Exception was a SoCoException upon subscribe
@@ -479,7 +470,7 @@ class Subscription(SubscriptionBase):
 
                 # If we're being strict, reraise the Exception
                 else:
-                    raise  # pylint: disable=raising-bad-type
+                    raise
 
             # Return the Subscription to the function that
             # called subscribe, renew or unsubscribe (unless an
@@ -487,5 +478,5 @@ class Subscription(SubscriptionBase):
             return self
 
 
-subscriptions_map = SubscriptionsMap()  # pylint: disable=C0103
-event_listener = EventListener()  # pylint: disable=C0103
+subscriptions_map = SubscriptionsMap()
+event_listener = EventListener()

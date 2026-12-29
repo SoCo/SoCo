@@ -1,7 +1,4 @@
-# pylint: disable=not-context-manager,import-error
-
-# NOTE: The pylint not-context-manager warning is disabled pending the fix of
-# a bug in pylint. See https://github.com/PyCQA/pylint/issues/782
+# pylint: disable=import-error
 
 
 """Classes to handle Sonos UPnP Events and Subscriptions.
@@ -79,7 +76,7 @@ from .events_base import (
 
 from .exceptions import SoCoException
 
-log = logging.getLogger(__name__)  # pylint: disable=C0103
+log = logging.getLogger(__name__)
 
 
 class EventNotifyHandler(Resource, EventNotifyHandlerBase):
@@ -109,7 +106,6 @@ class EventNotifyHandler(Resource, EventNotifyHandlerBase):
         self.handle_notification(headers, content)
         return b"OK"
 
-    # pylint: disable=no-self-use, missing-docstring
     def log_event(self, seq, service_id, timestamp):
         log.debug("Event %s received for %s service at %s", seq, service_id, timestamp)
 
@@ -157,12 +153,10 @@ class EventListener(EventListenerBase):
             try:
                 if port_number > self.requested_port_number:
                     log.debug("Trying next port (%d)", port_number)
-                # pylint: disable=no-member
                 self.port = reactor.listenTCP(
                     port_number, factory, interface=ip_address
                 )
                 break
-            # pylint: disable=invalid-name
             except twisted.internet.error.CannotListenError as e:
                 log.warning(e)
                 continue
@@ -173,7 +167,6 @@ class EventListener(EventListenerBase):
         else:
             return None
 
-    # pylint: disable=unused-argument
     def stop_listening(self, address):
         """Stop the listener."""
         port, self.port = self.port, None
@@ -212,7 +205,6 @@ class Subscription(SubscriptionBase):
         # Used to serialise calls to subscribe, renew and unsubscribe
         self._queue = []
 
-    # pylint: disable=arguments-differ
     def subscribe(self, requested_timeout=None, auto_renew=False, strict=True):
         """Subscribe to the service.
 
@@ -319,7 +311,6 @@ class Subscription(SubscriptionBase):
             self._auto_renew_loop.stop()
             self._auto_renew_loop = None
 
-    # pylint: disable=no-self-use
     def _request(self, method, url, headers, success, unconditional=None):
         """Sends an HTTP request.
 
@@ -350,9 +341,9 @@ class Subscription(SubscriptionBase):
                 headers[k] = [header]
 
         args = (method.encode("latin-1"), url.encode("latin-1"), Headers(headers))
-        d = agent.request(*args)  # pylint: disable=invalid-name
+        d = agent.request(*args)
 
-        def on_success(response):  # pylint: disable=missing-docstring
+        def on_success(response):
             response_headers = {}
             for header in response.headers.getAllRawHeaders():
                 decoded_key = header[0].decode("utf8").lower()
@@ -415,7 +406,7 @@ class Subscription(SubscriptionBase):
             # If there is another deferred in the queue,
             # call it
             if self._queue:
-                d = self._queue[0]  # pylint: disable=invalid-name
+                d = self._queue[0]
                 d.callback(None)
 
         def handle_outcome(outcome):
@@ -477,7 +468,7 @@ class Subscription(SubscriptionBase):
             return self
 
         # Create a deferred
-        d = defer.Deferred()  # pylint: disable=invalid-name
+        d = defer.Deferred()
         # Set its subscription property to refer to this Subscription
         d.subscription = self
         # Set the deferred to execute method, when the
@@ -523,7 +514,6 @@ class SubscriptionsMapTwisted(SubscriptionsMap):
         # can be looked up by sid
         self.subscriptions[subscription.sid] = subscription
         # Register subscription to be unsubscribed at exit if still alive
-        # pylint: disable=no-member
         reactor.addSystemEventTrigger("before", "shutdown", subscription.unsubscribe)
 
     def subscribing(self):
@@ -548,5 +538,5 @@ class SubscriptionsMapTwisted(SubscriptionsMap):
         return len(self.subscriptions) + self._pending
 
 
-subscriptions_map = SubscriptionsMapTwisted()  # pylint: disable=C0103
-event_listener = EventListener()  # pylint: disable=C0103
+subscriptions_map = SubscriptionsMapTwisted()
+event_listener = EventListener()
