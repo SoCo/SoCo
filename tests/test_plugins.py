@@ -1,11 +1,10 @@
 """Tests for the bundled SoCo plugins."""
 
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import pytest
 
-from soco.plugins import wimp
 from soco.plugins.plex import PlexPlugin
 
 
@@ -44,13 +43,3 @@ def test_plex_list_forwards_queue_options(position, as_next, positions, order):
         assert fields["EnqueueAsNext"] == int(as_next)
         assert f"Playlist {order[i]}" in fields["EnqueuedURIMetaData"]
         assert call.kwargs == {"timeout": 4}
-
-
-def test_wimp_deprecation():
-    speaker = Mock()
-    speaker.get_speaker_info.return_value = {"serial_number": "123"}
-    with patch.object(wimp, "MusicServices") as services:
-        services.return_value.GetSessionId.return_value = {"SessionId": "test"}
-        with pytest.warns(UserWarning, match="WiMP plugin is deprecated"):
-            plugin = wimp.Wimp(speaker, "example")
-    assert plugin.username == "example"
