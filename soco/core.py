@@ -53,6 +53,7 @@ from .services import (
     SystemProperties,
     MusicServices,
     AudioIn,
+    HTControl,
     GroupRenderingControl,
     GroupManagement,
     QPlay,
@@ -336,6 +337,7 @@ class SoCo(_SocoSingletonBase):
         is_soundbar
         is_satellite
         has_satellites
+        has_ht_control
         supports_sub_crossover
         sub_crossover
         sub_enabled
@@ -350,6 +352,12 @@ class SoCo(_SocoSingletonBase):
         audio_delay
         night_mode
         dialog_mode
+        ir_repeater_enabled
+        ir_signal_light
+        ir_remote_configured
+        identify_ir_remote
+        learn_ir_code
+        commit_learned_ir_codes
         surround_enabled
         surround_full_volume_enabled
         surround_volume_tv
@@ -466,6 +474,7 @@ class SoCo(_SocoSingletonBase):
         self.systemProperties = SystemProperties(self)
         self.musicServices = MusicServices(self)
         self.audioIn = AudioIn(self)
+        self.htControl = HTControl(self)
 
         self.music_library = MusicLibrary(self)
 
@@ -482,6 +491,7 @@ class SoCo(_SocoSingletonBase):
         self._has_satellites = False
         self._satellite_parent = None
         self._channel = None
+        self._has_ht_control = None
         self._voice_config_state = None
         self._mic_enabled = None
         self._player_name = None
@@ -732,6 +742,13 @@ class SoCo(_SocoSingletonBase):
     def is_soundbar(self):
         """bool: Is this a home theater source (historically including Amp)?"""
         return self.is_home_theater_source
+
+    @property
+    def has_ht_control(self):
+        """bool: Whether the player advertises the home theater control service."""
+        if self._has_ht_control is None:
+            self.get_speaker_info(refresh=True)
+        return self._has_ht_control
 
     @property
     def is_arc_ultra_soundbar(self):
@@ -1661,6 +1678,150 @@ class SoCo(_SocoSingletonBase):
                 ("DesiredValue", int(dialog_mode)),
             ]
         )
+
+    @property
+    def ir_repeater_enabled(self):
+        """bool: Whether the home theater infrared repeater is enabled.
+
+        Returns None if the player does not advertise HTControl or reports
+        that the repeater is disabled (rather than switched off). A disabled
+        repeater rejects attempts to change its state.
+        """
+        if not self.has_ht_control:
+            return None
+
+        state = self.htControl.GetIRRepeaterState([])["CurrentIRRepeaterState"]
+        return {"On": True, "Off": False, "Disabled": None}[state]
+
+    @ir_repeater_enabled.setter
+    def ir_repeater_enabled(self, enabled):
+        """Switch the infrared repeater on or off.
+
+        Raises NotSupportedException if the player does not advertise HTControl.
+        """
+        if not self.has_ht_control:
+            raise NotSupportedException("This device does not support HTControl")
+
+        self.htControl.SetIRRepeaterState(
+            [("DesiredIRRepeaterState", "On" if enabled else "Off")]
+        )
+
+    @property
+    def ir_signal_light(self):
+        """bool: Whether the infrared remote signal feedback light is enabled.
+
+        Returns None if the player does not advertise HTControl.
+        """
+        if not self.has_ht_control:
+            return None
+
+        state = self.htControl.GetLEDFeedbackState([])["LEDFeedbackState"]
+        return {"On": True, "Off": False}[state]
+
+    @ir_signal_light.setter
+    def ir_signal_light(self, enabled):
+        """Switch the infrared remote signal feedback light on or off."""
+        if not self.has_ht_control:
+            raise NotSupportedException("This device does not support HTControl")
+
+        self.htControl.SetLEDFeedbackState(
+            [("LEDFeedbackState", "On" if enabled else "Off")]
+        )
+
+    @property
+    def ir_remote_configured(self):
+        """bool: Whether an infrared remote is configured for the player.
+
+        Returns None if the player does not advertise HTControl.
+        """
+        if not self.has_ht_control:
+            return None
+
+        return bool(int(self.htControl.IsRemoteConfigured([])["RemoteConfigured"]))
+
+    def identify_ir_remote(self, timeout_ms=0):
+        """Identify and configure an infrared remote from a volume-up press.
+
+        The player attempts to match the captured signal against its infrared
+        code database. A successful match configures the remote directly.
+
+        Args:
+            timeout_ms (int): Capture timeout in milliseconds (0 to 60000).
+                Zero uses the player's default of 10000 milliseconds.
+
+        Returns:
+            bool: True on success.
+
+        Raises:
+            NotSupportedException: If the player does not advertise HTControl.
+            SoCoUPnPException: On failure, including 801 (timeout) or 802
+                (no matching code). If no code matches, learn the individual
+                buttons with :meth:`learn_ir_code`.
+        """
+        if not self.has_ht_control:
+            raise NotSupportedException("This device does not support HTControl")
+
+        return self.htControl.IdentifyIRRemote(
+            [("Timeout", timeout_ms)],
+            timeout=self.htControl.learning_request_timeout(timeout_ms),
+        )
+
+    def learn_ir_code(self, code, timeout_ms=0):
+        """Learn an individual infrared remote button.
+
+        Call once for each of ``VolUp``, ``VolDown`` and ``VolMute``, pressing
+        the corresponding button on the remote when prompted by the caller.
+        Save the learned codes using :meth:`commit_learned_ir_codes`. Do not
+        overlap learning calls for the same player.
+
+        Args:
+            code (str): The native infrared button name.
+            timeout_ms (int): Capture timeout in milliseconds (0 to 60000).
+                Zero uses the player's default of 10000 milliseconds.
+
+        Returns:
+            bool: True on success.
+
+        Raises:
+            NotSupportedException: If the player does not advertise HTControl.
+            ValueError: If code is not one of the three supported button names.
+            SoCoUPnPException: On failure, including 801 (timeout).
+        """
+        if not self.has_ht_control:
+            raise NotSupportedException("This device does not support HTControl")
+
+        # An unknown code can leave the speaker learning the previous button.
+        if code not in ("VolUp", "VolDown", "VolMute"):
+            raise ValueError("IR code must be VolUp, VolDown or VolMute")
+
+        return self.htControl.LearnIRCode(
+            [("IRCode", code), ("Timeout", timeout_ms)],
+            timeout=self.htControl.learning_request_timeout(timeout_ms),
+        )
+
+    def commit_learned_ir_codes(self, name):
+        """Install and save the infrared codes learned on this player.
+
+        The player can install the remote locally before submitting the
+        learned codes to Sonos. A submission failure does not establish
+        whether the new configuration persisted.
+
+        Args:
+            name (str): Nonempty name for the remote (the player stores
+                at most 32 bytes).
+
+        Returns:
+            bool: True on success.
+
+        Raises:
+            NotSupportedException: If the player does not advertise HTControl.
+            SoCoUPnPException: On failure, including 801 (submission failed)
+                or 803 (missing learned codes).
+        """
+        if not self.has_ht_control:
+            raise NotSupportedException("This device does not support HTControl")
+
+        return self.htControl.CommitLearnedIRCodes([("Name", name)])
 
     @property
     def surround_full_volume_enabled(self):
@@ -2669,6 +2830,15 @@ class SoCo(_SocoSingletonBase):
 
         device = dom.find("{urn:schemas-upnp-org:device-1-0}device")
         if device is not None:
+            service_types = device.findall(
+                "{urn:schemas-upnp-org:device-1-0}serviceList/"
+                "{urn:schemas-upnp-org:device-1-0}service/"
+                "{urn:schemas-upnp-org:device-1-0}serviceType"
+            )
+            self._has_ht_control = any(
+                service.text == "urn:schemas-upnp-org:service:HTControl:1"
+                for service in service_types
+            )
             self.speaker_info["zone_name"] = device.findtext(
                 "{urn:schemas-upnp-org:device-1-0}roomName"
             )

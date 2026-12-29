@@ -839,6 +839,28 @@ class AudioIn(Service):
     """Sonos audio in service, for functions related to RCA audio input."""
 
 
+class HTControl(Service):
+    """Sonos home theater service for infrared remote and LED settings."""
+
+    def __init__(self, soco):
+        super().__init__(soco)
+        self.UPNP_ERRORS.update(
+            {
+                801: "IR operation timed out or code submission failed",
+                802: "IR remote code not found in database",
+                803: "Not all required IR codes have been learned",
+            }
+        )
+
+    @staticmethod
+    def learning_request_timeout(timeout_ms):
+        """Allow the speaker's capture deadline in addition to the HTTP timeout."""
+        if config.REQUEST_TIMEOUT is None:
+            return None
+        # A zero capture timeout selects the speaker's 10-second default.
+        return config.REQUEST_TIMEOUT + max(timeout_ms or 10000, 0) / 1000
+
+
 class DeviceProperties(Service):
     """Sonos device properties service, for functions relating to zones, LED
     state, stereo pairs etc."""

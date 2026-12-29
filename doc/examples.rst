@@ -347,3 +347,36 @@ To delete a network share, use the
 
 You may want to check that the deletion has succeeded, by waiting a few seconds,
 then confirming that the share has disappeared from the list of shares.
+
+Setting up an infrared remote
+-----------------------------
+
+Check that the player supports home theater control and whether a remote
+is already configured::
+
+  >>> device.has_ht_control
+  True
+
+  >>> device.ir_remote_configured
+
+A single press of Volume Up can identify the remote. A match replaces the
+current configuration immediately. If the player receives a signal but
+doesn't recognize it (error 802), teach it each button separately. Point
+the remote at the player and release the button between presses::
+
+  >>> from soco.exceptions import SoCoUPnPException
+  >>> def configure_remote(device):
+  ...     print("Press Volume Up once")
+  ...     try:
+  ...         return device.identify_ir_remote(timeout_ms=60000)
+  ...     except SoCoUPnPException as error:
+  ...         if error.error_code != "802":
+  ...             raise
+  ...     buttons = [("VolUp", "Volume Up"), ("VolDown", "Volume Down"),
+  ...                ("VolMute", "Mute")]
+  ...     for button, label in buttons:
+  ...         print(f"Press {label} three times")
+  ...         device.learn_ir_code(button, timeout_ms=60000)
+  ...     return device.commit_learned_ir_codes("TV remote")
+  ...
+  >>> configure_remote(device)
