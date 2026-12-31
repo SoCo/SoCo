@@ -5,6 +5,58 @@ Frequently Asked Questions
 
 This page contains answers to a few commonly asked questions.
 
+.. _faq_discovery_multicast:
+
+Why does discovery fail in WSL2, Docker or other network environments?
+----------------------------------------------------------------------
+
+SoCo normally discovers Sonos devices using SSDP multicast. In some
+network environments, such as WSL2 using NAT networking, Docker,
+VPNs or routed networks, multicast discovery may fail even though
+individual Sonos devices are reachable by IP address.
+
+In these environments, the network interfaces visible to SoCo may
+not correspond to the physical network on which the Sonos devices
+are located.
+
+If you know the subnet on which your Sonos devices are located,
+you can explicitly specify it for network scanning::
+
+    from soco import discover
+
+    speakers = discover(
+        allow_network_scan=True,
+        networks_to_scan=["192.168.1.0/24"],
+    )
+
+Alternatively, if you know the IP address of a single Sonos device,
+you can use that address instead of scanning an entire subnet::
+
+    speakers = discover(
+        allow_network_scan=True,
+        networks_to_scan=["192.168.1.63"],
+    )
+
+Once a Sonos device has been found, SoCo retrieves the household
+topology from that device. It is therefore not necessary to know
+the IP addresses of all the devices in the household.
+
+Both examples attempt normal multicast discovery first, falling
+back to network scanning if necessary. To bypass multicast
+discovery entirely, use :func:`~soco.discovery.scan_network`
+directly::
+
+    from soco.discovery import scan_network
+
+    speakers = scan_network(networks_to_scan=["192.168.1.63"])
+
+By default, only visible zones are returned. To include invisible
+devices, such as stereo pair partners and bonded surround speakers,
+specify ``include_invisible=True``.
+
+For further details, see :func:`~soco.discovery.discover` and
+:func:`~soco.discovery.scan_network`.
+
 .. _faq_no_play_uri_from_music_service:
 
 Why can't I play a URI from music service X with the :meth:`~soco.core.SoCo.play_uri` method?
