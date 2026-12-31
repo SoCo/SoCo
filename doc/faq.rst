@@ -50,9 +50,28 @@ directly::
 
     speakers = scan_network(networks_to_scan=["192.168.1.63"])
 
-By default, only visible zones are returned. To include invisible
-devices, such as stereo pair partners and bonded surround speakers,
-specify ``include_invisible=True``.
+If multiple Sonos households are present (for example, a split S1/S2
+system), network scanning stops by default after finding the first
+Sonos device and returns only the zones in that device's household.
+
+To discover multiple households, use ``multi_household=True`` with
+a subnet covering the households or a known device address from
+each household::
+
+    speakers = scan_network(
+        networks_to_scan=["192.168.1.63", "192.168.1.75"],
+        multi_household=True,
+    )
+
+By default, both ``discover()`` and ``scan_network()`` return only
+visible zones. To include invisible devices, such as secondary
+speakers in stereo pairs and bonded surround speakers, specify
+``include_invisible=True``.
+
+Note that successful discovery does not necessarily mean that event
+subscriptions will work. In environments using NAT networking, Sonos
+devices may be unable to connect back to the SoCo host to deliver
+events, even when the host can communicate with the devices.
 
 For further details, see :func:`~soco.discovery.discover` and
 :func:`~soco.discovery.scan_network`.
