@@ -167,8 +167,7 @@ class SpotifyConnect(SoCoPlugin):
         coordinator = group.coordinator
         group_id = quote(group.uid, safe=":")
         return (
-            f"https://{coordinator.ip_address}:1443{API_PREFIX}/groups/"
-            f"{group_id}{path}"
+            f"https://{coordinator.ip_address}:1443{API_PREFIX}/groups/{group_id}{path}"
         )
 
     def _request(

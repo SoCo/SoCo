@@ -10,7 +10,7 @@ from soco.plugins.spotify_connect import (
     SpotifyConnect,
 )
 
-BASE_URL = "https://192.0.2.42:1443" "/api/v1/groups/RINCON_AABBCCDDEEFF01400:731"
+BASE_URL = "https://192.0.2.42:1443/api/v1/groups/RINCON_AABBCCDDEEFF01400:731"
 
 
 @pytest.fixture

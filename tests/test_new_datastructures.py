@@ -79,7 +79,7 @@ class TestResource:
         assert helpers.compare_xml(
             elt,
             XML.fromstring(
-                b'<res bitrate="3" ' b'protocolInfo="a:protocol:info:xx">a%20uri</res>'
+                b'<res bitrate="3" protocolInfo="a:protocol:info:xx">a%20uri</res>'
             ),
         )
         assert data_structures.DidlResource.from_element(elt) == res

@@ -2,8 +2,10 @@
 
 import copy
 from collections import OrderedDict
+from unittest.mock import Mock, PropertyMock, patch
+
 import pytest
-from unittest.mock import PropertyMock, Mock, patch
+
 from soco.music_services import data_structures
 
 # DATA

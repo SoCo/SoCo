@@ -1,9 +1,10 @@
 from unittest import mock
 from urllib.parse import quote
+
 import pytest
 import requests_mock
-
 from conftest import IP_ADDR
+
 from soco import SoCo
 from soco.core import AUDIO_INPUT_FORMATS, _decode_audio_input_format
 from soco.data_structures import (
@@ -18,10 +19,10 @@ from soco.data_structures import (
 )
 from soco.data_structures_entry import from_didl_string
 from soco.exceptions import (
+    NotSupportedException,
+    SoCoNotVisibleException,
     SoCoSlaveException,
     SoCoUPnPException,
-    SoCoNotVisibleException,
-    NotSupportedException,
 )
 from soco.groups import ZoneGroup
 from soco.xml import XML

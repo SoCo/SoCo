@@ -48,7 +48,6 @@ import errno
 import logging
 import socketserver
 import threading
-
 from http.server import BaseHTTPRequestHandler
 from urllib.request import urlopen
 
@@ -56,15 +55,13 @@ import requests
 
 # Event is imported so that 'from events import Event' still works
 # pylint: disable=unused-import
-from .events_base import Event  # noqa: F401
-
 from .events_base import (
-    EventNotifyHandlerBase,
+    Event,  # noqa: F401
     EventListenerBase,
+    EventNotifyHandlerBase,
     SubscriptionBase,
     SubscriptionsMap,
 )
-
 from .exceptions import SoCoException
 
 log = logging.getLogger(__name__)

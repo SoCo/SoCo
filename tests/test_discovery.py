@@ -1,24 +1,23 @@
-import socket
-import select
 import ipaddress
+import select
+import socket
+from collections import OrderedDict
+from pathlib import Path
+from unittest.mock import MagicMock as Mock
+from unittest.mock import call, patch
+
 import ifaddr
 import pytest
 
-from collections import OrderedDict
-from pathlib import Path
-
-from unittest.mock import patch, MagicMock as Mock, call
-
-from soco import discover
-from soco import config
+from soco import config, discover
 from soco.discovery import (
-    by_name,
-    contactable,
+    _check_ip_and_port,
     _find_ipv4_addresses,
     _find_ipv4_networks,
-    _check_ip_and_port,
     _is_sonos,
     _sonos_scan_worker_thread,
+    by_name,
+    contactable,
     scan_network,
 )
 

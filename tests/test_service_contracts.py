@@ -1,16 +1,16 @@
 """Tests for the UPnP service contracts advertised by Sonos devices."""
 
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest import mock
-import xml.etree.ElementTree as ET
 
 import pytest
 
 from soco import SoCo
 from soco.services import (
     GroupManagement,
-    MS_ConnectionManager,
     MR_ConnectionManager,
+    MS_ConnectionManager,
     QPlay,
     Queue,
 )
