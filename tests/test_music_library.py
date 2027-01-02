@@ -4,7 +4,6 @@ from unittest.mock import Mock, patch
 from xml.etree import ElementTree
 
 import pytest
-
 from conftest import DataLoader
 
 from soco.data_structures import (
@@ -324,8 +323,7 @@ class TestMusicLibrary:
             ),
             (
                 "x-file-cifs://server/Música/A+B #1.mp3",
-                "/getaa?u=x-file-cifs%3A%2F%2Fserver%2FM%C3%BAsica"
-                "%2FA%2BB%20%231.mp3",
+                "/getaa?u=x-file-cifs%3A%2F%2Fserver%2FM%C3%BAsica%2FA%2BB%20%231.mp3",
             ),
         ],
     )

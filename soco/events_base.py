@@ -2,19 +2,19 @@
 :py:mod:`soco.events_twisted`."""
 
 import atexit
-from functools import lru_cache
 import logging
 import re
 import socket
-import time
 import threading
+import time
 import weakref
+from functools import lru_cache
 from queue import Queue
 
 from . import config
 from .data_structures_entry import from_didl_string
 from .event_data import EventData, parse_event_data
-from .exceptions import DIDLMetadataError, SoCoException, SoCoFault, EventParseException
+from .exceptions import DIDLMetadataError, EventParseException, SoCoException, SoCoFault
 from .utils import camel_to_underscore
 from .xml import XML
 

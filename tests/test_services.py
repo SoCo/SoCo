@@ -2,10 +2,10 @@
 
 # These tests require pytest.
 
-
 import copy
-from pathlib import Path
 import time
+from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -13,15 +13,13 @@ from soco import SoCo
 from soco.cache import TimedCache
 from soco.exceptions import SoCoUPnPException, UnknownSoCoException
 from soco.services import (
+    Action,
+    Argument,
     AVTransport,
     ContentDirectory,
     Service,
-    Action,
-    Argument,
     Vartype,
 )
-
-from unittest import mock
 
 # Dummy known-good errors/responses etc.  These are not necessarily valid as
 # actual commands, but are valid XML/UPnP. They also contain unicode characters
@@ -99,8 +97,8 @@ DUMMY_VALID_ACTION = "".join(
         "<InstanceID>0</InstanceID>",
         "<CurrentURI>URI</CurrentURI>",
         "<CurrentURIMetaData></CurrentURIMetaData>",
-        "<Unicode>μИⅠℂ☺ΔЄ💋</Unicode>" "</u:SetAVTransportURI>",
-        "</s:Body>" "</s:Envelope>",
+        "<Unicode>μИⅠℂ☺ΔЄ💋</Unicode></u:SetAVTransportURI>",
+        "</s:Body></s:Envelope>",
     ]
 )  # noqa PEP8
 

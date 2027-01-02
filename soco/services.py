@@ -26,17 +26,15 @@ Argument(name='CurrentDateFormat', vartype='string')] ...
 
 # UPnP Spec at http://upnp.org/specs/arch/UPnP-arch-DeviceArchitecture-v1.0.pdf
 
-
 import logging
+import xml.etree.ElementTree as ET
 from collections import namedtuple
 from xml.sax.saxutils import escape
 
-import xml.etree.ElementTree as ET
 import requests
 
+from . import config, events
 from .cache import Cache
-from . import events
-from . import config
 from .exceptions import NotSupportedException, SoCoUPnPException, UnknownSoCoException
 from .utils import prettify
 from .xml import XML, illegal_xml_re

@@ -1,14 +1,15 @@
 """This module contains methods for discovering Sonos devices on the
 network."""
 
-import logging
-import socket
-import select
-from textwrap import dedent
-import time
-import struct
 import ipaddress
+import logging
+import select
+import socket
+import struct
 import threading
+import time
+from textwrap import dedent
+
 import ifaddr
 
 from . import config

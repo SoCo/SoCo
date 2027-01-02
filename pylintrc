@@ -27,5 +27,5 @@ disable=
 
 [FORMAT]
 
-# Keep line length in sync with black
+# Keep line length in sync with Ruff
 max-line-length=88
