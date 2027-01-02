@@ -139,7 +139,6 @@ class SoapMessage:
         self.namespace = namespace
         self.request_args = request_args
 
-    # pylint:disable=no-self-use
     def prepare_headers(self, http_headers, soap_action):
         """Prepare the http headers for sending.
 
@@ -232,7 +231,6 @@ class SoapMessage:
             str: A prepared SOAP Envelope
         """
 
-        # pylint: disable=bad-continuation
         soap_env_template = (
             '<?xml version="1.0"?>'
             '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"'

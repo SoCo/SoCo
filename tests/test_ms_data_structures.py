@@ -1,4 +1,4 @@
-# pylint: disable=star-args,no-member
+# pylint: disable=no-member
 
 """Unit tests for the music service data structures."""
 
@@ -238,7 +238,6 @@ class FakeMusicService:
             extension = mime_type_to_extension[item_content["mime_type"]]
         out = uris.get(item_class)
         if out:
-            # pylint: disable=star-args
             out = out.format(extension=extension, **item_content)
         return out
 

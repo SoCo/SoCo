@@ -459,7 +459,6 @@ class MusicLibrary:
         if complete_result:
             metadata["number_returned"] = len(item_list)
 
-        # pylint: disable=star-args
         return SearchResult(item_list, **metadata)
 
     def get_item_by_id(self, item_id, full_album_art_uri=False):
@@ -595,7 +594,6 @@ class MusicLibrary:
                 self._update_album_art_to_full_uri(container)
             item_list.append(container)
 
-        # pylint: disable=star-args
         return SearchResult(item_list, **metadata)
 
     def browse_by_idstring(

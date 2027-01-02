@@ -1,4 +1,4 @@
-# pylint: disable-msg=too-few-public-methods, redefined-outer-name, no-self-use
+# pylint: disable=too-few-public-methods, redefined-outer-name
 
 """This file contains the classes used to perform integration tests on the
 methods in the SoCo class. They access a real Sonos system.

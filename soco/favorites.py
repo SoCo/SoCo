@@ -39,7 +39,7 @@ class Favorites:
     :meth:`remove`, :meth:`update` and :meth:`rename`.
     """
 
-    # pylint: disable=invalid-name, protected-access
+    # pylint: disable=invalid-name
     def __init__(self, soco=None):
         """
         Args:

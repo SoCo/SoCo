@@ -77,7 +77,6 @@ except ImportError as error:
     sys.exit(1)
 
 # Event is imported for compatibility with events.py
-# pylint: disable=unused-import
 from .events_base import Event  # noqa: F401
 
 from .events_base import (  # noqa: E402
@@ -91,7 +90,7 @@ from .events_base import (  # noqa: E402
 
 from .exceptions import SoCoException  # noqa: E402
 
-log = logging.getLogger(__name__)  # pylint: disable=C0103
+log = logging.getLogger(__name__)
 
 
 class EventNotifyHandler(EventNotifyHandlerBase):
@@ -114,7 +113,6 @@ class EventNotifyHandler(EventNotifyHandlerBase):
         seq = request.headers["seq"]  # Event sequence number
         sid = request.headers["sid"]  # Event Subscription Identifier
         # find the relevant service from the sid
-        # pylint: disable=no-member
         subscription = self.subscriptions_map.get_subscription(sid)
         # It might have been removed by another thread
         if subscription:
@@ -141,7 +139,6 @@ class EventNotifyHandler(EventNotifyHandlerBase):
 
         return web.Response(text="OK", status=200)
 
-    # pylint: disable=no-self-use, missing-docstring
     def log_event(self, seq, service_id, timestamp):
         log.debug("Event %s received for %s service at %s", seq, service_id, timestamp)
 
@@ -262,14 +259,12 @@ class EventListener(EventListenerBase):
             try:
                 if port_number > self.requested_port_number:
                     log.debug("Trying next port (%d)", port_number)
-                # pylint: disable=no-member
                 sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 sock.bind((ip_address, port_number))
                 sock.listen(200)
                 self.sock = sock
                 self.port = port_number
                 break
-            # pylint: disable=invalid-name
             except OSError as e:
                 log.warning("Could not bind to %s:%s: %s", ip_address, port_number, e)
                 continue
@@ -340,12 +335,12 @@ class EventListener(EventListenerBase):
         if runner is not None:
             try:
                 await runner.cleanup()
-            except Exception as exc:  # pylint: disable=broad-except
+            except Exception as exc:  # pylint: disable=broad-exception-caught
                 log.debug("runner.cleanup() during async_stop: %r", exc)
         if session is not None:
             try:
                 await session.close()
-            except Exception as exc:  # pylint: disable=broad-except
+            except Exception as exc:  # pylint: disable=broad-exception-caught
                 log.debug("session.close() during async_stop: %r", exc)
         if sock is not None:
             try:
@@ -364,7 +359,6 @@ class EventListener(EventListenerBase):
                 subscriptions_map.count,
             )
 
-    # pylint: disable=unused-argument
     def stop_listening(self, address):
         """Stop the listener after a short grace window.
 
@@ -398,7 +392,7 @@ class EventListener(EventListenerBase):
                 return
             try:
                 t.result()
-            except Exception as exc:  # pylint: disable=broad-except
+            except Exception as exc:  # pylint: disable=broad-exception-caught
                 log.debug("async_stop scheduled by stop_listening raised: %r", exc)
 
         self._stop_grace_task.add_done_callback(_swallow_exception)
@@ -433,7 +427,6 @@ class Subscription(SubscriptionBase):
         # Used to keep track of the auto_renew loop
         self._auto_renew_task = None
 
-    # pylint: disable=arguments-differ
     def subscribe(self, requested_timeout=None, auto_renew=False, strict=True):
         """Subscribe to the service.
 
@@ -475,7 +468,7 @@ class Subscription(SubscriptionBase):
                 future.set_result(self)
             except SoCoException as ex:
                 future.set_exception(ex)
-            except Exception as exc:  # pylint: disable=broad-except
+            except Exception as exc:  # pylint: disable=broad-exception-caught
                 self._cancel_subscription(exc)
                 if strict:
                     future.set_exception(exc)
@@ -526,7 +519,7 @@ class Subscription(SubscriptionBase):
         """
         try:
             return await super().renew(requested_timeout, is_autorenew)
-        except Exception as exc:  # pylint: disable=broad-except
+        except Exception as exc:  # pylint: disable=broad-exception-caught
             self._cancel_subscription(exc)
             if self.auto_renew_fail is not None and hasattr(
                 self.auto_renew_fail, "__call__"
@@ -561,7 +554,7 @@ class Subscription(SubscriptionBase):
             unsub = super().unsubscribe()
             if unsub is not None:
                 await unsub
-        except Exception as exc:  # pylint: disable=broad-except
+        except Exception as exc:  # pylint: disable=broad-exception-caught
             self._cancel_subscription(exc)
             if strict:
                 raise
@@ -584,7 +577,6 @@ class Subscription(SubscriptionBase):
             self._auto_renew_task.cancel()
             self._auto_renew_task = None
 
-    # pylint: disable=no-self-use
     def _request(self, method, url, headers, success, unconditional=None):
         """Sends an HTTP request.
 
@@ -681,5 +673,5 @@ class SubscriptionsMapAio(SubscriptionsMap):
         return len(self.subscriptions) + self._pending
 
 
-subscriptions_map = SubscriptionsMapAio()  # pylint: disable=C0103
-event_listener = EventListener()  # pylint: disable=C0103
+subscriptions_map = SubscriptionsMapAio()
+event_listener = EventListener()

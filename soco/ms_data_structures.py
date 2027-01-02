@@ -1,4 +1,4 @@
-# pylint: disable = star-args, unsupported-membership-test
+# pylint: disable = unsupported-membership-test
 # pylint: disable = not-an-iterable
 
 """This module contains all the data structures for music service plugins.
@@ -43,7 +43,7 @@ def tags_with_text(xml, tags=None):
     for element in xml:
         if element.text is not None:
             tags.append(element)
-        elif len(element) > 0:  # pylint: disable=len-as-condition
+        elif len(element) > 0:
             tags_with_text(element, tags)
         else:
             message = f"Unknown XML structure: {element}"

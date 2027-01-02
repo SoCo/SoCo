@@ -279,7 +279,6 @@ def _format_channel_map(channels):
     return ";".join(f"{uid}:{channel}" for uid, channel in channels.items())
 
 
-# pylint: disable=R0904
 class SoCo(_SocoSingletonBase):
     """A simple class for controlling a Sonos speaker.
 
@@ -457,7 +456,6 @@ class SoCo(_SocoSingletonBase):
         """Return the network endpoint used to identify a player instance."""
         return (ip_address, int(port))
 
-    # pylint: disable=super-on-old-class
     def __init__(self, ip_address, port=1400):
         # Note: Creation of a SoCo instance should be as cheap and quick as
         # possible. Do not make any network calls here
@@ -3209,7 +3207,6 @@ class SoCo(_SocoSingletonBase):
                 self.music_library._update_album_art_to_full_uri(item)
             queue.append(item)
 
-        # pylint: disable=star-args
         return Queue(queue, **metadata)
 
     @property
@@ -3330,7 +3327,7 @@ class SoCo(_SocoSingletonBase):
             container_metadata = to_didl_string(container)
         else:
             container_uri = ""  # Sonos seems to accept this as well
-            container_metadata = ""  # pylint: disable=redefined-variable-type
+            container_metadata = ""
 
         chunk_size = 16  # With each request, we can only add 16 items
         item_list = list(items)  # List for slicing
@@ -3518,7 +3515,6 @@ class SoCo(_SocoSingletonBase):
         )
 
     @only_on_master
-    # pylint: disable=invalid-name
     def create_sonos_playlist_from_queue(self, title):
         """Create a new Sonos playlist from the current queue.
 
