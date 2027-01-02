@@ -87,8 +87,7 @@ def validate_main(version, current):
         )
     if current not in (f"{version}-dev", version, next_dev_version(version)):
         raise ReleaseError(
-            f"{INIT_FILE} holds {current!r}; a {version} release "
-            f"expects {version}-dev"
+            f"{INIT_FILE} holds {current!r}; a {version} release expects {version}-dev"
         )
 
 
@@ -599,8 +598,10 @@ def main_release_steps(repo, version, today=None):
     push = Step(
         "Push master",
         CONFIRM,
-        lambda: repo.remote_tag_exists(tag)
-        or repo.committed_version("origin/master") == version,
+        lambda: (
+            repo.remote_tag_exists(tag)
+            or repo.committed_version("origin/master") == version
+        ),
         run=lambda: repo.shell.run(*push_args),
         commands=[shlex.join(push_args)],
         preview=lambda: unpushed_preview(repo, "master"),
@@ -687,8 +688,10 @@ def fix_release_steps(repo, version):
     push = Step(
         f"Push {branch}",
         CONFIRM,
-        lambda: repo.remote_tag_exists(tag)
-        or repo.committed_version(f"origin/{branch}") == version,
+        lambda: (
+            repo.remote_tag_exists(tag)
+            or repo.committed_version(f"origin/{branch}") == version
+        ),
         run=lambda: repo.shell.run(*push_args),
         commands=[shlex.join(push_args)],
         preview=lambda: unpushed_preview(repo, branch),

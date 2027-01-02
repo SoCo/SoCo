@@ -24,17 +24,17 @@ if PLATFORM == "win32":
 
     COLOR = False
 else:
-    import tty
     import termios
+    import tty
 
     COLOR = True
 
 try:
     import pygments
-    from pygments.lexers import XmlLexer
     from pygments.formatters import TerminalFormatter
+    from pygments.lexers import XmlLexer
 except ImportError:
-    print('Module "pygments" could not be imported. Please install it. ' "Exiting!")
+    print('Module "pygments" could not be imported. Please install it. Exiting!')
     sys.exit(100)
 try:
     # Temporarily re-directing stderr to StringIO to prevent start-up message
@@ -99,8 +99,9 @@ class AnalyzeWS:
         # Check if the file is present, since rdpcap will not do that
         if not (os.path.isfile(filename) and os.access(filename, os.R_OK)):
             print(
-                "The file '{}' is either not present or not readable. "
-                "Exiting!".format(filename)
+                "The file '{}' is either not present or not readable. Exiting!".format(
+                    filename
+                )
             )
             sys.exit(1)
         try:
@@ -432,7 +433,7 @@ class WSPart:
         """Form the output"""
         self.output = ""
         if self.external_inner_xml:
-            self.output += "<Dummy_tag_to_create_valid_xml_on_external_inner" "_xml>\n"
+            self.output += "<Dummy_tag_to_create_valid_xml_on_external_inner_xml>\n"
         self.output += "<!-- BODY -->\n{}".format(self.body_formatted)
 
         if self.external_inner_xml:
@@ -440,7 +441,7 @@ class WSPart:
                 self.output += "\n<!-- DIDL_{} -->\n{}".format(
                     number, etree.tostring(didl, pretty_print=True)
                 )
-            self.output += "</Dummy_tag_to_create_valid_xml_on_external_" "inner_xml>"
+            self.output += "</Dummy_tag_to_create_valid_xml_on_external_inner_xml>"
 
 
 def __build_option_parser():

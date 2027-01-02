@@ -320,9 +320,7 @@ def restore_with_current_uri(moco, snap, uri):
         return_value={"current_transport_state": "STOPPED"},
     ), patch.object(moco, "play") as play, patch.object(
         moco, "play_uri"
-    ) as play_uri, patch.object(
-        moco, "stop"
-    ) as stop:
+    ) as play_uri, patch.object(moco, "stop") as stop:
         snap.restore()
     return play, play_uri, stop
 

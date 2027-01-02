@@ -18,22 +18,23 @@ supply the zone name. The local machine IP should be autodetected.
 
 
 import os
+import socket
 import sys
 import time
-import socket
-from threading import Thread
 from random import choice
+from threading import Thread
 
 try:
     # Python 3
-    from urllib.parse import quote
     from http.server import SimpleHTTPRequestHandler
     from socketserver import TCPServer
+    from urllib.parse import quote
 
     print("Running as python 3")
 except ImportError:
     # Python 2
     from urllib import quote
+
     from SimpleHTTPServer import SimpleHTTPRequestHandler
     from SocketServer import TCPServer
 

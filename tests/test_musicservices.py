@@ -4,6 +4,7 @@ import logging
 from time import time
 from unittest import mock
 from xml.etree import ElementTree
+
 import pytest
 import requests
 

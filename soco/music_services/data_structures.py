@@ -54,10 +54,10 @@ Class overview:
 
 """
 
+import logging
 from urllib.parse import quote as quote_url
 
-import logging
-from ..data_structures import DidlResource, DidlItem, SearchResult
+from ..data_structures import DidlItem, DidlResource, SearchResult
 from ..utils import camel_to_underscore
 
 _LOG = logging.getLogger(__name__)

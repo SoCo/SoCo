@@ -5,7 +5,7 @@ import re
 from datetime import datetime, timedelta
 
 from . import config, discovery
-from .core import _ArgsSingleton, _SocoSingletonBase, PLAY_MODES
+from .core import PLAY_MODES, _ArgsSingleton, _SocoSingletonBase
 from .event_data import parse_update_version
 from .exceptions import SoCoException
 from .xml import XML

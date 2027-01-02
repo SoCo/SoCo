@@ -9,8 +9,8 @@ from os import path
 from unittest import mock
 
 import pytest
-from soco import SoCo
-from soco import soco_reset
+
+from soco import SoCo, soco_reset
 
 IP_ADDR = "192.168.1.101"
 THISDIR = path.dirname(path.abspath(__file__))

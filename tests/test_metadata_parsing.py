@@ -1,7 +1,6 @@
 """Tests for the media metadata parsing."""
 
 import pytest
-
 from conftest import DataLoader
 
 DATA_LOADER = DataLoader("media_metadata_payloads")
