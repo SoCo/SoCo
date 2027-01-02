@@ -108,8 +108,10 @@ def discover(
         addresses = _find_ipv4_addresses()
         if len(addresses) == 0:
             _LOG.debug("No interfaces available for discovery")
-            return None
-        _LOG.debug("Sending discovery packets on discovered interface(s) %s", addresses)
+        else:
+            _LOG.debug(
+                "Sending discovery packets on discovered interface(s) %s", addresses
+            )
 
     # Create sockets
     _sockets = []
@@ -139,8 +141,7 @@ def discover(
                 _sock.close()
 
     if len(_sockets) == 0:
-        _LOG.debug("Sending failed on all interfaces")
-        return None
+        _LOG.debug("Unable to send discovery packets on any interface")
 
     def close_sockets():
         """Helper function to close all remaining open sockets"""
@@ -148,8 +149,9 @@ def discover(
             _LOG.debug("Closing socket %s", _sock)
             _sock.close()
 
+    # Wait for a response, unless there are no sockets to listen on
     deadline = time.monotonic() + timeout
-    while True:
+    while _sockets:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             _LOG.debug("Discovery timeout")

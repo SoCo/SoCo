@@ -75,6 +75,42 @@ class TestDiscover:
         sock.close.assert_called_once_with()
         config.SOCO_CLASS.assert_not_called()
 
+    @pytest.mark.parametrize("allow_network_scan", [True, False])
+    @pytest.mark.parametrize(
+        "addresses, send_error",
+        [
+            (set(), None),  # No usable interfaces
+            ({IP_ADDR}, OSError("Network is unreachable")),  # All sends fail
+        ],
+    )
+    def test_discover_scan_fallback_without_multicast(
+        self, monkeypatch, addresses, send_error, allow_network_scan
+    ):
+        """If multicast can't be attempted, scan the network only if allowed."""
+        monkeypatch.setattr("socket.socket", Mock())
+        socket.socket.return_value.sendto.side_effect = send_error
+        monkeypatch.setattr("select.select", Mock())
+        monkeypatch.setattr(
+            "soco.discovery._find_ipv4_addresses", Mock(return_value=addresses)
+        )
+        scan = Mock(return_value={"zone"})
+        monkeypatch.setattr("soco.discovery.scan_network", scan)
+
+        zones = discover(
+            allow_network_scan=allow_network_scan, networks_to_scan=[IP_ADDR]
+        )
+
+        if allow_network_scan:
+            assert zones == {"zone"}
+            scan.assert_called_once_with(
+                include_invisible=False, networks_to_scan=[IP_ADDR]
+            )
+        else:
+            assert zones is None
+            scan.assert_not_called()
+        # There is nothing to wait for
+        select.select.assert_not_called()
+
     @pytest.mark.parametrize(
         "fixture, hidden",
         [
