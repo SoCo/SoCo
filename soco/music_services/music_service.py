@@ -122,10 +122,6 @@ class MusicServiceSoapClient:
         device_provider.text = "Sonos"
 
         if music_service.auth_type in ("DeviceLink", "AppLink"):
-            # Add context
-            context = XML.Element("context")
-            credentials_header.append(context)
-
             # If no existing authentication is known, we do not add 'token' and 'key'
             # elements and the only operation the service can perform is to authenticate
             if self.token_store.has_token(
