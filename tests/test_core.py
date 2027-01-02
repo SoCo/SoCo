@@ -1,4 +1,5 @@
 from unittest import mock
+from urllib.parse import quote
 import pytest
 import requests_mock
 
@@ -1620,6 +1621,7 @@ class TestAVTransport:
         [
             "x-sonos-http:librarytrack%3ai.abc.mp4?sid=204&flags=8232&sn=2",
             "x-sonos-http:song%3a123.mp4?sid=204&flags=8232&sn=1",
+            "X-Sonos-Http:Song.mp4?sid=204&sn=1",
             "x-sonos-http:server:4:15308:track.mp4?sid=212&flags=24616&sn=9",
             "x-sonos-spotify:spotify%3atrack%3aabc?sid=9&flags=8224&sn=3",
             "x-sonosapi-hls-static:song%3a1814436323?sid=204&flags=8232&sn=5",
@@ -1648,7 +1650,7 @@ class TestAVTransport:
         args = dict(add.call_args[0][0])
         saved = from_didl_string(args["EnqueuedURIMetaData"])[0]
         assert saved.parent_id == "SQ:1"
-        assert saved.item_id.startswith("SQ:1/x-sonos")
+        assert saved.item_id.startswith(f"SQ:1/{quote(uri, safe='')}:")
         assert saved.item_id.endswith(
             ":AA%20%26%20B%3A%20%E9%9B%AA,Artist%5C,%20Guest,One%5C%5CTwo,0000003817,0"
         )
@@ -1721,14 +1723,23 @@ class TestAVTransport:
         )
         assert len(saved.item_id) <= 1024
 
-    def test_playlist_local_track(self):
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            "x-file-cifs://nas/track.mp3",
+            "x-sonosapi-hls:station?sid=1",
+            "x-sonosapi-stream:station?sid=1",
+            "x-sonosapi-hls-static",
+            "x-sonosapi-hls-static-other:track",
+            "http://[bad/x",
+        ],
+    )
+    def test_playlist_unhandled_uri(self, uri):
         track = DidlMusicTrack(
             "Song",
             "Q:0",
             "Q:0/1",
-            resources=[
-                DidlResource("x-file-cifs://nas/track.mp3", "file:*:audio/mpeg:*")
-            ],
+            resources=[DidlResource(uri, "file:*:audio/mpeg:*")],
         )
         assert playlist_track_from_queue(track, "SQ:1") is track
 

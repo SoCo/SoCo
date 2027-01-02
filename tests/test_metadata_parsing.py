@@ -85,6 +85,7 @@ def test_radio_album_art(moco, stream_content, art_uri):
         ("soco://track?sid=9&sn=3", "9", "3"),
         ("x-rincon-cpcontainer:album?sid=9&sn=3", "9", "3"),
         ("x-sonos-http:track.mp3?sn=0&sid=9", "9", "0"),
+        ("x-sonos-http?sid=204&sn=5", "204", "5"),
         ("x-sonosapi-radio:ST:123?sid=2&flags=32", "2", ""),
         ("x-sonosapi-stream:s1?sid=bad&sn=4", "", "4"),
         ("x-sonosapi-stream:s1?sn=3", "", "3"),

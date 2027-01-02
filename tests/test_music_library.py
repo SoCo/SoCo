@@ -340,6 +340,7 @@ class TestMusicLibrary:
         "scheme",
         [
             "x-sonos-http",
+            "X-Sonos-Http",
             "x-sonosprog-http",
             "x-sonos-mms",
             "x-sonosprog-mms",
