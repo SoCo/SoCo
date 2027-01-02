@@ -3023,7 +3023,8 @@ class SoCo(_SocoSingletonBase):
                 item = items[0]
                 media["channel"] = item.title or ""
 
-                if artwork := getattr(item, "album_art_uri", None):
+                artwork = getattr(item, "album_art_uri", None)
+                if artwork:
                     media["channel_art"] = self.music_library.build_album_art_full_uri(
                         artwork
                     )
