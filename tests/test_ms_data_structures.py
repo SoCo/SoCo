@@ -227,7 +227,7 @@ class FakeMusicService:
         """Form the URI."""
         mime_type_to_extension = {"audio/aac": "mp4"}
         uris = {
-            MSTrack: "x-sonos-http:{item_id}.{extension}?sid={service_id}&" "flags=32",
+            MSTrack: "x-sonos-http:{item_id}.{extension}?sid={service_id}&flags=32",
             MSAlbum: "x-rincon-cpcontainer:{extended_id}",
             MSAlbumList: "x-rincon-cpcontainer:{extended_id}",
             MSPlaylist: "x-rincon-cpcontainer:{extended_id}",

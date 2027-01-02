@@ -6,8 +6,9 @@ which saves the tokens in a config file.
 
 """
 
-from os import path, makedirs
 import json
+from os import makedirs, path
+
 import appdirs
 
 

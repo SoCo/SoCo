@@ -377,7 +377,7 @@ class TestFavorites:
         args = moco.contentDirectory.UpdateObject.call_args[0][0]
         assert args[1] == (
             "CurrentTagValue",
-            "<dc:title>Breathe</dc:title>," "<r:description>By Fleurie</r:description>",
+            "<dc:title>Breathe</dc:title>,<r:description>By Fleurie</r:description>",
         )
         assert args[2] == (
             "NewTagValue",

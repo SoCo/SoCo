@@ -23,7 +23,6 @@ services.
 # Some is the same as that in services.py.
 # TODO: refactor services.py to depend on this code
 
-
 import logging
 from xml.sax.saxutils import escape
 
@@ -203,18 +202,12 @@ class SoapMessage:
         wrapped_params = "".join(tags)
         # Prepare the SOAP Body
         if namespace is not None:
-            soap_body = (
-                '<{method} xmlns="{namespace}">'
-                "{params}"
-                "</{method}>".format(
-                    method=method, params=wrapped_params, namespace=namespace
-                )
+            soap_body = '<{method} xmlns="{namespace}">{params}</{method}>'.format(
+                method=method, params=wrapped_params, namespace=namespace
             )
         else:
-            soap_body = (
-                "<{method}>"
-                "{params}"
-                "</{method}>".format(method=method, params=wrapped_params)
+            soap_body = "<{method}>{params}</{method}>".format(
+                method=method, params=wrapped_params
             )
 
         return soap_body

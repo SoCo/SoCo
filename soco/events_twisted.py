@@ -68,15 +68,13 @@ from twisted.web.server import Site
 
 # Event is imported for compatibility with events.py
 # pylint: disable=unused-import
-from .events_base import Event  # noqa: F401
-
 from .events_base import (
-    EventNotifyHandlerBase,
+    Event,  # noqa: F401
     EventListenerBase,
+    EventNotifyHandlerBase,
     SubscriptionBase,
     SubscriptionsMap,
 )
-
 from .exceptions import SoCoException
 
 log = logging.getLogger(__name__)  # pylint: disable=C0103

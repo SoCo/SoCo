@@ -3,8 +3,8 @@
 import re
 from xml.sax.saxutils import escape
 
-from ..plugins import SoCoPlugin
 from ..exceptions import SoCoException
+from ..plugins import SoCoPlugin
 
 
 class ShareClass:

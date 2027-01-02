@@ -5,8 +5,8 @@
 It contains the base class for all plugins
 """
 
-import logging
 import importlib
+import logging
 
 _LOG = logging.getLogger(__name__)
 

@@ -6,7 +6,8 @@ For access to third party music streaming services, see the
 
 import logging
 from datetime import datetime
-from urllib.parse import quote as quote_url, urlsplit
+from urllib.parse import quote as quote_url
+from urllib.parse import urlsplit
 
 from . import discovery
 from .data_structures import (
@@ -18,7 +19,7 @@ from .data_structures import (
 )
 from .data_structures_entry import from_didl_string
 from .exceptions import SoCoException, SoCoUPnPException
-from .utils import url_escape_path, really_unicode, camel_to_underscore
+from .utils import camel_to_underscore, really_unicode, url_escape_path
 
 _LOG = logging.getLogger(__name__)
 

@@ -1,9 +1,10 @@
 """Tests for the soap module."""
 
+from unittest import mock
+
 from soco.config import REQUEST_TIMEOUT
 from soco.soap import SoapMessage
 from soco.xml import XML
-from unittest import mock
 
 DUMMY_VALID_RESPONSE = "".join(
     [
@@ -84,9 +85,7 @@ def test_prepare_soap_body():
         "a_method", [("one", "1"), ("two", "2")], "http://a_namespace"
     )
     assert (
-        b == "<a_method "
-        'xmlns="http://a_namespace"><one>1</one><two>2</two'
-        "></a_method>"
+        b == '<a_method xmlns="http://a_namespace"><one>1</one><two>2</two></a_method>'
     )
 
 

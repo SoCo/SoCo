@@ -8,18 +8,17 @@ import ipaddress
 import logging
 import re
 import socket
-from functools import wraps
 import urllib.parse
-from xml.sax.saxutils import escape
+from functools import wraps
 from xml.parsers.expat import ExpatError
-import xmltodict
-
+from xml.sax.saxutils import escape
 
 import requests
+import xmltodict
 from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import ConnectTimeout, ReadTimeout
 
-from . import config
+from . import config, update
 from .data_structures import (
     DidlFavorite,
     DidlMusicTrack,
@@ -35,34 +34,33 @@ from .data_structures_entry import from_didl_string
 from .device_features import get_device_features
 from .exceptions import (
     DIDLMetadataError,
+    NotSupportedException,
+    SoCoException,
+    SoCoNotVisibleException,
     SoCoSlaveException,
     SoCoUPnPException,
-    NotSupportedException,
-    SoCoNotVisibleException,
-    SoCoException,
 )
-from . import update
 from .favorites import Favorites
 from .music_library import MusicLibrary
 from .services import (
-    DeviceProperties,
-    ContentDirectory,
-    RenderingControl,
-    AVTransport,
-    ZoneGroupTopology,
     AlarmClock,
-    SystemProperties,
-    MusicServices,
     AudioIn,
-    HTControl,
-    GroupRenderingControl,
+    AVTransport,
+    ContentDirectory,
+    DeviceProperties,
     GroupManagement,
-    QPlay,
-    MS_ConnectionManager,
+    GroupRenderingControl,
+    HTControl,
     MR_ConnectionManager,
-    Queue as QueueService,
+    MS_ConnectionManager,
+    MusicServices,
+    QPlay,
+    RenderingControl,
+    SystemProperties,
     VirtualLineIn,
+    ZoneGroupTopology,
 )
+from .services import Queue as QueueService
 from .utils import (
     camel_to_underscore,
     really_utf8,
@@ -3612,12 +3610,16 @@ class SoCo(_SocoSingletonBase):
             )
         except SoCoUPnPException as err:
             if "Error 402 received" in str(err):
-                raise ValueError("invalid sleep_time_seconds, must be integer \
-                    value between 0 and 86399 inclusive or None") from err
+                raise ValueError(
+                    "invalid sleep_time_seconds, must be integer \
+                    value between 0 and 86399 inclusive or None"
+                ) from err
             raise
         except ValueError as error:
-            raise ValueError("invalid sleep_time_seconds, must be integer \
-                value between 0 and 86399 inclusive or None") from error
+            raise ValueError(
+                "invalid sleep_time_seconds, must be integer \
+                value between 0 and 86399 inclusive or None"
+            ) from error
 
     @only_on_master
     def get_sleep_timer(self):

@@ -2,9 +2,8 @@
 
 """This module contains XML related utility functions."""
 
-import sys
 import re
-
+import sys
 import xml.etree.ElementTree as XML
 
 # Create regular expression for filtering invalid characters, from:

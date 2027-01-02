@@ -9,6 +9,7 @@ from xml.sax.saxutils import escape, quoteattr
 
 import pytest
 import requests
+from conftest import DataLoader
 
 from soco import config
 from soco.data_structures import (
@@ -30,8 +31,6 @@ from soco.events_base import (
 )
 from soco.exceptions import DIDLMetadataError, SoCoFault
 from soco.services import ZoneGroupTopology
-
-from conftest import DataLoader
 
 DATA_LOADER = DataLoader("data_structures_entry_integration")
 
@@ -272,8 +271,7 @@ def test_event_parsing_malformed_upnp_class_is_fault():
     "metadata",
     [
         '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"/>',
-        '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
-        "</DIDL-Lite>",
+        '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"></DIDL-Lite>',
     ],
 )
 def test_handle_notification_delivers_event_with_empty_didl(metadata):

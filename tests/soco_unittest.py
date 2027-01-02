@@ -47,7 +47,7 @@ def init(**kwargs):
     transport_info = SOCO.get_current_transport_info()
     if transport_info["current_transport_state"] != "PLAYING":
         raise SoCoUnitTestInitError(
-            "Unit tests on the SoCo class must be run " "with the sonos unit playing"
+            "Unit tests on the SoCo class must be run with the sonos unit playing"
         )
 
 
@@ -325,8 +325,9 @@ class GetCurrentTransportInfo(unittest.TestCase):
         self.assertEqual(
             self.transport_info_keys,
             sorted(transport_info.keys()),
-            "The keys in the speaker info dict are not the "
-            "expected ones: {}".format(self.transport_info_keys),
+            "The keys in the speaker info dict are not the expected ones: {}".format(
+                self.transport_info_keys
+            ),
         )
         for key, value in transport_info.items():
             self.assertIsNotNone(
@@ -369,9 +370,9 @@ class GetSpeakerInfo(unittest.TestCase):
         self.assertEqual(
             self.info_keys,
             sorted(speaker_info.keys()),
-            "The "
-            "keys in speaker info are not the expected ones: {}"
-            "".format(self.info_keys),
+            "The keys in speaker info are not the expected ones: {}".format(
+                self.info_keys
+            ),
         )
         for key, value in speaker_info.items():
             self.assertIsNotNone(
@@ -391,7 +392,7 @@ class Pause(unittest.TestCase):
         wait(1)
         new = SOCO.get_current_transport_info()["current_transport_state"]
         self.assertEqual(
-            new, "PAUSED_PLAYBACK", "State after pause is not " '"PAUSED_PLAYBACK"'
+            new, "PAUSED_PLAYBACK", 'State after pause is not "PAUSED_PLAYBACK"'
         )
         SOCO.play()
         wait(1)
@@ -420,13 +421,13 @@ class Play(unittest.TestCase):
         wait(1)
         on_pause = SOCO.get_current_transport_info()["current_transport_state"]
         self.assertEqual(
-            on_pause, "PAUSED_PLAYBACK", "State after pause is " 'not "PAUSED_PLAYBACK"'
+            on_pause, "PAUSED_PLAYBACK", 'State after pause is not "PAUSED_PLAYBACK"'
         )
         SOCO.play()
         wait(1)
         on_play = SOCO.get_current_transport_info()["current_transport_state"]
         self.assertEqual(
-            on_play, "PLAYING", "State after play is not " '"PAUSED_PLAYBACK"'
+            on_play, "PLAYING", 'State after play is not "PAUSED_PLAYBACK"'
         )
 
 
@@ -437,7 +438,7 @@ class Mute(unittest.TestCase):
         """Tests if the mute method works."""
         old = SOCO.mute
         self.assertEqual(
-            old, 0, "The unit should not be muted when running " "the unit tests"
+            old, 0, "The unit should not be muted when running the unit tests"
         )
         SOCO.mute = True
         wait()
@@ -460,12 +461,12 @@ class RemoveFromQueue(unittest.TestCase):
         self.assertNotEqual(
             old_queue,
             new_queue,
-            "No difference between " "queues before and after removing the last item",
+            "No difference between queues before and after removing the last item",
         )
         self.assertEqual(
             len(new_queue),
             len(old_queue) - 1,
-            "The length of " "queue after removing a track is not length before - " "1",
+            "The length of queue after removing a track is not length before - 1",
         )
         # Clean up
         SOCO.add_to_queue(track_to_remove["uri"])

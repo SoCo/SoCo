@@ -25,8 +25,8 @@ from soco.data_structures import (
     DidlPlaylistContainer,
     SearchResult,
 )
-from soco.music_library import MusicLibrary
 from soco.exceptions import SoCoUPnPException
+from soco.music_library import MusicLibrary
 from soco.xml import XML, ns_tag
 
 # Mark all tests in this module with the pytest custom "integration" marker so
@@ -238,9 +238,7 @@ class TestMute:
     def test(self, soco):
         """Test if the mute method works."""
         old = soco.mute
-        assert old is False, (
-            "The unit should not be muted when running " "the unit tests."
-        )
+        assert old is False, "The unit should not be muted when running the unit tests."
         soco.mute = True
         wait()
         new = soco.mute
@@ -465,7 +463,7 @@ class TestRemoveFromQueue:
         wait()
         new_queue = full_queue(soco)
         assert old_queue != new_queue, (
-            "No difference between " "queues before and after removing the last item"
+            "No difference between queues before and after removing the last item"
         )
         assert len(new_queue) == len(old_queue) - 1
 
@@ -689,9 +687,7 @@ class TestReorderSonosPlaylist:
         tracks = [0] + list(range(num_tracks - 1))  # [0, 0, 1, ..., n-1]
         new_pos = [
             None,
-        ] + list(
-            range(num_tracks - 1)
-        )  # [None, 0, ..., n-1]
+        ] + list(range(num_tracks - 1))  # [None, 0, ..., n-1]
         args = {
             "sonos_playlist": test_playlist.item_id,
             "tracks": tracks,

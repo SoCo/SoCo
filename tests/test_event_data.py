@@ -9,11 +9,10 @@ from xml.sax.saxutils import escape
 import pytest
 
 from soco.data_structures import DidlMusicTrack, to_didl_string
-from soco.exceptions import SoCoFault
 from soco.event_data import (
     EventData,
-    QueueData,
     LastChangedPlayState,
+    QueueData,
     UpdateVersion,
     VanishedDevice,
     parse_battery_event,
@@ -21,6 +20,7 @@ from soco.event_data import (
     parse_event_data,
 )
 from soco.events_base import Event, parse_event_xml
+from soco.exceptions import SoCoFault
 
 
 def event_xml(**properties):

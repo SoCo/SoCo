@@ -59,36 +59,36 @@ Example:
 
 """
 
+import asyncio
 import logging
 import socket
 import sys
 import time
-import asyncio
 
 try:
     from aiohttp import ClientSession, ClientTimeout, web
 except ImportError as error:
-    print("""ImportError: {}:
+    print(
+        """ImportError: {}:
     Use of the SoCo events_asyncio module requires the 'aiohttp'
     package and its dependencies to be installed. aiohttp is not
     installed with SoCo by default due to potential issues installing
     the dependencies 'multidict' and 'yarl' on some platforms.
-    See: https://github.com/SoCo/SoCo/issues/819""".format(error))
+    See: https://github.com/SoCo/SoCo/issues/819""".format(error)
+    )
     sys.exit(1)
 
 # Event is imported for compatibility with events.py
 # pylint: disable=unused-import
-from .events_base import Event  # noqa: F401
-
 from .events_base import (  # noqa: E402
-    get_listen_ip,
-    redact_event_content,
-    EventNotifyHandlerBase,
+    Event,  # noqa: F401
     EventListenerBase,
+    EventNotifyHandlerBase,
     SubscriptionBase,
     SubscriptionsMap,
+    get_listen_ip,
+    redact_event_content,
 )
-
 from .exceptions import SoCoException  # noqa: E402
 
 log = logging.getLogger(__name__)  # pylint: disable=C0103
@@ -499,9 +499,7 @@ class Subscription(SubscriptionBase):
         )
         log.exception(msg)
 
-    async def renew(
-        self, requested_timeout=None, is_autorenew=False, strict=True
-    ):  # pylint: disable=invalid-overridden-method
+    async def renew(self, requested_timeout=None, is_autorenew=False, strict=True):  # pylint: disable=invalid-overridden-method
         """renew(requested_timeout=None)
         Renew the event subscription.
         You should not try to renew a subscription which has been
@@ -539,9 +537,7 @@ class Subscription(SubscriptionBase):
                 raise
             return self
 
-    async def unsubscribe(
-        self, strict=True
-    ):  # pylint: disable=invalid-overridden-method
+    async def unsubscribe(self, strict=True):  # pylint: disable=invalid-overridden-method
         """unsubscribe()
         Unsubscribe from the service's events.
         Once unsubscribed, a Subscription instance should not be reused

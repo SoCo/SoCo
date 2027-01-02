@@ -1,35 +1,33 @@
 """Integration test data_structures_entry"""
 
 import pytest
+from conftest import DataLoader
 
-from soco.xml import XML, ns_tag
-from soco.data_structures_entry import from_didl_string
 from soco.data_structures import (
-    didl_class_to_soco_class,
-    to_didl_string,
-    DidlMusicTrack,
+    DidlAlbumList,
+    DidlAudioBroadcast,
+    DidlAudioBroadcastFavorite,
+    DidlComposer,
+    DidlContainer,
+    DidlFavorite,
+    DidlMusicAlbum,
+    DidlMusicAlbumCompilation,
+    DidlMusicAlbumFavorite,
     DidlMusicArtist,
     DidlMusicGenre,
-    DidlContainer,
+    DidlMusicTrack,
     DidlPlaylistContainer,
-    DidlMusicAlbum,
-    DidlRecentShow,
-    DidlPlaylistContainerTracklist,
-    DidlMusicAlbumCompilation,
-    DidlAlbumList,
-    DidlSameArtist,
-    DidlComposer,
-    DidlRadioShow,
-    DidlMusicAlbumFavorite,
     DidlPlaylistContainerFavorite,
-    DidlAudioBroadcastFavorite,
-    DidlAudioBroadcast,
-    DidlFavorite,
+    DidlPlaylistContainerTracklist,
     DidlPodcast,
+    DidlRadioShow,
+    DidlRecentShow,
+    DidlSameArtist,
+    didl_class_to_soco_class,
+    to_didl_string,
 )
-
-
-from conftest import DataLoader
+from soco.data_structures_entry import from_didl_string
+from soco.xml import XML, ns_tag
 
 DATA_LOADER = DataLoader("data_structures_entry_integration")
 

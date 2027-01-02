@@ -25,19 +25,20 @@ Known problems:
 
 """
 
+import json
 import logging
 from urllib.parse import quote as quote_url
-import json
+
 import requests
 from xmltodict import parse
 
 from .. import config, discovery
 from ..cache import Cache
-from ..exceptions import MusicServiceException, MusicServiceAuthException
-from .data_structures import parse_response, MusicServiceItem
-from .token_store import JsonFileTokenStore
+from ..exceptions import MusicServiceAuthException, MusicServiceException
 from ..soap import SoapFault, SoapMessage
 from ..xml import XML
+from .data_structures import MusicServiceItem, parse_response
+from .token_store import JsonFileTokenStore
 
 log = logging.getLogger(__name__)  # pylint: disable=C0103
 
@@ -307,8 +308,9 @@ class MusicServiceSoapClient:
                 link_device_id = auth_parts["linkDeviceId"]
             return auth_parts["regUrl"], auth_parts["linkCode"], link_device_id
         raise MusicServiceAuthException(
-            "begin_authentication() is not implemented "
-            "for auth type {}".format(self.music_service.auth_type)
+            "begin_authentication() is not implemented for auth type {}".format(
+                self.music_service.auth_type
+            )
         )
 
     def complete_authentication(self, link_code, link_device_id=None):

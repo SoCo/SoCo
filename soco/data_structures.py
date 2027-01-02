@@ -26,20 +26,19 @@ helpful.
 # Although Sonos uses ContentDirectory v1, the document for v2 is more helpful:
 # http://upnp.org/specs/av/UPnP-av-ContentDirectory-v2-Service.pdf
 
-
-from copy import copy, deepcopy
-from functools import lru_cache
 import logging
 import re
+from copy import copy, deepcopy
+from functools import lru_cache
 from typing import NamedTuple, Optional
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 import lxml.etree as ET
 
-from .exceptions import DIDLMetadataError
-from .utils import really_unicode, first_cap
-from .xml import XML, ns_tag
 from .data_structure_quirks import apply_object_quirks, apply_resource_quirks
+from .exceptions import DIDLMetadataError
+from .utils import first_cap, really_unicode
+from .xml import XML, ns_tag
 
 _LOG = logging.getLogger(__name__)
 _LOG.addHandler(logging.NullHandler())
@@ -699,8 +698,9 @@ class DidlObject(metaclass=DidlMetaClass):
         item_class = _canonical_didl_class(item_class)
         if item_class != cls.item_class:
             raise DIDLMetadataError(
-                "UPnP class is incorrect. Expected '{}',"
-                " got '{}'".format(cls.item_class, item_class)
+                "UPnP class is incorrect. Expected '{}', got '{}'".format(
+                    cls.item_class, item_class
+                )
             )
 
         # Check for and fix non-spec compliant behavior in the incoming data

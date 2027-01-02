@@ -16,6 +16,7 @@ required create another instance of the class e.g. `snap2 = Snapshot(device)`.
 """
 
 import time
+
 import soco
 from soco.snapshot import Snapshot
 

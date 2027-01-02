@@ -3,12 +3,11 @@
 from pathlib import Path
 
 import pytest
+from conftest import IP_ADDR
 
 from soco import SoCo, config
 from soco.exceptions import NotSupportedException, SoCoUPnPException
 from soco.services import HTControl
-
-from conftest import IP_ADDR
 
 DEVICE_DESCRIPTION = """<root xmlns="urn:schemas-upnp-org:device-1-0">
 <device>

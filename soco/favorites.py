@@ -7,14 +7,13 @@ full, adding another favorite fails with UPnP error 805 and
 """
 
 import re
-
 from xml.sax.saxutils import escape
 
 from . import discovery
 from .data_structures import (
     DidlContainer,
-    DidlObject,
     DidlFavorite,
+    DidlObject,
     DidlPerson,
     from_didl_string,
     to_didl_string,
