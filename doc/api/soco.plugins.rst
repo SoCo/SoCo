@@ -7,6 +7,7 @@ Submodules
 .. toctree::
 
    soco.plugins.example
+   soco.plugins.spotify_connect
    soco.plugins.sharelink
    soco.plugins.plex
 
