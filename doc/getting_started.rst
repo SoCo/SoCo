@@ -60,6 +60,11 @@ imported and that your Sonos® players can be discovered:
    >>> soco.discover()
    {SoCo("192.168.0.16"), SoCo("192.168.0.17"), SoCo("192.168.0.10")}
 
+.. note::
+
+    If discovery fails in environments such as WSL2 or Docker,
+    see :ref:`faq_discovery_multicast` for alternative discovery methods.
+
 .. _tutorial:
 
 Tutorial

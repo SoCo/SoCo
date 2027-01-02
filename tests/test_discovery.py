@@ -257,6 +257,12 @@ def test_scan_network(monkeypatch):
         assert "192.168.0.2" not in scan_network(
             include_invisible=False, networks_to_scan=["192.168.0.1/24"]
         )
+        # Test specified individual IPv4 addresses
+        assert scan_network(networks_to_scan=["192.168.0.1"]) == {"192.168.0.1"}
+        assert scan_network(
+            include_invisible=True, networks_to_scan=["192.168.0.1"]
+        ) == {"192.168.0.1", "192.168.0.2"}
+        assert scan_network(networks_to_scan=["192.168.0.3"]) is None
         assert "192.168.0.1" in scan_network(networks_to_scan=[])
         assert scan_network(networks_to_scan=["not_a_network", ""]) is None
 
