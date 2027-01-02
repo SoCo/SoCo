@@ -1,4 +1,4 @@
-# pylint: disable=star-args,no-member
+# pylint: disable=no-member
 
 """Unit tests for the music service data structures."""
 
@@ -18,7 +18,7 @@ with warnings.catch_warnings():
     warnings.filterwarnings(
         "ignore",
         message="The soco.ms_data_structures module is deprecated",
-        category=UserWarning,
+        category=DeprecationWarning,
     )
     from soco.ms_data_structures import (
         MSAlbum,
@@ -238,7 +238,6 @@ class FakeMusicService:
             extension = mime_type_to_extension[item_content["mime_type"]]
         out = uris.get(item_class)
         if out:
-            # pylint: disable=star-args
             out = out.format(extension=extension, **item_content)
         return out
 
@@ -384,5 +383,5 @@ def test_deprecation_warning_on_import(monkeypatch):
     # sys.modules and on the soco package) after the test
     monkeypatch.delitem(sys.modules, "soco.ms_data_structures")
     monkeypatch.setattr(soco, "ms_data_structures", soco.ms_data_structures)
-    with pytest.warns(UserWarning, match="soco.music_services.data_structures"):
+    with pytest.warns(DeprecationWarning, match="soco.music_services.data_structures"):
         importlib.import_module("soco.ms_data_structures")

@@ -1,5 +1,3 @@
-# pylint: disable=fixme, invalid-name
-
 """Classes representing Sonos UPnP services.
 
 >>> import soco
@@ -51,7 +49,7 @@ from .xml import XML, illegal_xml_re
 # (which, hopefully, we do).
 
 
-log = logging.getLogger(__name__)  # pylint: disable=C0103
+log = logging.getLogger(__name__)
 # logging.basicConfig()
 # log.setLevel(logging.INFO)
 
@@ -106,7 +104,6 @@ class Service:
     #: str: The namespace prefix of the service type URN.
     service_namespace = "urn:schemas-upnp-org:service"
 
-    # pylint: disable=bad-continuation
     soap_body_template = (
         '<?xml version="1.0"?>'
         '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"'
@@ -218,7 +215,6 @@ class Service:
         # _dispatcher is now an unbound method, but we need a bound method.
         # This turns an unbound method into a bound method (i.e. one that
         # takes self - an instance of the class - as the first parameter)
-        # pylint: disable=no-member
         method = _dispatcher.__get__(self, self.__class__)
         # Now we have a bound method, we cache it on this instance, so that
         # next time we don't have to go through this again
@@ -345,7 +341,6 @@ class Service:
 
         # Check for given argument names which do not occur in the expected
         # argument list
-        # pylint: disable=undefined-loop-variable
         unexpected = set(in_argdict) - {argument.name for argument in action.in_args}
         if unexpected:
             raise ValueError(
@@ -803,7 +798,6 @@ class Service:
             `tuple`: a tuple of (variable name, data type).
         """
 
-        # pylint: disable=invalid-name
         ns = "{urn:schemas-upnp-org:service-1-0}"
         scpd_body = requests.get(self.base_url + self.scpd_url, timeout=10).text
         tree = XML.fromstring(scpd_body.encode("utf-8"))
@@ -839,6 +833,28 @@ class AudioIn(Service):
     """Sonos audio in service, for functions related to RCA audio input."""
 
 
+class HTControl(Service):
+    """Sonos home theater service for infrared remote and LED settings."""
+
+    def __init__(self, soco):
+        super().__init__(soco)
+        self.UPNP_ERRORS.update(
+            {
+                801: "IR capture or code submission failed",
+                802: "IR remote code not found in database",
+                803: "Not all required IR codes have been learned",
+            }
+        )
+
+    @staticmethod
+    def learning_request_timeout(timeout_ms):
+        """Allow the speaker's capture deadline in addition to the HTTP timeout."""
+        if config.REQUEST_TIMEOUT is None:
+            return None
+        # A zero capture timeout selects the speaker's 10-second default.
+        return config.REQUEST_TIMEOUT + max(timeout_ms or 10000, 0) / 1000
+
+
 class DeviceProperties(Service):
     """Sonos device properties service, for functions relating to zones, LED
     state, stereo pairs etc."""
@@ -870,7 +886,7 @@ class ZoneGroupTopology(Service):
                 source="event",
                 source_ip=self.soco.ip_address,
             )
-        except Exception:  # pylint: disable=broad-except
+        except Exception:  # pylint: disable=broad-exception-caught
             # A bad payload must not stop event delivery.
             log.exception("Failed to process zone_group_state event")
 

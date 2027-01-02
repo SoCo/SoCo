@@ -106,6 +106,23 @@ ZGS_TRANSFORM = LXML.XSLT(LXML.fromstring(ZGS_XSLT))  # pylint:disable=I1101
 _LOG = logging.getLogger(__name__)
 
 
+# Channels assigned to a Sub in a home theater room and in any other room
+SUB_CHANNELS = ("SW", "SW,SW")
+
+
+def parse_channel_map(channel_map):
+    """Parse a channel map string into a dict of channels by player uid.
+
+    The order of the players is preserved. `None` gives an empty dict.
+    """
+    channels = {}
+    for entry in (channel_map or "").split(";"):
+        uid, _, channel = entry.partition(":")
+        if uid and channel:
+            channels[uid] = channel
+    return channels
+
+
 class ZoneGroupState:
     """Handles processing and caching of ZoneGroupState payloads.
 
@@ -407,12 +424,10 @@ class ZoneGroupState:
         #   RINCON_001XXX1400:LF,LF;RINCON_002XXX1400:RF,RF
         # Example HTSatChanMapSet (home theater) contents:
         #   RINCON_001XXX1400:LF,RF;RINCON_002XXX1400:LR;RINCON_003XXX1400:RR
-        for channel_map in list(
-            filter(None, [zone._channel_map, zone._ht_sat_chan_map])
-        ):
-            for channel in channel_map.split(";"):
-                if channel.startswith(zone._uid):
-                    zone._channel = channel.split(":")[-1]
+        # The channel is cleared if the player is no longer in either map.
+        channels = parse_channel_map(zone._channel_map)
+        channels.update(parse_channel_map(zone._ht_sat_chan_map))
+        zone._channel = channels.get(zone._uid)
 
         # Add the zone to the set of all members, and to the set
         # of visible members if appropriate

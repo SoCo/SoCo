@@ -120,9 +120,6 @@ class Snapshot:
         if scheme == "x-sonos-vli":
             self.is_playing_external_source = True
         elif scheme == "x-rincon-queue":
-            # The pylint error below is a false positive, see about removing it
-            # in the future
-            # pylint: disable=simplifiable-if-statement
             if self.media_uri.split("#")[1] == "0":
                 # playing local queue
                 self.is_playing_queue = True

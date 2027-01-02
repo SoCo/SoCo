@@ -59,12 +59,13 @@ class TestFavorites:
         assert source.serial_number is None
         assert source.descriptor == "SA_RINCON52231_listener"
 
-    def test_album_with_only_a_service_descriptor(self):
+    @pytest.mark.parametrize("query", ["", "?sn=3"])
+    def test_album_with_only_a_service_descriptor(self, query):
         favorite = DidlFavorite("Album", "FV:2", "FV:2/4")
         album = DidlMusicAlbum(
             "Album", "", "0004206calbum%3A42", desc="SA_RINCON52231_X_#Svc52231-0-Token"
         )
-        album.set_uri("x-rincon-cpcontainer:0004206calbum%3A42")
+        album.set_uri("x-rincon-cpcontainer:0004206calbum%3A42" + query)
         favorite.reference = album
 
         source = favorite.music_service_source

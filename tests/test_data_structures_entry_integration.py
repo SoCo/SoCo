@@ -2,8 +2,10 @@
 
 import pytest
 
+from soco.xml import XML, ns_tag
 from soco.data_structures_entry import from_didl_string
 from soco.data_structures import (
+    didl_class_to_soco_class,
     to_didl_string,
     DidlMusicTrack,
     DidlMusicArtist,
@@ -11,8 +13,18 @@ from soco.data_structures import (
     DidlContainer,
     DidlPlaylistContainer,
     DidlMusicAlbum,
-    DidlPerson,
+    DidlRecentShow,
+    DidlPlaylistContainerTracklist,
+    DidlMusicAlbumCompilation,
+    DidlAlbumList,
+    DidlSameArtist,
+    DidlComposer,
+    DidlRadioShow,
+    DidlMusicAlbumFavorite,
+    DidlPlaylistContainerFavorite,
+    DidlAudioBroadcastFavorite,
     DidlAudioBroadcast,
+    DidlFavorite,
     DidlPodcast,
 )
 
@@ -29,7 +41,16 @@ TEST_ITEMS_DATA = (
     (DidlMusicGenre, *DATA_LOADER.load_xml_and_json("genre")),
     (DidlContainer, *DATA_LOADER.load_xml_and_json("share")),
     (DidlPlaylistContainer, *DATA_LOADER.load_xml_and_json("playlist")),
+    (
+        DidlPlaylistContainerFavorite,
+        *DATA_LOADER.load_xml_and_json("playlist_favorite"),
+    ),
+    (
+        DidlPlaylistContainerFavorite,
+        *DATA_LOADER.load_xml_and_json("playlist_favorite_swedish"),
+    ),
     (DidlAudioBroadcast, *DATA_LOADER.load_xml_and_json("audio_broadcast")),
+    (DidlFavorite, *DATA_LOADER.load_xml_and_json("favorite")),
     (DidlPodcast, *DATA_LOADER.load_xml_and_json("podcast")),
 )
 
@@ -47,89 +68,95 @@ def test_items(klass, didl_xml_string, data):
         assert getattr(item, key) == value
 
 
-# FIXME For the tests below that don't have a dedicated JSON data file, the
-# XML used is faked, created by just editing the didl_class in a copy of the
-# XML of the class it is derived from and therefore also compared to the same
-# data as the class it is derived from. It should be replaced with data
-# captured in the wild.
-KNOWN_VENDOR_EXTENDED_CLASSES = (
-    (
-        "DidlRecentShow",
-        DidlMusicTrack,
-        DATA_LOADER.load_xml("recent_show.xml"),
-        DATA_LOADER.load_json("track.json"),
-    ),
-    (
-        "DidlMusicAlbumFavorite",
-        DidlMusicAlbum,
-        DATA_LOADER.load_xml("album_favorite.xml"),
-        DATA_LOADER.load_json("album.json"),
-    ),
-    (
-        "DidlMusicAlbumCompilation",
-        DidlMusicAlbum,
-        DATA_LOADER.load_xml("album_compilation.xml"),
-        DATA_LOADER.load_json("album.json"),
-    ),
-    (
-        "DidlComposer",
-        DidlPerson,
-        DATA_LOADER.load_xml("composer.xml"),
-        DATA_LOADER.load_json("composer.json"),
-    ),
-    (
-        "DidlAlbumList",
-        DidlContainer,
-        DATA_LOADER.load_xml("album_list.xml"),
-        DATA_LOADER.load_json("share.json"),
-    ),
-    (
-        "DidlSameArtist",
-        DidlPlaylistContainer,
-        DATA_LOADER.load_xml("same_artist.xml"),
-        DATA_LOADER.load_json("playlist.json"),
-    ),
-    (
-        "DidlPlaylistContainerFavorite",
-        DidlPlaylistContainer,
-        DATA_LOADER.load_xml("playlist_favorite.xml"),
-        DATA_LOADER.load_json("playlist.json"),
-    ),
-    (
-        "DidlPlaylistContainerTracklist",
-        DidlPlaylistContainer,
-        DATA_LOADER.load_xml("tracklist.xml"),
-        DATA_LOADER.load_json("playlist.json"),
-    ),
-    (
-        "DidlRadioShow",
-        DidlContainer,
-        DATA_LOADER.load_xml("radio_show.xml"),
-        DATA_LOADER.load_json("radio_show.json"),
-    ),
+@pytest.mark.parametrize(
+    "fixture,klass",
+    [
+        ("composer", DidlComposer),
+        ("radio_show", DidlRadioShow),
+        # Play:1 BrowseMetadata captures and the radio favorite from SoCo #301.
+        ("album_list", DidlAlbumList),
+        ("same_artist", DidlSameArtist),
+        ("audio_broadcast_favorite", DidlAudioBroadcastFavorite),
+        # Android 7.4 replay with TuneIn metadata and sanitized favorite resMD.
+        ("recent_show", DidlRecentShow),
+        ("album_favorite", DidlMusicAlbumFavorite),
+        # Playbar 86.8 replay with Deezer charts and a simulated compilation row.
+        ("tracklist", DidlPlaylistContainerTracklist),
+        ("album_compilation", DidlMusicAlbumCompilation),
+    ],
 )
-
-# There don't exist any tests of this kind yet for:
-# "object.item.audioItem.audioBroadcast.sonos-favorite"
-# "DidlAudioBroadcastFavorite",
-#
-# "object.itemobject.item.sonos-favorite"
-# "DidlFavorite",
+def test_vendor_extended_didl_class(fixture, klass):
+    """Parse vendor metadata and retain the class across a DIDL round trip."""
+    xml, data = DATA_LOADER.load_xml_and_json(fixture)
+    item = from_didl_string(xml)[0]
+    serialized = to_didl_string(item)
+    for parsed in (item, from_didl_string(serialized)[0]):
+        assert type(parsed) is klass
+        for key, value in data.items():
+            assert getattr(parsed, key) == value
+    class_tag = ns_tag("upnp", "class")
+    original_class = XML.fromstring(xml)[0].findtext(class_tag)
+    assert XML.fromstring(serialized)[0].findtext(class_tag) == original_class
 
 
 @pytest.mark.parametrize(
-    "class_name,base_class,didl_xml_string,data",
-    KNOWN_VENDOR_EXTENDED_CLASSES,
-    ids=[i[0] for i in KNOWN_VENDOR_EXTENDED_CLASSES],
+    "base,view,expected",
+    [
+        (
+            DidlPlaylistContainer,
+            "#PlaylistView.sonos-favorite",
+            DidlPlaylistContainerFavorite,
+        ),
+        (DidlMusicAlbum, ".#AlbumView.sonos-favorite", DidlMusicAlbumFavorite),
+        (DidlAudioBroadcast, ".#Station.sonos-favorite", DidlAudioBroadcastFavorite),
+        (
+            DidlPlaylistContainer,
+            ".#PlaylistView.sonos-favoriteX",
+            DidlPlaylistContainer,
+        ),
+        (DidlMusicTrack, ".#TrackView.sonos-favorite", DidlMusicTrack),
+    ],
 )
-def test_vendor_extended_didl_class(class_name, base_class, didl_xml_string, data):
-    """Test that vendor extended DIDL classes have proper names and base class"""
-    item = from_didl_string(didl_xml_string)[0]
+def test_service_view_class(base, view, expected):
+    """Only known favorite classes get the exact trailing marker."""
+    assert didl_class_to_soco_class(base.item_class + view) is expected
 
-    # Test inheritance
-    assert item.__class__.__name__ == class_name
-    assert base_class is item.__class__.__bases__[0]
-    assert base_class._translation == item._translation
+
+def test_playlist_view_is_ignored():
+    """An ordinary service view does not change the serialized playlist."""
+    xml = DATA_LOADER.load_xml("playlist_view.xml")
+    item = from_didl_string(xml)[0]
+    plain = from_didl_string(xml.replace(".#PlaylistView", ""))[0]
+    assert type(item) is DidlPlaylistContainer
+    assert item == plain
+    assert item.to_dict() == plain.to_dict()
+    assert to_didl_string(item) == to_didl_string(plain)
+
+
+def test_tracklist_empty_resource():
+    """The transport writer emits an empty resource without protocolInfo."""
+    item = from_didl_string(DATA_LOADER.load_xml("tracklist.xml"))[0]
+    assert item.get_uri() == ""
+    assert item.resources[0].protocol_info == "DUMMY_ADDED_BY_QUIRK"
+
+
+@pytest.mark.parametrize("fixture", ["album_list", "same_artist", "album_compilation"])
+def test_library_container_uri(fixture):
+    """Library resources refer to the container by ID."""
+    item = from_didl_string(DATA_LOADER.load_xml(f"{fixture}.xml"))[0]
+    assert (
+        item.get_uri() == f"x-rincon-playlist:RINCON_00012345678901400#{item.item_id}"
+    )
+
+
+def test_favorite_station_reference():
+    """A Playbar FV:2/:stations response embeds the station in escaped resMD."""
+    favorite = from_didl_string(DATA_LOADER.load_xml("favorite.xml"))[0]
+    station = favorite.reference
+    assert station.__class__ is DidlAudioBroadcast
+    assert station.title == favorite.title
+    assert station.item_id == "10092120live%3a9468"
+    assert station.get_uri() == "x-sonosapi-hls:live%3a9468?sid=37&flags=8480&sn=1"
 
 
 def test_podcast_round_trip():

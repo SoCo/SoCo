@@ -10,6 +10,8 @@
         "AbsCount": "2147483647"
     },
     "result": {
+        "service_id": "",
+        "account_serial": "",
         "title": "Martin Solveig + Ina Wroldsen med Places",
         "artist": "",
         "album": "",

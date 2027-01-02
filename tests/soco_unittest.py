@@ -1,4 +1,4 @@
-# pylint: disable-msg=R0904
+# pylint: disable=R0904
 
 """This file contains the classes used to perform unit tests on the methods in
 the SoCo class.
@@ -35,7 +35,7 @@ class SoCoUnitTestInitError(Exception):
 def init(**kwargs):
     """Initialize variables for the unittests that are only known at run
     time."""
-    global SOCO  # pylint: disable-msg=W0603
+    global SOCO  # pylint: disable=W0603
     SOCO = soco.SoCo(kwargs["ip"])
 
     if len(SOCO.get_queue()) == 0:
@@ -105,7 +105,7 @@ def teardown_module(module):
 class Volume(unittest.TestCase):
     """Unit tests for the volume method."""
 
-    def setUp(self):  # pylint: disable-msg=C0103
+    def setUp(self):  # pylint: disable=C0103
         self.valid_values = range(101)
 
     def test_get_and_set(self):
@@ -152,7 +152,7 @@ class Bass(unittest.TestCase):
     This class implements a full boundary value test.
     """
 
-    def setUp(self):  # pylint: disable-msg=C0103
+    def setUp(self):  # pylint: disable=C0103
         self.valid_values = range(-10, 11)
 
     def test_get_and_set(self):
@@ -186,7 +186,7 @@ class Treble(unittest.TestCase):
     """Unit tests for the treble method. This class implements a full boundary
     value test."""
 
-    def setUp(self):  # pylint: disable-msg=C0103
+    def setUp(self):  # pylint: disable=C0103
         self.valid_values = range(-10, 11)
 
     def test_get_and_set(self):
@@ -219,15 +219,18 @@ class Treble(unittest.TestCase):
 class GetCurrentTrackInfo(unittest.TestCase):
     """Unit test for the get_current_track_info method."""
 
-    def setUp(self):  # pylint: disable-msg=C0103
+    def setUp(self):  # pylint: disable=C0103
         # The value in this list must be kept up to date with the values in
         # the test_get doc string
         self.info_keys = sorted(
             [
+                "account_serial",
+                "service_id",
                 "album",
                 "artist",
                 "title",
                 "uri",
+                "metadata",
                 "playlist_position",
                 "duration",
                 "album_art",
@@ -237,8 +240,8 @@ class GetCurrentTrackInfo(unittest.TestCase):
 
     def test_get(self):
         """Test if the return value is a dictionary and contains the following
-        keys: album, artist, title, uri, playlist_position, duration,
-        album_art and position
+        keys: account_serial, service_id, album, artist, title, uri, metadata,
+        playlist_position, duration, album_art and position
         """
         info = SOCO.get_current_track_info()
         self.assertIsInstance(info, dict, "Returned info is not a dict")
@@ -273,7 +276,7 @@ class AddToQueue(unittest.TestCase):
 class GetQueue(unittest.TestCase):
     """Unit test for the get_queue method."""
 
-    def setUp(self):  # pylint: disable-msg=C0103
+    def setUp(self):  # pylint: disable=C0103
         # The values in this list must be kept up to date with the values in
         # the test_get doc string
         self.qeueu_element_keys = sorted(
@@ -300,7 +303,7 @@ class GetQueue(unittest.TestCase):
 class GetCurrentTransportInfo(unittest.TestCase):
     """Unit test for the get_current_transport_info method."""
 
-    def setUp(self):  # pylint: disable-msg=C0103
+    def setUp(self):  # pylint: disable=C0103
         # The values in this list must be kept up to date with the values in
         # the test doc string
         self.transport_info_keys = sorted(
@@ -337,7 +340,7 @@ class GetCurrentTransportInfo(unittest.TestCase):
 class GetSpeakerInfo(unittest.TestCase):
     """Unit test for the get_speaker_info method."""
 
-    def setUp(self):  # pylint: disable-msg=C0103
+    def setUp(self):  # pylint: disable=C0103
         # The values in this list must be kept up to date with the values in
         # the test doc string
         self.info_keys = sorted(

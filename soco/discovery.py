@@ -39,6 +39,15 @@ def discover(
     data can lag the actual state of the system, e.g., if a speaker has been
     recently switched off.
 
+    In environments such as WSL2 (using NAT networking) and Docker, SSDP
+    multicast discovery may fail even when Sonos devices are reachable
+    by IP address. In this case, enable network scanning and explicitly
+    specify a reachable IPv4 network or a known Sonos device address.
+
+    For example::
+
+        discover(allow_network_scan=True, networks_to_scan=["192.168.1.63"])
+
     Args:
         timeout (float, optional): Seconds to wait for SSDP replies.
             Defaults to 5. The topology query and optional network scan
@@ -57,8 +66,8 @@ def discover(
             to a specific household. Useful in multi-household networks. In
             the default case the first player to respond will be used.
         allow_network_scan (bool, optional): If normal discovery fails, fall
-            back to a scan of the attached network(s) to detect Sonos
-            devices.
+            back to a scan of the attached network(s) or explicitly specified
+            IPv4 networks or addresses to detect Sonos devices.
         **network_scan_kwargs: Arguments for the `scan_network` function.
             See its docstring for details.
     Returns:
@@ -108,8 +117,10 @@ def discover(
         addresses = _find_ipv4_addresses()
         if len(addresses) == 0:
             _LOG.debug("No interfaces available for discovery")
-            return None
-        _LOG.debug("Sending discovery packets on discovered interface(s) %s", addresses)
+        else:
+            _LOG.debug(
+                "Sending discovery packets on discovered interface(s) %s", addresses
+            )
 
     # Create sockets
     _sockets = []
@@ -139,8 +150,7 @@ def discover(
                 _sock.close()
 
     if len(_sockets) == 0:
-        _LOG.debug("Sending failed on all interfaces")
-        return None
+        _LOG.debug("Unable to send discovery packets on any interface")
 
     def close_sockets():
         """Helper function to close all remaining open sockets"""
@@ -148,8 +158,9 @@ def discover(
             _LOG.debug("Closing socket %s", _sock)
             _sock.close()
 
+    # Wait for a response, unless there are no sockets to listen on
     deadline = time.monotonic() + timeout
-    while True:
+    while _sockets:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             _LOG.debug("Discovery timeout")
@@ -229,7 +240,7 @@ def any_soco(allow_network_scan=False, **network_scan_kwargs):
     """
 
     cls = config.SOCO_CLASS
-    # pylint: disable=no-member, protected-access
+    # pylint: disable=protected-access
     try:
         # Try to get the first pre-existing soco instance we know about,
         # as long as it is visible (i.e. not a bridge etc). Otherwise,
@@ -287,7 +298,9 @@ def scan_network(
     Public, loopback and link local IP ranges are excluded from the scan,
     and the scope of the search can be controlled by setting a minimum netmask.
 
-    Alternatively, a list of networks to scan can be provided.
+    Alternatively, a list of IPv4 networks or individual IPv4 addresses
+    to scan can be provided. A single reachable Sonos device address is
+    sufficient to discover the zones in its household.
 
     This function is intended for use when the usual discovery function is not
     working, perhaps due to multicast problems on the network to which the SoCo
@@ -325,9 +338,12 @@ def scan_network(
             checking each IP address for a Sonos device.
         min_netmask (int, optional): The minimum number of netmask bits. Used to
             constrain the network search space.
-        networks_to_scan (list, optional): A `list` of IPv4 networks to search,
-            each a `str` of form "192.168.0.1/24". Only the specified networks will
-            be searched. The 'min_netmask' option (if supplied) is ignored.
+        networks_to_scan (list, optional): A `list` of IPv4 networks or
+            individual IPv4 addresses to search, each a `str`, e.g.
+            "192.168.0.1/24" or "192.168.0.63". An individual IPv4 address
+            is equivalent to a /32 network. Only the specified networks
+            or addresses will be scanned. The 'min_netmask' option
+            (if supplied) is ignored.
 
     Returns:
         set: A set of `SoCo` instances, one for each zone found, or else `None`.

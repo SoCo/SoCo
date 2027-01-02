@@ -1,5 +1,3 @@
-# pylint: disable=star-args, fixme, import-outside-toplevel
-
 # pylint: disable=bad-mcs-classmethod-argument
 
 """
@@ -32,11 +30,16 @@ from functools import lru_cache
 import logging
 import re
 from typing import NamedTuple, Optional
-from urllib.parse import parse_qsl, quote, unquote, urlsplit
+from urllib.parse import quote, unquote
 
 import lxml.etree as ET
 
 from .exceptions import DIDLMetadataError
+from .uri import (
+    PLAYLIST_TRACK_SCHEMES,
+    is_direct_favorite_scheme,
+    service_account_from_uri,
+)
 from .utils import really_unicode, first_cap
 from .xml import XML, ns_tag
 from .data_structure_quirks import apply_object_quirks, apply_resource_quirks
@@ -86,10 +89,12 @@ def playlist_track_from_queue(item, playlist_id):
         not isinstance(item, DidlMusicTrack)
         or item.parent_id != "Q:0"
         or not item.resources
-        or not (item.get_uri() or "").startswith(
-            ("x-sonos-http:", "x-sonosprog-http:", "x-sonos-spotify:")
-        )
     ):
+        return item
+
+    uri = item.get_uri() or ""
+    scheme, separator, _ = uri.partition(":")
+    if not separator or scheme.lower() not in PLAYLIST_TRACK_SCHEMES:
         return item
 
     def field(value, size):
@@ -122,9 +127,7 @@ def playlist_track_from_queue(item, playlist_id):
     )
     track = copy(item)
     track.parent_id = playlist_id
-    track.item_id = (
-        f"{playlist_id}/{quote(item.get_uri(), safe='')}:{quote(record, safe=',')}"
-    )
+    track.item_id = f"{playlist_id}/{quote(uri, safe='')}:{quote(record, safe=',')}"
     if len(track.item_id) > 1024:
         # Only the suffix is read. The full URI is already in the resource.
         encoded = quote(record, safe=",\\")
@@ -134,15 +137,29 @@ def playlist_track_from_queue(item, playlist_id):
     return track
 
 
+def _canonical_didl_class(didl_class):
+    """Ignore service views, keeping a trailing Sonos favorite marker."""
+    if "#" not in didl_class:
+        return didl_class
+
+    # Services use both .#View and #View. The controller can append
+    # .sonos-favorite after the view in EnqueuedTransportURIMetaData.
+    base, view = didl_class.split("#", 1)
+    base = base.rstrip(".")
+    if view.endswith(".sonos-favorite") and base in (
+        DidlPlaylistContainer.item_class,
+        DidlMusicAlbum.item_class,
+        DidlAudioBroadcast.item_class,
+    ):
+        return base + ".sonos-favorite"
+    return base
+
+
 def didl_class_to_soco_class(didl_class):
     """Translate a DIDL-Lite class to the corresponding SoCo data structures class"""
     if didl_class is None:
         raise DIDLMetadataError("DIDL class is None")
-    # Certain music services have been observed to sub-class via a .# or # syntax.
-    # We simply remove these subclasses.
-    for separator in (".#", "#"):
-        if separator in didl_class:
-            didl_class = didl_class[: didl_class.find(separator)]
+    didl_class = _canonical_didl_class(didl_class)
 
     try:
         cls = _DIDL_CLASS_TO_CLASS[didl_class]
@@ -621,7 +638,6 @@ class DidlObject(metaclass=DidlMetaClass):
         # Not all properties referred to there are catered for, since Sonos
         # does not use some of them.
 
-        # pylint: disable=super-on-old-class
         super().__init__()
         self.title = title
         self.parent_id = parent_id
@@ -655,7 +671,7 @@ class DidlObject(metaclass=DidlMetaClass):
             setattr(self, key, value)
 
     @classmethod
-    def from_element(cls, element):  # pylint: disable=R0914
+    def from_element(cls, element):
         """Create an instance of this class from an ElementTree xml Element.
 
         An alternative constructor. The element must be a DIDL-Lite <item> or
@@ -677,13 +693,7 @@ class DidlObject(metaclass=DidlMetaClass):
             )
         # and that the upnp matches what we are expecting
         item_class = element.find(ns_tag("upnp", "class")).text
-
-        # In case this class has an # specified unofficial
-        # subclass, ignore it by stripping it from item_class
-        for separator in (".#", "#"):
-            if separator in item_class:
-                item_class = item_class[: item_class.find(separator)]
-
+        item_class = _canonical_didl_class(item_class)
         if item_class != cls.item_class:
             raise DIDLMetadataError(
                 "UPnP class is incorrect. Expected '{}',"
@@ -1103,20 +1113,6 @@ class DidlAudioBroadcastFavorite(DidlAudioBroadcast):
     item_class = "object.item.audioItem.audioBroadcast.sonos-favorite"
 
 
-# Desktop controllers route these schemes directly. Static HLS
-# (x-sonosapi-hls-static) goes through the queue.
-_DIRECT_FAVORITE_SCHEMES = {
-    "hls-aac",
-    "hls-radio",
-    "x-rincon-buzzer",
-    "x-rincon-mp3radio",
-    "x-rincon-stream",
-    "x-sonos-htastream",
-    "x-sonosapi-hls",
-    "x-sonosapi-stream",
-}
-
-
 class MusicServiceSource(NamedTuple):
     """The provider item and account information stored in a Sonos favorite.
 
@@ -1177,12 +1173,9 @@ class DidlFavorite(DidlItem):
             DIDLMetadataError: If the referenced item cannot be read.
         """
         scheme = self._playback_scheme()
-        if scheme is None or scheme in _DIRECT_FAVORITE_SCHEMES:
+        if scheme is None or is_direct_favorite_scheme(scheme):
             return False
-        return not (
-            scheme.startswith("x-sonosapi-radio")
-            or isinstance(self.reference, (DidlAudioBook, DidlAudioBroadcast))
-        )
+        return not isinstance(self.reference, (DidlAudioBook, DidlAudioBroadcast))
 
     # The resMD tag contains the metadata of the Didl object referenced by this
     # favorite. For user convenience, we will parse this metadata and make the
@@ -1240,16 +1233,10 @@ class DidlFavorite(DidlItem):
             return None
         item_id = unquote(reference.item_id[8:])
         descriptor = reference.desc or ""
-        scheme = self._playback_scheme()
-        if scheme in ("x-rincon-cpcontainer", "soco") or (
-            scheme and scheme.startswith(("x-sonos-", "x-sonosapi-", "x-sonosprog-"))
-        ):
-            params = dict(parse_qsl(urlsplit(self.get_uri()).query))
-            sid = params.get("sid", "")
-            serial = params.get("sn", "")
-            if sid.isdecimal():
-                serial_number = int(serial) if serial.isdecimal() else None
-                return MusicServiceSource(int(sid), item_id, serial_number, descriptor)
+        if self.is_playable:
+            service_id, serial = service_account_from_uri(self.get_uri())
+            if service_id is not None:
+                return MusicServiceSource(service_id, item_id, serial, descriptor)
 
         match = re.match(r"SA_RINCON(\d+)_", descriptor)
         if match:
@@ -1302,7 +1289,6 @@ class DidlMusicAlbum(DidlAlbum):
     # sometimes uses <item>. <container> seems to work here for the moment.
     tag = "container"
     # name: (ns, tag)
-    # pylint: disable=protected-access
     #:
     _translation = DidlAlbum._translation.copy()
     _translation.update(

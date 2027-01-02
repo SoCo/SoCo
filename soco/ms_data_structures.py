@@ -1,4 +1,4 @@
-# pylint: disable = star-args, unsupported-membership-test
+# pylint: disable = unsupported-membership-test
 # pylint: disable = not-an-iterable
 
 """This module contains all the data structures for music service plugins.
@@ -20,6 +20,7 @@ from .xml import NAMESPACES, XML, ns_tag
 warnings.warn(
     "The soco.ms_data_structures module is deprecated and will be removed in a "
     "future version. Use soco.music_services.data_structures instead.",
+    DeprecationWarning,
     stacklevel=2,
 )
 
@@ -42,7 +43,7 @@ def tags_with_text(xml, tags=None):
     for element in xml:
         if element.text is not None:
             tags.append(element)
-        elif len(element) > 0:  # pylint: disable=len-as-condition
+        elif len(element) > 0:
             tags_with_text(element, tags)
         else:
             message = f"Unknown XML structure: {element}"

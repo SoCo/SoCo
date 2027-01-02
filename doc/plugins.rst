@@ -40,6 +40,8 @@ Alternatively a plugin can also be loaded by its name using
 
 .. code-block:: python
 
+    from soco.plugins import SoCoPlugin
+
     # get a plugin by name (eg from a config file)
     myplugin = SoCoPlugin.from_name('soco.plugins.example.ExamplePlugin',
                                     soco, 'some user')

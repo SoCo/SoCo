@@ -1,4 +1,4 @@
-# pylint: disable-msg=too-few-public-methods, redefined-outer-name, no-self-use
+# pylint: disable=too-few-public-methods, redefined-outer-name
 
 """This file contains the classes used to perform integration tests on the
 methods in the SoCo class. They access a real Sonos system.
@@ -323,6 +323,8 @@ class TestGetCurrentTrackInfo:
 
     info_keys = sorted(
         [
+            "account_serial",
+            "service_id",
             "album",
             "artist",
             "title",
@@ -337,8 +339,8 @@ class TestGetCurrentTrackInfo:
 
     def test_get(self, soco):
         """Test that the return value is a dictionary and contains the following
-        keys: album, artist, title, uri, playlist_position, duration,
-        album_art and position.
+        keys: account_serial, service_id, album, artist, title, uri, metadata,
+        playlist_position, duration, album_art and position.
         """
         info = soco.get_current_track_info()
         assert isinstance(info, dict)

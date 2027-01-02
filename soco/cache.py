@@ -1,8 +1,3 @@
-# pylint: disable=not-context-manager
-
-# NOTE: The pylint not-context-manager warning is disabled pending the fix of
-# a bug in pylint https://github.com/PyCQA/pylint/issues/782
-
 """This module contains the classes underlying SoCo's caching system."""
 
 import threading
@@ -15,7 +10,7 @@ from . import config
 class _BaseCache:
     """An abstract base class for the cache."""
 
-    # pylint: disable=no-self-use, unused-argument
+    # pylint: disable=unused-argument
 
     def __init__(self, *args, **kwargs):
         super().__init__()

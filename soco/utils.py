@@ -28,7 +28,6 @@ def really_unicode(in_string):
     if isinstance(in_string, bytes):
         for args in (("utf-8",), ("latin-1",), ("ascii", "replace")):
             try:
-                # pylint: disable=star-args
                 in_string = in_string.decode(*args)
                 break
             except UnicodeDecodeError:
@@ -131,7 +130,6 @@ class deprecated:
 
     # pylint really doesn't like decorators!
     # pylint: disable=invalid-name
-    # pylint: disable=missing-docstring
 
     def __init__(
         self,

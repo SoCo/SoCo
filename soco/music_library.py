@@ -18,25 +18,10 @@ from .data_structures import (
 )
 from .data_structures_entry import from_didl_string
 from .exceptions import SoCoException, SoCoUPnPException
+from .uri import SERVICE_ARTWORK_SCHEMES
 from .utils import url_escape_path, really_unicode, camel_to_underscore
 
 _LOG = logging.getLogger(__name__)
-
-# URI schemes for which Sonos uses its music service artwork resolver.
-_SERVICE_ARTWORK_URI_PREFIXES = (
-    "x-sonos-http:",
-    "x-sonosprog-http:",
-    "x-sonos-mms:",
-    "x-sonosprog-mms:",
-    "x-sonosapi-stream:",
-    "x-sonosapi-hls:",
-    "x-sonosapi-hls-static:",
-    "x-sonosapi-radio:",
-    "x-sonosapi-rtrecent:",
-    "x-sonos-spotify:",
-    "x-sonosprog-spotify:",
-)
-
 
 _FAVORITE_CATEGORIES = (
     "all",
@@ -127,10 +112,17 @@ class MusicLibrary:
             str: An absolute URI.
         """
         # Add on the full album art link, as the URI version
-        # does not include the ipaddress
-        if not url.startswith(("http:", "https:")):
-            url = self.soco.base_url + url
-        return url
+        # does not include the ipaddress. URI schemes are
+        # case-insensitive, and a protocol-relative URI inherits
+        # the speaker's scheme rather than its host.
+        # A plain prefix check (not urlsplit) so a malformed link such
+        # as "http://[bad/x" is returned unchanged instead of raising
+        # ValueError and failing the caller.
+        if url.lower().startswith(("http:", "https:")):
+            return url
+        if url.startswith("//"):
+            return urlsplit(self.soco.base_url).scheme + ":" + url
+        return self.soco.base_url + url
 
     def build_track_album_art_uri(self, track_uri):
         """Build the speaker's artwork URL for a track's playback URI.
@@ -151,7 +143,7 @@ class MusicLibrary:
                 return None
             mode = "m=1&"
             track_uri += "?albumArt=true"
-        elif track_uri.startswith(_SERVICE_ARTWORK_URI_PREFIXES):
+        elif uri.scheme in SERVICE_ARTWORK_SCHEMES:
             mode = "s=1&"
         return self.build_album_art_full_uri(
             f"/getaa?{mode}u={quote_url(track_uri, safe='')}"
@@ -467,7 +459,6 @@ class MusicLibrary:
         if complete_result:
             metadata["number_returned"] = len(item_list)
 
-        # pylint: disable=star-args
         return SearchResult(item_list, **metadata)
 
     def get_item_by_id(self, item_id, full_album_art_uri=False):
@@ -603,7 +594,6 @@ class MusicLibrary:
                 self._update_album_art_to_full_uri(container)
             item_list.append(container)
 
-        # pylint: disable=star-args
         return SearchResult(item_list, **metadata)
 
     def browse_by_idstring(
