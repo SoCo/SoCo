@@ -105,6 +105,12 @@ For an active Connect session, the plugin exposes the local playback API:
 
 Positions and deltas are in milliseconds.
 
+These methods call the player's direct-control playback API, not AVTransport
+or the Sonos queue. Normal SoCo transport methods do not control an active
+Spotify Connect session, and operations such as ``skip_to_track()``,
+``skip_back()``, ``seek_relative()`` and Spotify play modes have no normal
+SoCo equivalent.
+
 For an ordinary pause, ``player.play()`` also resumes whichever source is
 currently selected. In contrast, ``SpotifyConnect.resume()`` switches the
 coordinator back to the Spotify virtual line-in source before sending Play.

@@ -15,17 +15,12 @@ DIRECT_CONTROL_API_KEY = "SOCO-DIRECTPLAY"
 
 
 API_PREFIX = "/api/v1"
-LEGACY_API_PREFIX = "/api"
 
 
 class SpotifyConnect(SoCoPlugin):
     """Control Spotify Connect playback for a Sonos group."""
 
     name = "Spotify Connect"
-
-    def __init__(self, soco):
-        super().__init__(soco)
-        self._api_prefix = None
 
     def play(self, container, *, account_serial=0, service_id=None, timeout=10):
         """Play a Spotify URI using the specified Sonos account.
@@ -167,12 +162,13 @@ class SpotifyConnect(SoCoPlugin):
             timeout=timeout,
         )
 
-    def _url(self, path, prefix):
+    def _url(self, path):
         group = self.soco.group
         coordinator = group.coordinator
         group_id = quote(group.uid, safe=":")
         return (
-            f"https://{coordinator.ip_address}:1443{prefix}/groups/" f"{group_id}{path}"
+            f"https://{coordinator.ip_address}:1443{API_PREFIX}/groups/"
+            f"{group_id}{path}"
         )
 
     def _request(
@@ -183,43 +179,27 @@ class SpotifyConnect(SoCoPlugin):
         timeout=10,
         operation="Spotify Connect request failed",
     ):
-        prefixes = (
-            (self._api_prefix,)
-            if self._api_prefix
-            else (
-                API_PREFIX,
-                LEGACY_API_PREFIX,
+        url = self._url(path)
+        headers = {"X-Sonos-Api-Key": DIRECT_CONTROL_API_KEY}
+        if method == "GET":
+            response = requests.get(
+                url,
+                headers=headers,
+                timeout=timeout,
+                verify=False,
+                allow_redirects=False,
             )
-        )
-        last_response = None
-        for index, prefix in enumerate(prefixes):
-            url = self._url(path, prefix)
-            headers = {"X-Sonos-Api-Key": DIRECT_CONTROL_API_KEY}
-            if method == "GET":
-                response = requests.get(
-                    url,
-                    headers=headers,
-                    timeout=timeout,
-                    verify=False,
-                    allow_redirects=False,
-                )
-            else:
-                response = requests.post(
-                    url,
-                    json={} if body is None else body,
-                    headers=headers,
-                    timeout=timeout,
-                    verify=False,
-                    allow_redirects=False,
-                )
-            if response.status_code == 404 and index == 0 and len(prefixes) > 1:
-                # S1 firmware registers the same routes without the v1 segment.
-                last_response = response
-                continue
-            _check_response(response, operation)
-            self._api_prefix = prefix
-            return response
-        _check_response(last_response, operation)
+        else:
+            response = requests.post(
+                url,
+                json={} if body is None else body,
+                headers=headers,
+                timeout=timeout,
+                verify=False,
+                allow_redirects=False,
+            )
+        _check_response(response, operation)
+        return response
 
     def _get(self, path, timeout=10):
         return self._request("GET", path, timeout=timeout)
@@ -245,7 +225,10 @@ def _spotify_service_id(coordinator):
     if not available:
         raise MusicServiceException("Spotify is unavailable on this player")
     if len(available) > 1:
-        raise ValueError("Pass service_id from the Spotify account's sid parameter")
+        raise ValueError(
+            "Pass service_id (the sid in a Spotify track URI, e.g. from "
+            "get_current_track_info())"
+        )
     # Sonos service types encode (service ID << 8) | 7.
     return available.pop() >> 8
 

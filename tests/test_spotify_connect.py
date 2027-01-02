@@ -337,32 +337,3 @@ def test_policy_error(selection):
     with pytest.raises(MusicServiceException, match="ERROR_DISALLOWED_BY_POLICY"):
         plugin.next()
     post.assert_called_once()
-
-
-def test_legacy_api_prefix_get_fallback(selection, status_request):
-    plugin, _, _ = selection
-    get, response = status_request
-    not_found = Mock(status_code=404)
-    response.json.return_value = {"playbackState": "PLAYBACK_STATE_PLAYING"}
-    get.side_effect = [not_found, response]
-    assert plugin.playback_status() == {"playbackState": "PLAYBACK_STATE_PLAYING"}
-    assert [c.args[0] for c in get.call_args_list] == [
-        f"{BASE_URL}/playback",
-        "https://192.0.2.42:1443/api/groups/RINCON_AABBCCDDEEFF01400:731/playback",
-    ]
-    get.side_effect = None
-    plugin.play_modes()
-    assert (
-        get.call_args_list[-1].args[0].startswith("https://192.0.2.42:1443/api/groups/")
-    )
-
-
-def test_legacy_api_prefix_post_fallback(selection):
-    plugin, post, response = selection
-    post.side_effect = [Mock(status_code=404), response]
-    plugin.pause()
-    assert [c.args[0] for c in post.call_args_list] == [
-        f"{BASE_URL}/playback/pause",
-        "https://192.0.2.42:1443/api/groups/RINCON_AABBCCDDEEFF01400:731"
-        "/playback/pause",
-    ]
